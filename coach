@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Entry point: ./coach <command>. Sets itself up on first use.
+set -euo pipefail
+DIR="$(cd "$(dirname "$0")" && pwd)"
+if [ ! -x "$DIR/.venv/bin/python" ] || ! "$DIR/.venv/bin/python" -c "import chess" 2>/dev/null; then
+  "$DIR/setup.sh" >&2
+fi
+cd "$DIR"
+exec "$DIR/.venv/bin/python" -m chesscoach "$@"
