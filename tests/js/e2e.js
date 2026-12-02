@@ -77,6 +77,21 @@ const server = http.createServer((req, res) => {
   await page.click("#tab-trainer");
   await page.waitForSelector("#tboard", { timeout: 5000 });
   check(await page.locator("#tboard .sq").count() === 64, "trainer shows a board");
+  // The Claude viewer marks the page root with data-theme; trainer buttons must still work.
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+  await page.click("#hint");
+  check(await page.locator("#tboard .sq.hint").count() === 1, "hint highlights a piece with data-theme set on the root");
+  await page.click("#giveup");
+  check(await page.locator("#view-trainer .card.good").count() === 1, "show the answer reveals the solution");
+  await page.click("[data-step='1']");
+  check(await page.locator("#tboard .sq").count() === 64, "the solution line can be stepped through");
+  await page.click("#next");
+  check(await page.locator("#tboard").count() === 1, "next position loads");
+  const chip = page.locator("#view-trainer .chip[data-filter]").nth(1);
+  await chip.click();
+  check(await page.locator("#view-trainer .chip[aria-pressed=true]").count() === 1 && await page.locator("#tboard").count() === 1, "theme filter keeps a board on screen");
+  await page.click("#view-trainer .chip[data-filter=all]");
+  await page.evaluate(() => document.documentElement.removeAttribute("data-theme"));
 
   // Delete.
   await page.click("#tab-games"); await page.waitForSelector("tr.click", { timeout: 5000 }); await page.click("tr.click button");

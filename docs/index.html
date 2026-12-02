@@ -477,8 +477,8 @@ function renderTrainer() {
   if (!D.puzzles.length) { el.innerHTML = '<div class="empty"><h2>No drill positions yet</h2><p>Every mistake and blunder from your analysed games becomes a position here: you are put back at the moment before the error and asked to find the better move.</p></div>'; return; }
   const themes = Array.from(new Set(D.puzzles.map(p => p.theme)));
   const learned = D.puzzles.filter(p => (srs[p.id] || {}).box >= 3).length;
-  let h = '<div class="block"><h2>Your mistakes, replayed</h2><p class="muted">' + D.puzzles.length + " positions from your own games · " + D.puzzles.filter(isDue).length + " due now · " + learned + ' learned. Solved positions come back after 1, 3, 7, 16 and 35 days. Progress is saved in this browser only.</p><div class="chips">' +
-    '<button class="chip" data-theme="all" aria-pressed="' + (T.theme === "all") + '">All</button>' + themes.map(t => '<button class="chip" data-theme="' + t + '" aria-pressed="' + (T.theme === t) + '">' + esc(D.themes[t].short) + "</button>").join("") + "</div></div>";
+  let h = '<div class="block"><h2>Your mistakes, replayed</h2><p class="muted">' + D.puzzles.length + " positions from your own games · " + D.puzzles.filter(isDue).length + " due now · " + learned + ' learned. Solved positions come back after 1, 3, 7, 16 and 35 days.</p><div class="chips">' +
+    '<button class="chip" data-filter="all" aria-pressed="' + (T.theme === "all") + '">All</button>' + themes.map(t => '<button class="chip" data-filter="' + t + '" aria-pressed="' + (T.theme === t) + '">' + esc(D.themes[t].short) + "</button>").join("") + "</div></div>";
   const c = T.cur;
   if (!c) {
     h += '<div class="empty"><h2>Nothing due right now</h2><p>You are up to date. New positions arrive with every game you analyse, and solved ones return on schedule.</p><div class="btns"><button class="btn" id="redo">Practise all again anyway</button></div></div>';
@@ -576,7 +576,8 @@ document.addEventListener("keydown", e => {
 });
 $("#view-trainer").addEventListener("click", e => {
   const t = e.target, c = T.cur;
-  const th = t.closest("[data-theme]"); if (th) { T.theme = th.dataset.theme; buildQueue(); loadPuzzle(); return renderTrainer(); }
+  // Not "data-theme": the Claude viewer sets that attribute on the page root for dark mode.
+  const th = t.closest(".chip[data-filter]"); if (th) { T.theme = th.dataset.filter; buildQueue(); loadPuzzle(); return renderTrainer(); }
   if (t.closest("#redo")) { T.queue = D.puzzles.filter(p => T.theme === "all" || p.theme === T.theme).map(p => p.id); loadPuzzle(); return renderTrainer(); }
   if (!c) return;
   if (t.closest("#next")) { loadPuzzle(); return renderTrainer(); }
