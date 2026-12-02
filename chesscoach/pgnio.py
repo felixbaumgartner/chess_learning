@@ -124,7 +124,7 @@ def game_id(pg: ParsedGame) -> str:
     m = re.search(r"chess\.com/game/(?:live|daily)/(\d+)", link)
     if m:
         return f"cc-{m.group(1)}"
-    m = re.search(r"lichess\.org/(\w{8})", link)
+    m = re.search(r"lichess\.org/(?:game/)?(\w{8})", link)
     if m:
         return f"li-{m.group(1)}"
     h = hashlib.sha1()
@@ -169,9 +169,21 @@ def opening_family(name: str) -> str:
     return " ".join(words[:3]) if words else "?"
 
 
-def termination(headers: dict) -> str:
+GENERIC_NAMES = {"", "?", "anonymous", "anon", "white", "black", "player"}
+
+
+def termination(headers: dict, final_board: chess.Board | None = None) -> str:
     """Short reason the game ended: checkmate, resignation, time, abandoned, draw type..."""
     t = (headers.get("Termination") or "").lower()
+    if t == "normal" and final_board is not None:
+        # Lichess says only "Normal": work out what that means from the final position.
+        if final_board.is_checkmate():
+            return "checkmate"
+        if final_board.is_stalemate():
+            return "stalemate"
+        if final_board.is_insufficient_material():
+            return "insufficient material"
+        return "resignation" if headers.get("Result") in ("1-0", "0-1") else "draw"
     for key, label in [
         ("checkmate", "checkmate"),
         ("resign", "resignation"),
@@ -194,7 +206,7 @@ def resolve_side(pg: ParsedGame, usernames: list[str], side: str | None = None) 
     """Which colour the user played: explicit --as wins, else match known usernames."""
     if side:
         return chess.WHITE if side.lower().startswith("w") else chess.BLACK
-    names = {u.lower() for u in usernames if u}
+    names = {u.lower() for u in usernames if u and u.lower() not in GENERIC_NAMES}
     w, b = pg.white.lower(), pg.black.lower()
     if w in names and b not in names:
         return chess.WHITE

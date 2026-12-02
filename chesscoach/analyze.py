@@ -58,9 +58,10 @@ def _clamp_cp(v: int) -> int:
 
 
 def _points(n: int) -> str:
+    """Material in words. Only a single pawn is named; anything else is given in points,
+    because 5 points can be a rook or a bishop and two pawns."""
     n = abs(n)
-    what = {1: "a pawn", 2: "two pawns", 3: "a minor piece", 5: "a rook", 9: "a queen"}.get(n)
-    return what or f"{n} points of material"
+    return "a pawn" if n == 1 else f"{n} points of material"
 
 
 # ------------------------------------------------------------------ error detail
@@ -163,8 +164,8 @@ def _describe(
                 if before.is_capture(played):
                     theme = "bad_capture"
                     text = (
-                        f"{played_l} loses material in the exchange: after {refutation} "
-                        f"you end up down {_points(mat_played - min(0, mat_best))}."
+                        f"{played_l} loses material: after {refutation} "
+                        f"you come out {_points(mat_played - min(0, mat_best))} worse off."
                     )
                 else:
                     theme = "hung_piece_moved"
@@ -545,7 +546,7 @@ def analyse_game(
     result = _result_for(pg.headers.get("Result", "*"), color)
     was_winning = any(a >= 80 and b >= 80 for a, b in zip(wins_player, wins_player[1:]))
     was_losing = any(a <= 20 and b <= 20 for a, b in zip(wins_player, wins_player[1:]))
-    term = termination(pg.headers)
+    term = termination(pg.headers, boards[-1])
     story = {
         "max_win": round(max(wins_player), 1),
         "min_win": round(min(wins_player), 1),

@@ -11,22 +11,34 @@ A personal chess improvement tool. You play a game, share the PGN, and get:
 
 ## How to use it
 
-### With Claude (the intended way)
+### The app
 
-Open this repo in Claude Code and paste the PGN of the game you just played. On chess.com: open the game, then
-Share, then PGN, and copy the text. The first time, also tell Claude your chess.com username.
+Open the app, press **+ Add game**, and choose the PGN file of a game you played (or paste the text). The first
+time, type your chess.com or Lichess username under "Your details" so the app knows which side is you. If a game
+has no names, it asks.
 
-Claude runs the analysis, writes you a short review with at most three lessons, updates your progress, and
-commits the result. `CLAUDE.md` holds the instructions Claude follows.
+The game is analysed on your own device in a few seconds. You land on the review, and the Progress, Trainer and
+Plan tabs update.
 
-Useful things to say:
+- As a Claude artifact: the link is in `coach.json` (`dashboard_url`). Games are saved to that page in your
+  Claude account, and the review page can ask Claude to write a coach review.
+- Self-hosted: turn on GitHub Pages for the `/docs` folder of this repo, or serve `docs/` with any web server
+  (`python3 -m http.server --directory docs`). Games are then saved in that browser only.
+
+Getting the PGN: on chess.com open the finished game, press Share, choose the PGN tab, and download it.
+
+### With Claude in chat
+
+You can also paste or attach a PGN in a Claude Code session on this repo. Claude runs the same analysis with the
+command-line tool, writes you a short review with at most three lessons, and commits the result. `CLAUDE.md`
+holds the instructions Claude follows. Useful things to say:
 
 - "Here is my game: (paste PGN)"
 - "How am I doing against my goal?"
 - "Quiz me on my mistakes"
 - "What should I play here? (paste FEN)"
 
-### On your own machine
+### Command line
 
 ```bash
 ./setup.sh
@@ -56,13 +68,11 @@ Try it on the bundled example: `./coach analyze examples/sample_game.pgn --as bl
 |---|---|
 | `reports/<game>.md` | The review of one game: scorecard, key moments, opening and time checks |
 | `PROGRESS.md` | Your numbers, error profile, current focus and game log |
-| `docs/index.html` | Dashboard, move-by-move review board and the trainer, in one page |
+| `docs/` | The app: upload, review board, progress, trainer, plan |
 | `training/PLAN.md` | The six-month plan and the weekly routine |
 | `data/games/*.json` | Full analysis data per game |
 | `data/puzzles.json` | Your personal drill positions |
 | `games/*.pgn` | The games you shared |
-
-To view the dashboard, open `docs/index.html` in a browser, or turn on GitHub Pages for the `/docs` folder.
 
 ## How the review works
 
@@ -88,5 +98,13 @@ line, believe the line.
 .venv/bin/python -m pytest -q
 ```
 
-`tests/test_analyze.py` contains small positions where the correct diagnosis is known. The code map is at the
-end of `CLAUDE.md`.
+```bash
+node tests/js/test_core.js
+```
+
+The analysis exists twice with the same rules: in Python (`chesscoach/`, used by the command line) and in
+JavaScript (`docs/app/core.js`, used by the app). Both test suites contain small positions where the correct
+diagnosis is known. The code map is at the end of `CLAUDE.md`.
+
+The engine in `docs/engine/` is Stockfish.js 17.1, distributed under the GPLv3 (see `docs/engine/README.md`).
+chess.js in `docs/app/` is BSD-licensed.

@@ -103,12 +103,15 @@ def test_site_contains_data_and_is_self_contained(analysed):
     assert "__DATA__" not in html
     start = html.index('<script id="data" type="application/json">') + len('<script id="data" type="application/json">')
     payload = json.loads(html[start : html.index("</script>", start)].replace("<\\/", "</"))
-    assert payload["games_total"] == 2
-    assert [g["id"] for g in payload["games"]] == ["cc-222", "cc-111"]  # newest first
-    g = payload["games"][0]
-    assert len(g["plies"]) == 7 and g["plies"][-1][0] == "Qxf7#"
-    assert all(p["legal"] and p["placement"] for p in payload["puzzles"])
+    # Games analysed in the repo ship inside the page; the browser builds the views from them.
+    assert [g["id"] for g in payload["games_full"]] == ["cc-111", "cc-222"]
+    assert len(payload["games_full"][1]["plies"]) == 7
+    assert set(payload["static"]) == {"themes", "flags", "groups", "opening_issues"}
+    assert payload["static"]["themes"]["allowed_mate"]["habit"]
+    assert payload["cfg"]["usernames"] == ["TestUser"]
     assert len(payload["plan"]["phases"]) == 4
+    for script in ("app/chess.js", "app/core.js", "app/engine.js"):
+        assert f'<script src="{script}"></script>' in html
 
 
 def test_artifact_variant_has_no_document_wrapper(analysed, capsys):

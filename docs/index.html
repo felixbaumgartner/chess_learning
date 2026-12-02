@@ -170,6 +170,21 @@ ul.plain { margin: 0; padding-left: 1.1rem; display: grid; gap: 6px; }
 .phase { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; display: grid; gap: 8px; }
 .phase.now { border-color: var(--accent); box-shadow: inset 4px 0 0 var(--accent); }
 .phase-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; align-items: baseline; }
+.tabs .spacer { flex: 1; }
+.tabs .add-tab { color: var(--on-accent); background: var(--accent); border-radius: var(--radius) var(--radius) 0 0; border-bottom-color: var(--accent); }
+.tabs .add-tab[aria-selected="true"] { color: var(--on-accent); }
+.drop { display: grid; gap: 6px; justify-items: center; text-align: center; padding: 28px 16px; background: var(--surface); border: 2px dashed var(--line); border-radius: var(--radius); cursor: pointer; }
+.drop.over, .drop:hover { border-color: var(--accent); background: var(--accent-soft); }
+.drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.drop strong { font-family: var(--font-display); font-size: 1.1rem; }
+textarea, input[type="text"], input[type="number"], input[type="date"] { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; width: 100%; }
+textarea { font-family: var(--font-mono); font-size: .82rem; min-height: 120px; resize: vertical; }
+.progress { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
+.progress i { display: block; height: 100%; width: 0; background: var(--accent); }
+.form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 12px; }
+.form label { display: grid; gap: 4px; font-size: .85rem; color: var(--muted); }
+.notice { font-size: .9rem; } .notice.err { color: var(--bad); }
+@media (max-width: 480px) { .tabs { gap: 0; } .tabs button { padding: 8px 8px; font-size: .92rem; } .tabs .count { margin-left: 2px; padding: 1px 5px; } }
 @media (prefers-reduced-motion: no-preference) { .track .fill, .bar-row .bar i { transition: width .4s ease; } }
 </style>
 </head>
@@ -196,6 +211,8 @@ ul.plain { margin: 0; padding-left: 1.1rem; display: grid; gap: 6px; }
       <button role="tab" id="tab-games" data-view="games">Games</button>
       <button role="tab" id="tab-trainer" data-view="trainer">Trainer<span class="count" id="due-count" hidden></span></button>
       <button role="tab" id="tab-plan" data-view="plan">Plan</button>
+      <span class="spacer"></span>
+      <button role="tab" id="tab-add" class="add-tab" data-view="add">+ Add game</button>
     </nav>
   </header>
   <main>
@@ -204,14 +221,20 @@ ul.plain { margin: 0; padding-left: 1.1rem; display: grid; gap: 6px; }
     <section class="view" id="view-games" hidden></section>
     <section class="view" id="view-trainer" hidden></section>
     <section class="view" id="view-plan" hidden></section>
+    <section class="view" id="view-add" hidden></section>
   </main>
 </div>
-<script id="data" type="application/json">{"sample":false,"profile":{"games":0,"goal":{"start_rating":1050,"target_rating":1500,"start_date":"2026-12-02","target_date":"2027-06-02","days_left":182,"expected_today":1050,"current_rating":null,"on_track":null,"points_to_go":450},"generated":"2026-12-02","focus":[]},"games":[],"games_total":0,"puzzles":[],"plan":{"checklist":[{"step":"Their move","text":"What did the opponent's last move change? What does it attack, and what did it stop defending?"},{"step":"Forcing moves","text":"Look at every check, capture and threat you have, even the ones that look bad."},{"step":"Pick a candidate","text":"Choose the move you want. If nothing is forcing, improve your worst piece."},{"step":"Blunder check","text":"Picture the board after your move. What are their checks, captures and threats now? Only then move."}],"week":[{"what":"Tactics, every day","how_much":"20-30 min","how":"Your personal deck in the trainer first, then puzzles on your current focus themes. Accuracy over speed: aim for 85%+, no guessing."},{"what":"Rapid games","how_much":"3-5 per week","how":"15|10 or 10-minute games. No bullet. Stop for the day after two losses in a row."},{"what":"Review every game","how_much":"15 min each","how":"First find your three worst moves on your own. Then share the PGN for the engine review and compare."},{"what":"Endgames","how_much":"30 min, once a week","how":"One topic per week from the current phase. Play the position out against an engine until you win it three times in a row."},{"what":"Openings","how_much":"20 min, once a week","how":"Only fix what your reviews showed: the line that went wrong, up to move 8. No memorising beyond that."},{"what":"Weekly check-in","how_much":"10 min, Sunday","how":"Read PROGRESS.md. If the top error type changed, change what you drill."}],"phases":[{"key":"safety","title":"Stop giving pieces away","weeks":[1,6],"rating":[1050,1150],"why":"Below 1200 most games are decided by a piece left hanging or a one-move threat that went unnoticed. Fixing this alone is worth 100+ points.","work":["Use the four-step checklist on every move until it is automatic.","Puzzles: hanging pieces, mate in 1, mate in 2. Slow and accurate.","Opening principles only: centre pawn, knights and bishops out, castle by move 10, do not move a piece twice.","Endgames: checkmate with king and queen, and with king and rook, without thinking."],"targets":{"blunders_per_game":2.5,"note":"Hung-piece errors (the three 'safety' types) cut in half."},"from":"2026-12-02","to":"2027-01-12"},{"key":"tactics","title":"See the standard tactics","weeks":[7,12],"rating":[1150,1250],"why":"Once you stop giving material away, games are won by spotting the opponent's loose pieces first.","work":["Themed puzzles: forks, pins, skewers, discovered attacks, removing the defender, back-rank mates.","Before each move, count the opponent's undefended pieces. Two or more usually means a tactic exists.","Pick one simple repertoire and stay with it: one first move as White, one reply to 1.e4, one reply to 1.d4.","Endgames: king and pawn versus king (opposition, the square of the pawn)."],"targets":{"blunders_per_game":2.0,"note":"'Missed free material' and 'missed tactic' errors trending down."},"from":"2027-01-13","to":"2027-02-23"},{"key":"calculation","title":"Calculate and convert","weeks":[13,18],"rating":[1250,1375],"why":"At 1300 opponents stop collapsing on their own. You need to calculate two or three moves reliably and win the won games.","work":["Calculation puzzles: write down the full line before touching a piece. Check all of it.","When ahead: trade pieces, not pawns; shut down counterplay before attacking; keep the blunder check going.","Time: use most of your clock. Slow down whenever there is contact between the armies.","Endgames: basic rook endings (cut the king off, rook behind the passed pawn, the Lucena and Philidor ideas)."],"targets":{"blunders_per_game":1.5,"note":"Win at least 80% of the games where you reach a clearly winning position."},"from":"2027-02-24","to":"2027-04-06"},{"key":"planning","title":"Play with a plan","weeks":[19,26],"rating":[1375,1500],"why":"With tactics under control, the remaining points come from better piece placement and from knowing your openings' typical middlegames.","work":["Quiet positions: improve the worst piece, put rooks on open files, create and attack a weakness.","Study the pawn structures your own openings lead to, using your own games as the examples.","Deepen the repertoire only where your results by opening are poor.","Keep the daily tactics. They are never finished."],"targets":{"blunders_per_game":1.2,"note":"Accuracy steady across all three phases of the game."},"from":"2027-04-07","to":"2027-06-01"}],"current":0},"themes":{"hung_piece_moved":{"label":"Moved a piece onto an attacked square","short":"Moved into capture","group":"safety","habit":"Before you let go of a piece, look at the square it lands on: count attackers and defenders of that square.","drill":"Blunder-check drill: before every move in your next 5 games, say (in your head) what your opponent captures next.","puzzles":["https://lichess.org/training/hangingPiece","https://lichess.org/training/defensiveMove"]},"hung_piece_ignored":{"label":"Left an attacked piece hanging","short":"Ignored a threat","group":"safety","habit":"After every opponent move ask: what does that move attack now? Check every piece of yours it touches.","drill":"For each opponent move, name its threat before you look at your own ideas.","puzzles":["https://lichess.org/training/hangingPiece","https://lichess.org/training/defensiveMove"]},"hung_piece_unguarded":{"label":"Moved a defender away / unguarded a piece","short":"Removed a defender","group":"safety","habit":"Before moving a piece ask: what was this piece doing? If it was guarding something, that thing needs a new guard first.","drill":"Loose-pieces scan: each move, count your undefended pieces. Two or more is a warning.","puzzles":["https://lichess.org/training/hangingPiece","https://lichess.org/training/capturingDefender"]},"bad_capture":{"label":"Miscounted an exchange","short":"Bad capture","group":"calculation","habit":"Before a capture, count: attackers vs defenders on that square, and trade the cheapest piece first.","drill":"Exchange counting: 10 puzzles a day where you only write down who wins the capture sequence before moving.","puzzles":["https://lichess.org/training/advantage","https://lichess.org/training/short"]},"allowed_tactic":{"label":"Walked into a tactic","short":"Allowed a tactic","group":"safety","habit":"Blunder check: after choosing a move, look for the opponent's checks, captures and threats in the new position before you play it.","drill":"Solve puzzles from the losing side's view: after each solution, say what the previous move should have been.","puzzles":["https://lichess.org/training/fork","https://lichess.org/training/pin","https://lichess.org/training/discoveredAttack"]},"allowed_mate":{"label":"Allowed a forced checkmate","short":"Allowed mate","group":"safety","habit":"Every move, check your king: which enemy pieces point at it, and does it have an escape square (luft)?","drill":"Mate patterns: back-rank, smothered, queen+bishop battery on h7/h2, ladder mate.","puzzles":["https://lichess.org/training/mateIn1","https://lichess.org/training/mateIn2","https://lichess.org/training/backRankMate"]},"missed_mate":{"label":"Missed a forced checkmate","short":"Missed mate","group":"vision","habit":"When your pieces are near the enemy king, look at every check first, even the ones that look silly.","drill":"20 mate-in-1 and mate-in-2 puzzles daily until they feel automatic.","puzzles":["https://lichess.org/training/mateIn1","https://lichess.org/training/mateIn2","https://lichess.org/training/mateIn3"]},"missed_free_piece":{"label":"Did not take free material","short":"Missed free material","group":"vision","habit":"After every opponent move ask: did that move leave something undefended? Scan all captures, every move.","drill":"Hanging-piece puzzles at speed; aim for 90%+ accuracy.","puzzles":["https://lichess.org/training/hangingPiece"]},"missed_tactic":{"label":"Missed a winning tactic","short":"Missed tactic","group":"vision","habit":"Checks, captures, threats: list the forcing moves before considering quiet ones.","drill":"30 minutes of themed tactics a day (forks, pins, skewers, discovered attacks).","puzzles":["https://lichess.org/training/fork","https://lichess.org/training/pin","https://lichess.org/training/skewer","https://lichess.org/training/discoveredAttack"]},"missed_opportunity":{"label":"Did not punish an opponent error","short":"Missed chance","group":"vision","habit":"When the opponent plays something odd, pause: odd moves are often mistakes.","drill":"Review opponent blunders in your own games and find the punishment.","puzzles":["https://lichess.org/training/advantage"]},"positional":{"label":"Positional or strategic slip","short":"Positional slip","group":"strategy","habit":"With no tactic available: improve your worst-placed piece, or contest an open file.","drill":"Low priority below 1500. Fix the tactical themes first.","puzzles":[]}},"groups":{"safety":"Safety (giving material or mate away)","vision":"Vision (missing what was there to win)","calculation":"Calculation (miscounting a sequence)","strategy":"Strategy (no immediate tactic)"}}</script>
+<script id="data" type="application/json">{"sample":false,"static":{"themes":{"hung_piece_moved":{"label":"Moved a piece onto an attacked square","short":"Moved into capture","group":"safety","habit":"Before you let go of a piece, look at the square it lands on: count attackers and defenders of that square.","drill":"Blunder-check drill: before every move in your next 5 games, say (in your head) what your opponent captures next.","puzzles":["https://lichess.org/training/hangingPiece","https://lichess.org/training/defensiveMove"]},"hung_piece_ignored":{"label":"Left an attacked piece hanging","short":"Ignored a threat","group":"safety","habit":"After every opponent move ask: what does that move attack now? Check every piece of yours it touches.","drill":"For each opponent move, name its threat before you look at your own ideas.","puzzles":["https://lichess.org/training/hangingPiece","https://lichess.org/training/defensiveMove"]},"hung_piece_unguarded":{"label":"Moved a defender away / unguarded a piece","short":"Removed a defender","group":"safety","habit":"Before moving a piece ask: what was this piece doing? If it was guarding something, that thing needs a new guard first.","drill":"Loose-pieces scan: each move, count your undefended pieces. Two or more is a warning.","puzzles":["https://lichess.org/training/hangingPiece","https://lichess.org/training/capturingDefender"]},"bad_capture":{"label":"Miscounted an exchange","short":"Bad capture","group":"calculation","habit":"Before a capture, count: attackers vs defenders on that square, and trade the cheapest piece first.","drill":"Exchange counting: 10 puzzles a day where you only write down who wins the capture sequence before moving.","puzzles":["https://lichess.org/training/advantage","https://lichess.org/training/short"]},"allowed_tactic":{"label":"Walked into a tactic","short":"Allowed a tactic","group":"safety","habit":"Blunder check: after choosing a move, look for the opponent's checks, captures and threats in the new position before you play it.","drill":"Solve puzzles from the losing side's view: after each solution, say what the previous move should have been.","puzzles":["https://lichess.org/training/fork","https://lichess.org/training/pin","https://lichess.org/training/discoveredAttack"]},"allowed_mate":{"label":"Allowed a forced checkmate","short":"Allowed mate","group":"safety","habit":"Every move, check your king: which enemy pieces point at it, and does it have an escape square (luft)?","drill":"Mate patterns: back-rank, smothered, queen+bishop battery on h7/h2, ladder mate.","puzzles":["https://lichess.org/training/mateIn1","https://lichess.org/training/mateIn2","https://lichess.org/training/backRankMate"]},"missed_mate":{"label":"Missed a forced checkmate","short":"Missed mate","group":"vision","habit":"When your pieces are near the enemy king, look at every check first, even the ones that look silly.","drill":"20 mate-in-1 and mate-in-2 puzzles daily until they feel automatic.","puzzles":["https://lichess.org/training/mateIn1","https://lichess.org/training/mateIn2","https://lichess.org/training/mateIn3"]},"missed_free_piece":{"label":"Did not take free material","short":"Missed free material","group":"vision","habit":"After every opponent move ask: did that move leave something undefended? Scan all captures, every move.","drill":"Hanging-piece puzzles at speed; aim for 90%+ accuracy.","puzzles":["https://lichess.org/training/hangingPiece"]},"missed_tactic":{"label":"Missed a winning tactic","short":"Missed tactic","group":"vision","habit":"Checks, captures, threats: list the forcing moves before considering quiet ones.","drill":"30 minutes of themed tactics a day (forks, pins, skewers, discovered attacks).","puzzles":["https://lichess.org/training/fork","https://lichess.org/training/pin","https://lichess.org/training/skewer","https://lichess.org/training/discoveredAttack"]},"missed_opportunity":{"label":"Did not punish an opponent error","short":"Missed chance","group":"vision","habit":"When the opponent plays something odd, pause: odd moves are often mistakes.","drill":"Review opponent blunders in your own games and find the punishment.","puzzles":["https://lichess.org/training/advantage"]},"positional":{"label":"Positional or strategic slip","short":"Positional slip","group":"strategy","habit":"With no tactic available: improve your worst-placed piece, or contest an open file.","drill":"Low priority below 1500. Fix the tactical themes first.","puzzles":[]}},"flags":{"missed_threat":"the threat was already on the board before your move","too_fast":"played almost instantly","time_trouble":"played in time trouble","long_think":"played after a long think","while_winning":"you were clearly winning","while_losing":"you were already clearly worse","opp_just_blundered":"the opponent had just made a mistake","missed_mate":"a forced mate was available","missed_win":"a winning move was available instead"},"groups":{"safety":"Safety (giving material or mate away)","vision":"Vision (missing what was there to win)","calculation":"Calculation (miscounting a sequence)","strategy":"Strategy (no immediate tactic)"},"opening_issues":{"never_castled":"Your king never castled.","late_castling":"You castled late (after move 12).","early_queen":"Your queen came out in the first 5 moves.","moved_piece_twice":"You moved the same piece more than once before finishing development.","slow_development":"Only two or fewer minor pieces were developed by move 10.","too_many_pawn_moves":"Six or more of your first 10 moves were pawn moves."}},"plan":{"checklist":[{"step":"Their move","text":"What did the opponent's last move change? What does it attack, and what did it stop defending?"},{"step":"Forcing moves","text":"Look at every check, capture and threat you have, even the ones that look bad."},{"step":"Pick a candidate","text":"Choose the move you want. If nothing is forcing, improve your worst piece."},{"step":"Blunder check","text":"Picture the board after your move. What are their checks, captures and threats now? Only then move."}],"week":[{"what":"Tactics, every day","how_much":"20-30 min","how":"Your personal deck in the trainer first, then puzzles on your current focus themes. Accuracy over speed: aim for 85%+, no guessing."},{"what":"Rapid games","how_much":"3-5 per week","how":"15|10 or 10-minute games. No bullet. Stop for the day after two losses in a row."},{"what":"Review every game","how_much":"15 min each","how":"First find your three worst moves on your own. Then share the PGN for the engine review and compare."},{"what":"Endgames","how_much":"30 min, once a week","how":"One topic per week from the current phase. Play the position out against an engine until you win it three times in a row."},{"what":"Openings","how_much":"20 min, once a week","how":"Only fix what your reviews showed: the line that went wrong, up to move 8. No memorising beyond that."},{"what":"Weekly check-in","how_much":"10 min, Sunday","how":"Read PROGRESS.md. If the top error type changed, change what you drill."}],"phases":[{"key":"safety","title":"Stop giving pieces away","weeks":[1,6],"rating":[1050,1150],"why":"Below 1200 most games are decided by a piece left hanging or a one-move threat that went unnoticed. Fixing this alone is worth 100+ points.","work":["Use the four-step checklist on every move until it is automatic.","Puzzles: hanging pieces, mate in 1, mate in 2. Slow and accurate.","Opening principles only: centre pawn, knights and bishops out, castle by move 10, do not move a piece twice.","Endgames: checkmate with king and queen, and with king and rook, without thinking."],"targets":{"blunders_per_game":2.5,"note":"Hung-piece errors (the three 'safety' types) cut in half."},"from":"2026-12-02","to":"2027-01-12"},{"key":"tactics","title":"See the standard tactics","weeks":[7,12],"rating":[1150,1250],"why":"Once you stop giving material away, games are won by spotting the opponent's loose pieces first.","work":["Themed puzzles: forks, pins, skewers, discovered attacks, removing the defender, back-rank mates.","Before each move, count the opponent's undefended pieces. Two or more usually means a tactic exists.","Pick one simple repertoire and stay with it: one first move as White, one reply to 1.e4, one reply to 1.d4.","Endgames: king and pawn versus king (opposition, the square of the pawn)."],"targets":{"blunders_per_game":2.0,"note":"'Missed free material' and 'missed tactic' errors trending down."},"from":"2027-01-13","to":"2027-02-23"},{"key":"calculation","title":"Calculate and convert","weeks":[13,18],"rating":[1250,1375],"why":"At 1300 opponents stop collapsing on their own. You need to calculate two or three moves reliably and win the won games.","work":["Calculation puzzles: write down the full line before touching a piece. Check all of it.","When ahead: trade pieces, not pawns; shut down counterplay before attacking; keep the blunder check going.","Time: use most of your clock. Slow down whenever there is contact between the armies.","Endgames: basic rook endings (cut the king off, rook behind the passed pawn, the Lucena and Philidor ideas)."],"targets":{"blunders_per_game":1.5,"note":"Win at least 80% of the games where you reach a clearly winning position."},"from":"2027-02-24","to":"2027-04-06"},{"key":"planning","title":"Play with a plan","weeks":[19,26],"rating":[1375,1500],"why":"With tactics under control, the remaining points come from better piece placement and from knowing your openings' typical middlegames.","work":["Quiet positions: improve the worst piece, put rooks on open files, create and attack a weakness.","Study the pawn structures your own openings lead to, using your own games as the examples.","Deepen the repertoire only where your results by opening are poor.","Keep the daily tactics. They are never finished."],"targets":{"blunders_per_game":1.2,"note":"Accuracy steady across all three phases of the game."},"from":"2027-04-07","to":"2027-06-01"}],"current":0},"cfg":{"usernames":[],"start_rating":1050,"target_rating":1500,"start_date":"2026-12-02","target_date":"2027-06-02"},"games_full":[]}</script>
+<script src="app/chess.js"></script>
+<script src="app/core.js"></script>
+<script src="app/engine.js"></script>
 <script>
 (function () {
 "use strict";
-const D = JSON.parse(document.getElementById("data").textContent);
-const P = D.profile, $ = (s, el) => (el || document).querySelector(s);
+const B = JSON.parse(document.getElementById("data").textContent), S = B["static"], Core = window.CoachCore;
+Core.init(window.Chess);
+let D = null, P = null;
+const $ = (s, el) => (el || document).querySelector(s);
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const md = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
 const fmt = (v, d) => v == null ? "-" : Number(v).toFixed(d == null ? 1 : d);
@@ -272,7 +295,7 @@ function renderHeader() {
     '<div class="track" role="img" aria-label="Rating progress from ' + g.start_rating + " to " + g.target_rating + '"><div class="fill" style="width:' + pct(cur == null ? g.start_rating : cur) + '%"></div>' +
     '<div class="pace" style="left:' + pct(g.expected_today) + '%" title="Straight-line pace today: ' + g.expected_today + '"></div></div>' +
     '<div class="goal-line"><span>' + (cur == null ? "No rated games analysed yet" : (g.on_track ? "On pace" : "Behind pace") + " (pace today: " + g.expected_today + ")") + "</span><span>" + g.points_to_go + " points to go</span></div>";
-  if (D.sample) $("#sample-banner").hidden = false;
+  $("#sample-banner").hidden = !D.sample;
 }
 
 /* ---------- progress view ---------- */
@@ -311,7 +334,7 @@ function trendSVG(values, o) {
 function renderProgress() {
   const el = $("#view-progress");
   if (!P.games) {
-    el.innerHTML = '<div class="empty"><h2>No games analysed yet</h2><p>Play a game, then export its PGN (on chess.com: open the game, Share, PGN) and paste it to Claude in this project. The review, your error profile and your personal puzzles will appear here.</p><p class="muted">Until then, the Plan tab has the roadmap and the move checklist.</p></div>';
+    el.innerHTML = '<div class="empty"><h2>No games analysed yet</h2><p>Upload the PGN of a game you played. You get a move-by-move review, your error profile builds up here, and each mistake becomes a puzzle in the Trainer.</p><div class="btns"><button class="btn primary" data-goto="add">Add your first game</button></div><p class="muted">Until then, the Plan tab has the roadmap and the move checklist.</p></div>';
     return;
   }
   const o = P.overall, r = P.recent, e = P.earlier, rec = P.record;
@@ -360,18 +383,18 @@ function renderProgress() {
 let review = null;
 function renderGames() {
   const el = $("#view-games");
-  if (!D.games.length) { el.innerHTML = '<div class="empty"><h2>No games yet</h2><p>Analysed games show up here with a move-by-move review.</p></div>'; return; }
+  if (!D.games.length) { el.innerHTML = '<div class="empty"><h2>No games yet</h2><p>Analysed games show up here with a move-by-move review.</p><div class="btns"><button class="btn primary" data-goto="add">Add a game</button></div></div>'; return; }
   if (review) return renderReview();
   el.innerHTML = '<div class="block"><h2>Analysed games</h2><div class="tbl-wrap"><table><thead><tr><th>Date</th><th>Opponent</th><th>As</th><th>Result</th><th class="num">Accuracy</th><th class="num">??</th><th class="num">?</th><th>Opening</th></tr></thead><tbody>' +
     D.games.map((g, i) => '<tr class="click" data-g="' + i + '"><td class="mono">' + esc(g.date || "-") + '</td><td><button class="linkish" data-g="' + i + '">' + esc(g.opponent) + (g.opponent_rating ? " (" + g.opponent_rating + ")" : "") + "</button></td><td>" + esc(g.player) +
       '</td><td><span class="pill ' + esc(g.result) + '">' + esc(g.result) + '</span></td><td class="num mono">' + fmt(g.you.accuracy) + '</td><td class="num mono">' + g.you.blunder + '</td><td class="num mono">' + g.you.mistake + "</td><td>" + esc(g.opening) + "</td></tr>").join("") +
     "</tbody></table></div>" + (D.games_total > D.games.length ? '<p class="muted">Showing the latest ' + D.games.length + " of " + D.games_total + " games. Older ones still count in the statistics.</p>" : "") + "</div>";
 }
-function openGame(i) {
+function openGame(i, keepScroll) {
   const g = D.games[i], errs = g.errors.filter(e => e["class"] !== "inaccuracy").sort((a, b) => b.loss - a.loss);
-  review = { g: g, ply: errs.length ? errs[0].ply - 1 : 0, pos: [parsePlacement(g.start)].concat(g.plies.map(p => parsePlacement(p[1]))) };
+  review = { g: g, ply: errs.length ? errs[0].ply : 0, pos: [parsePlacement(g.start)].concat(g.plies.map(p => parsePlacement(p[1]))) };
   renderReview();
-  window.scrollTo(0, 0);
+  if (!keepScroll) window.scrollTo(0, 0);
 }
 function evalChartSVG(g, ply) {
   const n = g.plies.length, W = 480, H = 90, x = i => (i / Math.max(1, n)) * W, flip = g.player === "black";
@@ -417,7 +440,10 @@ function renderReview() {
     '<div class="two"><div class="block"><h3>Scorecard</h3><div class="tbl-wrap"><table><thead><tr><th></th><th class="num">You</th><th class="num">Opponent</th></tr></thead><tbody>' +
     [["Accuracy", "accuracy"], ["Blunders", "blunder"], ["Mistakes", "mistake"], ["Inaccuracies", "inaccuracy"]].map(r => "<tr><td>" + r[0] + '</td><td class="num mono">' + g.you[r[1]] + '</td><td class="num mono">' + g.opp[r[1]] + "</td></tr>").join("") + "</tbody></table></div></div>" +
     '<div class="block"><h3>Takeaways</h3>' + (g.lessons.length ? '<ul class="plain">' + g.lessons.map(l => "<li>" + md(l) + "</li>").join("") + "</ul>" : '<p class="muted">No mistakes or blunders. Well played.</p>') + "</div></div>" +
-    (g.notes ? '<div class="block"><h3>Coach notes</h3><div class="card" style="white-space:pre-wrap">' + md(g.notes) + "</div></div>" : "");
+    '<div class="block"><h3>Coach review</h3>' + (g.notes ? '<div class="card" style="white-space:pre-wrap" id="coach-text">' + md(g.notes) + "</div>" : '<div class="card" id="coach-text" hidden style="white-space:pre-wrap"></div>') +
+    '<p class="notice muted" id="coach-status">' + (Coach.sample ? "" : g.notes ? "" : "A written review needs Claude: open this page as a Claude artifact, or share the game with Claude in chat.") + "</p>" +
+    '<div class="btns">' + (Coach.sample ? '<button class="btn primary" id="coach-go">' + (g.notes ? "Rewrite the coach review" : "Write my coach review") + "</button>" : "") +
+    (g.source === "app" ? '<button class="btn" id="del-game">' + (review.confirmDelete ? "Really delete? Click again" : "Delete this game") + "</button>" : "") + "</div></div>";
   const c = $("#movelist .cur"); if (c) c.scrollIntoView({ block: "nearest" });
 }
 function reviewGo(to) {
@@ -431,7 +457,7 @@ function reviewGo(to) {
 const SRS_KEY = "chess-coach-srs-v1", GAPS = [0, 1, 3, 7, 16, 35], today = Math.floor(Date.now() / 864e5);
 let srs = {};
 try { srs = JSON.parse(localStorage.getItem(SRS_KEY)) || {}; } catch (e) { srs = {}; }
-const saveSrs = () => { try { localStorage.setItem(SRS_KEY, JSON.stringify(srs)); } catch (e) { /* progress just is not remembered */ } };
+const saveSrs = () => { try { localStorage.setItem(SRS_KEY, JSON.stringify(srs)); } catch (e) { /* progress just is not remembered */ } Store.saveSrs(srs); };
 const isDue = p => !srs[p.id] || srs[p.id].due <= today;
 let T = { theme: "all", queue: [], cur: null };
 function buildQueue() {
@@ -520,20 +546,25 @@ function renderPlan() {
 }
 
 /* ---------- routing and events ---------- */
-const VIEWS = ["progress", "games", "trainer", "plan"];
+const VIEWS = ["progress", "games", "trainer", "plan", "add"];
 function show(view) {
   if (VIEWS.indexOf(view) < 0) view = "progress";
   VIEWS.forEach(v => { $("#view-" + v).hidden = v !== view; $("#tab-" + v).setAttribute("aria-selected", v === view); });
   if (view === "games") renderGames();
   if (view === "trainer") { if (!T.cur) { buildQueue(); loadPuzzle(); } renderTrainer(); }
+  if (view === "add") renderAdd();
 }
 const currentView = () => (location.hash || "#progress").slice(1);
 window.addEventListener("hashchange", () => show(currentView()));
-$("#tabs").addEventListener("click", e => { const b = e.target.closest("button[data-view]"); if (!b) return; if (b.dataset.view === "games") review = null; location.hash = b.dataset.view; show(b.dataset.view); });
+// One render per navigation: changing the hash renders through hashchange; same view renders directly.
+const go = view => { if (currentView() === view) show(view); else location.hash = view; };
+$("#tabs").addEventListener("click", e => { const b = e.target.closest("button[data-view]"); if (!b) return; if (b.dataset.view === "games") review = null; go(b.dataset.view); });
 $("#view-games").addEventListener("click", e => {
   const t = e.target;
   const row = t.closest("[data-g]"); if (row) return openGame(+row.dataset.g);
   if (t.closest("#back")) { review = null; return renderGames(); }
+  if (t.closest("#coach-go")) return Coach.write(review.g.id);
+  if (t.closest("#del-game")) { if (!review.confirmDelete) { review.confirmDelete = true; return renderReview(); } return App.deleteGame(review.g.id); }
   const go = t.closest("[data-go]"); if (go) return reviewGo(go.dataset.go);
   const pb = t.closest("[data-ply]"); if (pb) return reviewGo(+pb.dataset.ply);
   const ch = t.closest(".evalchart"); if (ch && review) { const r = ch.getBoundingClientRect(); return reviewGo(Math.round((e.clientX - r.left) / r.width * review.g.plies.length)); }
@@ -561,10 +592,275 @@ $("#view-trainer").addEventListener("click", e => {
   }
 });
 
-renderHeader(); renderProgress(); renderPlan(); updateDueCount();
-const who = P.trend && P.trend.length ? D.games[0] && (D.games[0].player === "white" ? D.games[0].white : D.games[0].black) : "";
-$("#who").textContent = who || "";
-show(currentView());
+/* ---------- storage: the browser always, plus the Claude artifact database when present ---------- */
+const LS = { games: "chess-coach-games-v1", settings: "chess-coach-settings-v1", synced: "chess-coach-synced-v1" };
+const lsGet = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } };
+const plain = o => JSON.parse(JSON.stringify(o));
+const Store = {
+  db: null, chain: Promise.resolve(), srsTimer: null,
+  write(fn) { this.chain = this.chain.then(fn, fn).catch(() => {}); return this.chain; },
+  saveGame(g) {
+    const all = lsGet(LS.games, {}); all[g.id] = g;
+    const ok = lsSet(LS.games, all);
+    if (this.db) this.write(() => this.db.doc("games/" + g.id).set(plain(g)));
+    return ok || !!this.db;
+  },
+  deleteGame(id) {
+    const all = lsGet(LS.games, {}); delete all[id]; lsSet(LS.games, all);
+    if (this.db) this.write(() => this.db.doc("games/" + id).delete());
+  },
+  saveSettings(c) { lsSet(LS.settings, c); if (this.db) this.write(() => this.db.doc("state/settings").set(plain(c))); },
+  saveSrs(v) {
+    if (!this.db) return;
+    clearTimeout(this.srsTimer);
+    this.srsTimer = setTimeout(() => this.write(() => this.db.doc("state/srs").set({ items: plain(v) })), 1500);
+  }
+};
+function currentPhase(cfg) {
+  const week = Math.max(1, Math.floor((Date.now() - new Date(cfg.start_date + "T00:00:00Z")) / (7 * 864e5)) + 1);
+  const i = B.plan.phases.findIndex(ph => week <= ph.weeks[1]);
+  return i < 0 ? B.plan.phases.length - 1 : i;
+}
+
+const App = {
+  games: {}, cfg: null, engine: null,
+  init() {
+    this.cfg = Object.assign({}, B.cfg, lsGet(LS.settings, {}));
+    const local = lsGet(LS.games, {});
+    // Bundled example games step aside as soon as there is a real one.
+    if (!(B.sample && Object.keys(local).length)) (B.games_full || []).forEach(g => { this.games[g.id] = g; });
+    Object.keys(local).forEach(id => { this.games[id] = local[id]; });
+    this.rebuild();
+    this.connect();
+  },
+  async connect() {
+    if (!(window.claude && window.claude.use)) return;
+    let db = null;
+    try { db = await window.claude.use("db"); } catch (e) { db = null; }
+    try { Coach.sample = await window.claude.use("sample"); } catch (e) { Coach.sample = null; }
+    if (db) {
+      try {
+        const [gs, st, sr] = await Promise.all([db.collection("games").limit(1000).get(), db.doc("state/settings").get(), db.doc("state/srs").get()]);
+        const remote = {};
+        gs.docs.forEach(d => { const g = d.data(); if (g && g.id) remote[g.id] = g; });
+        const firstSync = !lsGet(LS.synced, false), fresh = Date.now() - 5 * 60e3;
+        Object.keys(this.games).forEach(id => {
+          const g = this.games[id];
+          if (g.source !== "app" || remote[id]) return;
+          // Not in the account yet: upload it on first sync or if it was only just analysed; otherwise it was deleted elsewhere.
+          if (firstSync || new Date(g.analysed_at).getTime() > fresh) { remote[id] = g; db.doc("games/" + id).set(plain(g)).catch(() => {}); }
+          else delete this.games[id];
+        });
+        Object.assign(this.games, remote);
+        const mine = {};
+        Object.keys(this.games).forEach(id => { if (this.games[id].source === "app") mine[id] = this.games[id]; });
+        lsSet(LS.games, mine); lsSet(LS.synced, true);
+        if (st.exists) { this.cfg = Object.assign({}, B.cfg, st.data()); lsSet(LS.settings, this.cfg); }
+        else if (localStorage.getItem(LS.settings)) db.doc("state/settings").set(plain(this.cfg)).catch(() => {});
+        if (sr.exists) {
+          const items = (sr.data() || {}).items || {};
+          Object.keys(items).forEach(id => { if (!srs[id] || (items[id].seen || 0) > (srs[id].seen || 0)) srs[id] = items[id]; });
+          try { localStorage.setItem(SRS_KEY, JSON.stringify(srs)); } catch (e) { /* fine */ }
+        }
+        Store.db = db;
+      } catch (e) { /* the account store is unreachable: carry on with this browser's copy */ }
+    }
+    this.rebuild();
+  },
+  rebuild() {
+    const all = Object.keys(this.games).map(id => this.games[id]);
+    const view = Core.buildView(all, this.cfg, S, new Date());
+    D = Object.assign({ sample: !!B.sample && !all.some(g => g.source === "app"), plan: Object.assign({}, B.plan, { current: currentPhase(this.cfg) }), themes: S.themes }, view);
+    P = D.profile;
+    renderHeader(); renderProgress(); renderPlan(); updateDueCount();
+    $("#who").textContent = (this.cfg.usernames || [])[0] || "";
+    if (review) {
+      const i = D.games.findIndex(g => g.id === review.g.id), ply = review.ply;
+      if (i >= 0) { openGame(i, true); review.ply = Math.min(ply, review.g.plies.length); } else review = null;
+    }
+    T.cur = null;
+    show(currentView());
+  },
+  addGame(g) {
+    const name = (g.player_name || "").trim(), known = (this.cfg.usernames || []).map(u => u.toLowerCase());
+    if (name && name.toLowerCase() !== (g.opponent_name || "").toLowerCase() && !Core._.GENERIC_NAMES[name.toLowerCase()] && known.indexOf(name.toLowerCase()) < 0) {
+      this.cfg.usernames = (this.cfg.usernames || []).concat([name]);
+      Store.saveSettings(this.cfg);
+    }
+    if (B.sample) Object.keys(this.games).forEach(id => { if (this.games[id].source !== "app") delete this.games[id]; });
+    this.games[g.id] = g;
+    return Store.saveGame(g);
+  },
+  deleteGame(id) {
+    delete this.games[id];
+    Store.deleteGame(id);
+    review = null;
+    this.rebuild();
+  }
+};
+
+/* ---------- coach review written by Claude (only when the page runs as a Claude artifact) ---------- */
+const Coach = {
+  sample: null, busy: false,
+  async write(id) {
+    const g = App.games[id];
+    if (!this.sample || this.busy || !g) return;
+    this.busy = true;
+    const out = $("#coach-text"), st = $("#coach-status");
+    out.hidden = false; out.textContent = "Thinking..."; st.textContent = "";
+    const goal = P.goal, prompt =
+      "You are a chess coach writing to a player rated about " + (goal.current_rating || goal.start_rating) + " whose goal is " + goal.target_rating + ". " +
+      "Below are verified engine facts about one of their games. Write a short review addressed to the player as \"you\".\n" +
+      "Structure: one or two sentences on what decided the game; then at most three lessons, most costly first, each naming the move, what it allowed or missed, the better move, and the thinking habit that would have caught it; one thing they did well if the facts show one; end with one concrete drill for this week.\n" +
+      "Rules: use only the moves, lines and facts given below. Do not invent variations, evaluations or tactics. Plain language, squares and moves instead of engine numbers. No headings, no tables, no bullet symbols other than numbered lessons. Under 220 words. You may put move names in **bold**.\n\n" +
+      Core.coachBrief(g, P, S);
+    try {
+      const res = await this.sample(prompt, { onText: o => { out.textContent = o.text; } });
+      g.coach_notes = String(res.text || "").trim();
+      Store.saveGame(g);
+      this.busy = false;
+      return App.rebuild();
+    } catch (e) {
+      st.textContent = e && e.code === "not_granted" ? "Claude was not allowed to write on this page, so there is no review." : "The review could not be written just now. Try again in a minute.";
+      if (!g.coach_notes) out.hidden = true; else out.textContent = g.coach_notes;
+    }
+    this.busy = false;
+  }
+};
+
+/* ---------- add a game ---------- */
+const Add = { items: [], running: false, pending: null, resolve: null, msg: "", err: false, done: 0, total: 0, pct: 0, text: "", last: null, saved: "" };
+function renderAdd() {
+  const c = App.cfg;
+  $("#view-add").innerHTML =
+    '<div class="block"><h2>Add a game</h2><p class="muted">Upload the PGN file of a game you played, or paste its text. A file with several games works too. The analysis runs on this device and takes about half a minute per game.</p>' +
+    '<label class="drop" id="drop"><input type="file" id="pgn-file" accept=".pgn,.txt,text/plain" multiple><strong>Choose a PGN file</strong><span class="muted">or drop it here</span></label>' +
+    '<textarea id="pgn-text" aria-label="PGN text" placeholder="Or paste the PGN text here, for example: 1. e4 e5 2. Nf3 Nc6 ..."></textarea>' +
+    '<div class="btns"><button class="btn primary" id="pgn-go">Analyse pasted game</button></div><div id="add-live" class="block"></div></div>' +
+    '<div class="block"><h3>Where to find the PGN</h3><ul class="plain"><li><strong>chess.com:</strong> open the finished game, press Share, choose the PGN tab, then download or copy it.</li><li><strong>Lichess:</strong> open the game and use the share and export tab under the board to download the PGN.</li></ul></div>' +
+    '<div class="block"><h3>Your details</h3><div class="form">' +
+    '<label>Your usernames (comma separated)<input type="text" id="set-users" value="' + esc((c.usernames || []).join(", ")) + '" placeholder="chess.com or Lichess name"></label>' +
+    '<label>Starting rating<input type="number" id="set-start" value="' + esc(c.start_rating) + '"></label>' +
+    '<label>Goal rating<input type="number" id="set-target" value="' + esc(c.target_rating) + '"></label>' +
+    '<label>Goal date<input type="date" id="set-date" value="' + esc(c.target_date) + '"></label></div>' +
+    '<div class="btns"><button class="btn" id="set-save">Save details</button><span class="notice muted" id="set-note">' + esc(Add.saved) + '</span></div>' +
+    '<p class="notice muted">' + (Store.db ? "Your games and progress are saved to this page in your Claude account, so they follow you across devices." : "Your games and progress are saved in this browser on this device.") + "</p></div>";
+  $("#pgn-text").value = Add.text;
+  renderAddLive();
+}
+function renderAddLive() {
+  const el = $("#add-live");
+  if (!el) return;
+  let h = "";
+  if (Add.pending) {
+    const pg = Add.pending.pg;
+    h += '<div class="card"><h3>Which side were you?</h3><p class="muted">' + esc(pg.white) + " (White) vs " + esc(pg.black) + " (Black)" + (pg.headers.Date ? ", " + esc(pg.headers.Date) : "") + ", " + Math.ceil(pg.sans.length / 2) + " moves, starting " + esc(pg.sans.slice(0, 4).join(" ")) + '.</p><div class="btns"><button class="btn primary" data-side="w">I was White</button><button class="btn primary" data-side="b">I was Black</button><button class="btn" data-side="skip">Skip this game</button></div></div>';
+  }
+  if (Add.running && !Add.pending) h += '<div class="card"><p id="add-status" role="status">' + esc(Add.msg) + '</p><div class="progress"><i id="add-bar" style="width:' + Add.pct + '%"></i></div></div>';
+  else if (Add.msg && !Add.pending) h += '<p class="notice' + (Add.err ? " err" : "") + '" role="status">' + esc(Add.msg) + "</p>";
+  el.innerHTML = h;
+}
+function addStatus(msg, pct) {
+  Add.msg = msg; if (pct != null) Add.pct = pct;
+  const st = $("#add-status"), bar = $("#add-bar");
+  if (st && bar) { st.textContent = msg; bar.style.width = Add.pct + "%"; } else renderAddLive();
+}
+function addText(text, label) {
+  let games = [];
+  try { games = Core.readGames(text || ""); } catch (e) { games = []; }
+  if (!games.length) {
+    Add.err = true;
+    Add.msg = Core.looksLikeFen(text || "") ? "That is a FEN, which is a single position. A review needs the whole game: export the PGN instead." : "No game found in " + (label || "that text") + ". A PGN contains the moves, like 1. e4 e5 2. Nf3 ...";
+    return renderAddLive();
+  }
+  let skipped = 0;
+  games.forEach(pg => {
+    const id = Core.gameId(pg);
+    if ((App.games[id] && App.games[id].source === "app") || Add.items.some(it => it.id === id)) { skipped++; return; }
+    Add.items.push({ pg: pg, id: id, side: Core.resolveSide(pg, App.cfg.usernames) });
+  });
+  Add.total = Add.done + Add.items.length; Add.err = false;
+  Add.msg = skipped ? skipped + (skipped === 1 ? " game was" : " games were") + " already analysed." : "";
+  if (!Add.items.length) return renderAddLive();
+  runQueue();
+}
+async function runQueue() {
+  if (Add.running) return;
+  Add.running = true;
+  try {
+    while (Add.items.length) {
+      const it = Add.items[0];
+      if (!it.side) {
+        Add.pending = it; renderAddLive();
+        it.side = await new Promise(r => { Add.resolve = r; });
+        Add.pending = null; Add.resolve = null;
+        if (it.side === "skip") { Add.items.shift(); Add.total--; continue; }
+      }
+      const n = Add.done + 1, of = Add.total > 1 ? "Game " + n + " of " + Add.total + ": " : "";
+      if (!App.engine) {
+        addStatus("Starting the chess engine...", 2);
+        App.engine = await window.CoachEngine.create("engine/", m => addStatus(m, 2));
+      }
+      const g = await Core.analyseGame(it.pg, it.side, App.engine, {
+        depth: App.engine.kind === "asm" ? 10 : 16, themes: S.themes,
+        onProgress: (d, t, what) => addStatus(of + what + " (" + d + " of " + t + ")", Math.round(100 * d / t))
+      });
+      const kept = App.addGame(g);
+      Add.items.shift(); Add.done++; Add.last = g.id;
+      if (!kept) { Add.err = true; Add.msg = "This browser's storage is full, so the game could not be saved. Delete some older games and try again."; }
+    }
+    Add.running = false; Add.text = "";
+    if (Add.last) {
+      const id = Add.last; Add.last = null; Add.done = 0; Add.total = 0;
+      if (!Add.err) Add.msg = "";
+      review = { g: { id: id }, ply: 0 };
+      location.hash = "games";
+      App.rebuild();
+      const i = D.games.findIndex(x => x.id === id);
+      if (i >= 0) openGame(i);
+      return;
+    }
+  } catch (e) {
+    Add.err = true; Add.items = []; Add.pending = null;
+    Add.msg = "The analysis could not finish: " + (e && e.message ? e.message : "unknown error") + ".";
+    if (App.engine) { App.engine.terminate(); App.engine = null; }
+  }
+  Add.running = false;
+  renderAddLive();
+}
+function readFiles(files) {
+  Array.prototype.slice.call(files || []).forEach(f => {
+    const r = new FileReader();
+    r.onload = () => addText(String(r.result || ""), f.name);
+    r.onerror = () => { Add.err = true; Add.msg = "Could not read " + f.name + "."; renderAddLive(); };
+    r.readAsText(f);
+  });
+}
+const addView = $("#view-add");
+addView.addEventListener("change", e => { if (e.target.id === "pgn-file") { readFiles(e.target.files); e.target.value = ""; } });
+addView.addEventListener("input", e => { if (e.target.id === "pgn-text") Add.text = e.target.value; });
+addView.addEventListener("dragover", e => { const d = e.target.closest("#drop"); if (d) { e.preventDefault(); d.classList.add("over"); } });
+addView.addEventListener("dragleave", e => { const d = e.target.closest("#drop"); if (d) d.classList.remove("over"); });
+addView.addEventListener("drop", e => { const d = e.target.closest("#drop"); if (d) { e.preventDefault(); d.classList.remove("over"); readFiles(e.dataTransfer.files); } });
+addView.addEventListener("click", e => {
+  const t = e.target;
+  if (t.closest("#pgn-go")) return addText($("#pgn-text").value, "the pasted text");
+  const side = t.closest("[data-side]");
+  if (side && Add.resolve) return Add.resolve(side.dataset.side);
+  if (t.closest("#set-save")) {
+    const c = App.cfg, num = (id, d) => { const v = parseInt($(id).value, 10); return isNaN(v) ? d : v; };
+    c.usernames = $("#set-users").value.split(",").map(x => x.trim()).filter(Boolean);
+    c.start_rating = num("#set-start", c.start_rating); c.target_rating = Math.max(c.start_rating + 1, num("#set-target", c.target_rating));
+    if (/^\d{4}-\d{2}-\d{2}$/.test($("#set-date").value)) c.target_date = $("#set-date").value;
+    Store.saveSettings(c);
+    Add.saved = "Saved.";
+    App.rebuild();
+  }
+});
+document.addEventListener("click", e => { const g = e.target.closest("[data-goto]"); if (g) go(g.dataset.goto); });
+
+App.init();
 })();
 </script>
 

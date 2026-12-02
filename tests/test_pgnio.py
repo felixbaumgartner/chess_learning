@@ -79,3 +79,33 @@ def test_fen_detection():
     assert looks_like_fen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")
     assert not looks_like_fen("1. e4 e5")
     assert not looks_like_fen(CHESSCOM)
+
+
+LICHESS_ANON = """[Event "casual blitz game"]
+[Site "https://lichess.org/game/8M6DZy9G"]
+[Date "2026.12.02"]
+[White "Anonymous"]
+[Black "Anonymous"]
+[Result "0-1"]
+[WhiteElo "?"]
+[BlackElo "?"]
+[TimeControl "300+0"]
+[Opening "Indian Defense: Accelerated London System"]
+[Termination "Normal"]
+
+1. d4 { [%clk 0:05:00] } 1... Nf6 { [%clk 0:05:00] } 2. Bf4 { [%clk 0:04:59] } { A45 Indian Defense } 2... d6 { [%clk 0:04:59] } 0-1
+"""
+
+
+def test_lichess_anonymous_export():
+    (pg,) = read_games(LICHESS_ANON)
+    assert game_id(pg) == "li-8M6DZy9G"
+    assert pg.clocks == [300.0, 300.0, 299.0, 299.0]
+    assert pg.time_control.category == "blitz"
+    assert opening_name(pg.headers, []) == "Indian Defense: Accelerated London System"
+    assert opening_family(opening_name(pg.headers, [])) == "Indian Defense"
+    # "Normal" on a decisive game that is not mate means someone resigned.
+    assert termination(pg.headers, pg.game.end().board()) == "resignation"
+    # Two players with the same placeholder name can never be told apart by name.
+    assert resolve_side(pg, ["Anonymous"]) is None
+    assert resolve_side(pg, [], "black") == chess.BLACK

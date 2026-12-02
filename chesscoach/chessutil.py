@@ -104,7 +104,9 @@ def is_quiet(board: chess.Board, next_move: chess.Move | None) -> bool:
     if next_move is not None and next_move in board.legal_moves:
         if board.is_capture(next_move) or next_move.promotion:
             return False
-    elif best_capture_see(board) > 0:
+    # A winning capture is available to the side to move, even if the line plays
+    # something else first (an in-between check, for instance).
+    if best_capture_see(board) > 0:
         return False
     # Does the side that just moved threaten to win material if we do nothing?
     flipped = pass_turn(board)

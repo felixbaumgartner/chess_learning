@@ -156,3 +156,16 @@ def test_opening_review_flags(engine):
     assert a["opening_review"]["minors_developed_by_10"] == 0
     # Fens are stored for every ply so the viewer never needs a move generator.
     assert len(a["plies"]) == 30 and all(p["fen"] for p in a["plies"])
+
+
+def test_desperado_capture_counts_everything_lost(engine):
+    """From a real game: up a piece with the queen attacked, White played Bxf7+ and lost
+    both bishops. The material count must follow the in-between check to the end."""
+    fen = "r2q1rk1/p1p1ppbp/1p4p1/2n1P3/2B1QB2/2P2P2/PP4PP/R3K1NR w KQ - 1 15"
+    a = run(engine, fen, "15. Bxf7+ Rxf7 16. Qc4 Nd3+ 17. Ke2 Nxf4+", chess.WHITE)
+    e = first_error(a)
+    assert e["label"] == "15.Bxf7+"
+    assert e["theme"] == "bad_capture"
+    assert e["class"] == "blunder"
+    assert e["material_played"] <= -5
+    assert "while_winning" in e["flags"]

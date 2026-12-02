@@ -1,0 +1,22 @@
+[Event "casual blitz game"]
+[Site "https://lichess.org/game/8M6DZy9G"]
+[Date "2026.12.02"]
+[Round "-"]
+[White "Anonymous"]
+[Black "Anonymous"]
+[Result "0-1"]
+[GameId "8M6DZy9G"]
+[UTCDate "2026.12.02"]
+[UTCTime "17:49:10"]
+[WhiteElo "?"]
+[BlackElo "?"]
+[Variant "Standard"]
+[TimeControl "300+0"]
+[ECO "A45"]
+[Opening "Indian Defense: Accelerated London System"]
+[Termination "Normal"]
+[Annotator "lichess.org"]
+
+1. d4 { [%clk 0:05:00] } 1... Nf6 { [%clk 0:05:00] } 2. Bf4 { [%clk 0:04:59] } { A45 Indian Defense: Accelerated London System } 2... d6 { [%clk 0:04:59] } 3. e3 { [%clk 0:04:59] } 3... g6 { [%clk 0:04:58] } 4. Nd2 { [%clk 0:04:56] } 4... Bg7 { [%clk 0:04:57] } 5. c3 { [%clk 0:04:55] } 5... b6 { [%clk 0:04:54] } 6. e4 { [%clk 0:04:54] } 6... Bb7 { [%clk 0:04:52] } 7. e5 { [%clk 0:04:52] } 7... Nfd7 { [%clk 0:04:50] } 8. f3 { [%clk 0:04:43] } 8... O-O { [%clk 0:04:44] } 9. Qb3 { [%clk 0:04:41] } 9... Nc6 { [%clk 0:04:33] } 10. Ne4 { [%clk 0:04:36] } 10... Na5 { [%clk 0:04:31] } 11. Qc2 { [%clk 0:04:32] } 11... Nc4 { [%clk 0:04:29] } 12. Bxc4 { [%clk 0:04:28] } 12... dxe5 { [%clk 0:04:25] } 13. dxe5 { [%clk 0:04:26] } 13... Bxe4 { [%clk 0:04:22] } 14. Qxe4 { [%clk 0:04:25] } 14... Nc5 { [%clk 0:04:20] } 15. Bxf7+ { [%clk 0:04:18] } 15... Rxf7 { [%clk 0:04:16] } 16. Qc4 { [%clk 0:04:17] } 16... Nd3+ { [%clk 0:04:08] } 17. Ke2 { [%clk 0:04:05] } 17... Nxf4+ { [%clk 0:04:02] } 18. Qxf4 { [%clk 0:04:04] } 18... Rxf4 { [%clk 0:04:00] } { White resigns. } 0-1
+
+

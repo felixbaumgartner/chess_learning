@@ -1,0 +1,822 @@
+/* Chess Coach core: PGN reading, error classification, profile and puzzle building.
+ *
+ * This is the browser twin of the Python package in ../../chesscoach (same rules, same
+ * output shape). It is pure logic: it needs a chess.js `Chess` constructor and an
+ * engine object with `analyse(fen, depth, multipv) -> Promise<[{cp, mate, pv}]>`
+ * (scores from White's point of view, pv as UCI strings).
+ * Runs in the browser (window.CoachCore) and under Node (module.exports) for tests.
+ */
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) module.exports = factory();
+  else root.CoachCore = factory();
+})(typeof self !== "undefined" ? self : this, function () {
+  "use strict";
+
+  var Chess = null;
+  function init(ChessCtor) { Chess = ChessCtor; }
+
+  var VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+  var NAME = { p: "pawn", n: "knight", b: "bishop", r: "rook", q: "queen", k: "king" };
+  var START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+  var BLUNDER = 20, MISTAKE = 10, INACCURACY = 5, CP_CAP = 1000, MATE_CP = 10000;
+  var PHASES = ["opening", "middlegame", "endgame"];
+  var OPENING_TOLERANCE_MOVES = 8;
+  var MAJOR = { blunder: 1, mistake: 1 };
+  var GENERIC_NAMES = { "": 1, "?": 1, anonymous: 1, anon: 1, white: 1, black: 1, player: 1 };
+
+  /* ------------------------------------------------------------ evaluation maths */
+  function winPct(cp, mate) {
+    if (mate != null) return mate > 0 ? 100 : 0;
+    cp = Math.max(-2 * CP_CAP, Math.min(2 * CP_CAP, cp || 0));
+    return 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
+  }
+  function moveAccuracy(loss) {
+    return Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 * Math.max(0, loss)) - 3.1669));
+  }
+  function cpFor(ev, color) {
+    var v = ev.mate != null ? (ev.mate > 0 ? MATE_CP - Math.abs(ev.mate) : -MATE_CP + Math.abs(ev.mate)) : (ev.cp || 0);
+    return color === "w" ? v : -v;
+  }
+  function mateFor(ev, color) { return ev.mate == null ? null : (color === "w" ? ev.mate : -ev.mate); }
+  function winFor(ev, color) { var w = winPct(ev.cp, ev.mate); return color === "w" ? w : 100 - w; }
+  function evalText(ev) {
+    if (ev.mate != null) return "#" + ev.mate;
+    var v = (ev.cp || 0) / 100;
+    return (v >= 0 ? "+" : "") + v.toFixed(1);
+  }
+  function evalTextFor(ev, color) {
+    var m = mateFor(ev, color);
+    if (m != null) return (m > 0 ? "mate in " : "mated in ") + Math.abs(m);
+    var v = cpFor(ev, color) / 100;
+    return (v >= 0 ? "+" : "") + v.toFixed(1);
+  }
+  function clampCp(v) { return Math.max(-CP_CAP, Math.min(CP_CAP, v)); }
+  function classify(loss) { return loss >= BLUNDER ? "blunder" : loss >= MISTAKE ? "mistake" : loss >= INACCURACY ? "inaccuracy" : null; }
+  function round1(x) { return Math.round(x * 10) / 10; }
+  function mean(xs) { return xs.reduce(function (a, b) { return a + b; }, 0) / xs.length; }
+  function avg(xs) { xs = xs.filter(function (x) { return x != null; }); return xs.length ? round1(mean(xs)) : null; }
+  function gameAccuracy(accs) {
+    if (!accs.length) return null;
+    var harm = accs.length / accs.reduce(function (s, a) { return s + 1 / Math.max(a, 1); }, 0);
+    return round1((mean(accs) + harm) / 2);
+  }
+
+  /* ------------------------------------------------------------------ board utils */
+  function board(fen) { var c = new Chess(); return c.load(fen) ? c : null; }
+  function turnOf(fen) { return fen.split(" ")[1]; }
+  function moveNoOf(fen) { return parseInt(fen.split(" ")[5], 10) || 1; }
+  function uciOf(m) { return m.from + m.to + (m.promotion || ""); }
+  function legal(ch) { return ch.moves({ verbose: true }); }
+  function findMove(ch, uci) {
+    var ms = legal(ch);
+    for (var i = 0; i < ms.length; i++) if (uciOf(ms[i]) === uci) return ms[i];
+    return null;
+  }
+  function isCapture(m) { return m.flags.indexOf("c") >= 0 || m.flags.indexOf("e") >= 0; }
+  function push(ch, m) { return ch.move({ from: m.from, to: m.to, promotion: m.promotion }); }
+  function sqIdx(s) { return (8 - parseInt(s[1], 10)) * 8 + (s.charCodeAt(0) - 97); }
+  function sqName(i) { return "abcdefgh"[i % 8] + (8 - Math.floor(i / 8)); }
+  function grid(ch) {
+    var b = ch.board(), g = [];
+    for (var r = 0; r < 8; r++) for (var f = 0; f < 8; f++) g.push(b[r][f]);
+    return g;
+  }
+  function material(ch, color) {
+    return grid(ch).reduce(function (s, p) { return s + (p && p.color === color ? VAL[p.type] : 0); }, 0);
+  }
+  function balance(ch, color) { return material(ch, color) - material(ch, color === "w" ? "b" : "w"); }
+
+  var ROOK_DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1]], BISHOP_DIRS = [[1, 1], [1, -1], [-1, 1], [-1, -1]];
+  var KNIGHT_STEPS = [[1, 2], [2, 1], [2, -1], [1, -2], [-1, -2], [-2, -1], [-2, 1], [-1, 2]];
+  function sliderDirs(t) { return t === "r" ? ROOK_DIRS : t === "b" ? BISHOP_DIRS : t === "q" ? ROOK_DIRS.concat(BISHOP_DIRS) : []; }
+  /* Squares attacked by the piece on i (pseudo-attacks, like python-chess board.attacks). */
+  function attacksFrom(g, i) {
+    var p = g[i], out = [];
+    if (!p) return out;
+    var f = i % 8, r = Math.floor(i / 8);
+    function add(df, dr) { var nf = f + df, nr = r + dr; if (nf >= 0 && nf < 8 && nr >= 0 && nr < 8) { out.push(nr * 8 + nf); return true; } return false; }
+    if (p.type === "p") { var d = p.color === "w" ? -1 : 1; add(-1, d); add(1, d); }
+    else if (p.type === "n") KNIGHT_STEPS.forEach(function (s) { add(s[0], s[1]); });
+    else if (p.type === "k") ROOK_DIRS.concat(BISHOP_DIRS).forEach(function (s) { add(s[0], s[1]); });
+    else sliderDirs(p.type).forEach(function (s) {
+      var nf = f + s[0], nr = r + s[1];
+      while (nf >= 0 && nf < 8 && nr >= 0 && nr < 8) {
+        out.push(nr * 8 + nf);
+        if (g[nr * 8 + nf]) break;
+        nf += s[0]; nr += s[1];
+      }
+    });
+    return out;
+  }
+  function attackers(g, color, target) {
+    var out = [];
+    for (var i = 0; i < 64; i++) if (g[i] && g[i].color === color && attacksFrom(g, i).indexOf(target) >= 0) out.push(i);
+    return out;
+  }
+  function between(a, b) {
+    var af = a % 8, ar = Math.floor(a / 8), bf = b % 8, br = Math.floor(b / 8), df = Math.sign(bf - af), dr = Math.sign(br - ar), out = [];
+    if (!(af === bf || ar === br || Math.abs(af - bf) === Math.abs(ar - br))) return out;
+    var f = af + df, r = ar + dr;
+    while (f !== bf || r !== br) { out.push(r * 8 + f); f += df; r += dr; }
+    return out;
+  }
+
+  /* Static exchange evaluation: what the mover nets from this capture sequence. */
+  function see(ch, m) {
+    var gain = m.captured ? VAL[m.captured] : 0;
+    if (m.promotion) gain += VAL[m.promotion] - 1;
+    push(ch, m);
+    var replies = legal(ch).filter(function (x) { return x.to === m.to && isCapture(x); });
+    if (replies.length) {
+      var lva = replies.reduce(function (a, b) { return VAL[b.piece] < VAL[a.piece] ? b : a; });
+      gain -= Math.max(0, see(ch, lva));
+    }
+    ch.undo();
+    return gain;
+  }
+  function bestCaptureSee(ch) {
+    var best = 0;
+    legal(ch).forEach(function (m) { if (isCapture(m)) best = Math.max(best, see(ch, m)); });
+    return best;
+  }
+  /* Same position, other side to move. Null if the side to move is in check. */
+  function passTurn(ch) {
+    if (ch.in_check()) return null;
+    var p = ch.fen().split(" ");
+    p[1] = p[1] === "w" ? "b" : "w"; p[3] = "-";
+    return board(p.join(" "));
+  }
+  function hangingPieces(ch, color) {
+    var b = ch;
+    if (ch.turn() === color) { b = passTurn(ch); if (!b) return []; }
+    var out = {};
+    legal(b).forEach(function (m) {
+      if (!isCapture(m) || m.flags.indexOf("e") >= 0) return;
+      var s = see(b, m);
+      if (s > 0 && (!out[m.to] || s > out[m.to].wins)) out[m.to] = { square: m.to, piece: NAME[m.captured], taken_by: m.san, wins: s };
+    });
+    return Object.keys(out).map(function (k) { return out[k]; }).sort(function (a, b2) { return b2.wins - a.wins; });
+  }
+  function isQuiet(ch, nextUci) {
+    if (ch.in_check()) return false;
+    if (nextUci) {
+      var nm = findMove(ch, nextUci);
+      if (nm && (isCapture(nm) || nm.promotion)) return false;
+    }
+    if (bestCaptureSee(ch) > 0) return false;
+    var flipped = passTurn(ch);
+    return !flipped || bestCaptureSee(flipped) <= 0;
+  }
+  /* Net material change for pov once the forcing play started by the line has settled. */
+  function lineMaterial(fen, ucis, pov, maxPlies) {
+    maxPlies = maxPlies || 10;
+    var ch = board(fen), start = balance(ch, pov), played = 0;
+    for (var i = 0; i < Math.min(ucis.length, maxPlies); i++) {
+      var m = findMove(ch, ucis[i]);
+      if (!m) break;
+      push(ch, m); played++;
+      if (ch.game_over()) return balance(ch, pov) - start;
+      if (i >= 1 && isQuiet(ch, ucis[i + 1])) return balance(ch, pov) - start;
+    }
+    if (!played) return 0;
+    var pending = bestCaptureSee(ch);
+    return balance(ch, pov) - start + (ch.turn() === pov ? pending : -pending);
+  }
+  function sanList(fen, ucis, maxPlies) {
+    var ch = board(fen), out = [];
+    for (var i = 0; i < Math.min(ucis.length, maxPlies || 8); i++) {
+      var m = findMove(ch, ucis[i]);
+      if (!m) break;
+      out.push(push(ch, m).san);
+    }
+    return out;
+  }
+  /* "15...Rxf7 16. Qc2 Nd3+" (same layout as python-chess variation_san). */
+  function variationSan(fen, ucis, maxPlies) {
+    var sans = sanList(fen, ucis, maxPlies), turn = turnOf(fen), no = moveNoOf(fen), out = [];
+    sans.forEach(function (s, i) {
+      if (turn === "w") out.push(no + ". " + s);
+      else if (i === 0) out.push(no + "..." + s);
+      else out.push(s);
+      if (turn === "b") no++;
+      turn = turn === "w" ? "b" : "w";
+    });
+    return out.join(" ");
+  }
+  function moveLabel(fen, san) { return moveNoOf(fen) + (turnOf(fen) === "w" ? "." : "...") + san; }
+
+  var MOTIF_LABELS = { fork: "fork", pin: "pin", skewer: "skewer", discovered_attack: "discovered attack", discovered_check: "discovered check", back_rank_mate: "back-rank mate", checkmate: "checkmate" };
+  function isTarget(g, attackerType, sq) {
+    var p = g[sq];
+    if (!p) return false;
+    if (p.type === "k") return true;
+    if (VAL[p.type] > VAL[attackerType]) return true;
+    return p.type !== "p" && attackers(g, p.color, sq).length === 0;
+  }
+  /* Name the tactical idea behind a move, conservatively. `fen` is the position before it. */
+  function detectMotif(fen, uci) {
+    var ch = board(fen), m = findMove(ch, uci);
+    if (!m) return null;
+    var mover = m.color, opp = mover === "w" ? "b" : "w", type = m.promotion || m.piece;
+    push(ch, m);
+    var g = grid(ch), to = sqIdx(m.to), from = sqIdx(m.from), i, j;
+    if (ch.in_checkmate()) {
+      var kingSq = -1;
+      for (i = 0; i < 64; i++) if (g[i] && g[i].type === "k" && g[i].color === opp) kingSq = i;
+      var backRank = mover === "w" ? 0 : 7; // grid row of the mated king's home rank
+      if (kingSq >= 0 && Math.floor(kingSq / 8) === backRank && (type === "r" || type === "q") && Math.floor(to / 8) === backRank) return "back_rank_mate";
+      return "checkmate";
+    }
+    for (i = 0; i < 64; i++) {
+      var s = g[i];
+      if (!s || s.color !== mover || i === to || "brq".indexOf(s.type) < 0) continue;
+      var at = attacksFrom(g, i);
+      for (j = 0; j < at.length; j++) {
+        var tp = g[at[j]];
+        if (!tp || tp.color === mover) continue;
+        if (between(i, at[j]).indexOf(from) >= 0 && isTarget(g, s.type, at[j])) return tp.type === "k" ? "discovered_check" : "discovered_attack";
+      }
+    }
+    var targets = attacksFrom(g, to).filter(function (t) { return g[t] && g[t].color !== mover && isTarget(g, type, t); });
+    if (targets.length >= 2) return "fork";
+    var dirs = sliderDirs(type);
+    for (i = 0; i < dirs.length; i++) {
+      var hits = [], f = (to % 8) + dirs[i][0], r = Math.floor(to / 8) + dirs[i][1];
+      while (f >= 0 && f < 8 && r >= 0 && r < 8 && hits.length < 2) { if (g[r * 8 + f]) hits.push(r * 8 + f); f += dirs[i][0]; r += dirs[i][1]; }
+      if (hits.length < 2) continue;
+      var p1 = g[hits[0]], p2 = g[hits[1]];
+      if (p1.color === mover || p2.color === mover) continue;
+      var v1 = VAL[p1.type], v2 = VAL[p2.type];
+      if (p2.type === "k" && p1.type !== "p") return "pin";
+      if (p1.type === "k" && v2 >= 3) return "skewer";
+      if (v1 > v2 && v2 >= 3 && v1 > VAL[type]) return "skewer";
+      if (v2 > v1 && v1 >= 3 && v2 > VAL[type] && attackers(g, opp, hits[1]).length === 0) return "pin";
+    }
+    return null;
+  }
+  function majorsAndMinors(ch) { return grid(ch).filter(function (p) { return p && "nbrq".indexOf(p.type) >= 0; }).length; }
+  function phaseOf(ch) {
+    var mm = majorsAndMinors(ch);
+    if (mm <= 6) return "endgame";
+    if (moveNoOf(ch.fen()) <= 10 && mm >= 12) return "opening";
+    return "middlegame";
+  }
+
+  /* --------------------------------------------------------------------- PGN */
+  function parseTimeControl(raw) {
+    raw = (raw || "").trim();
+    var tc = { raw: raw, base: null, increment: 0, daily: false, category: "unknown" };
+    if (raw && raw !== "-" && raw !== "?") {
+      if (raw.indexOf("/") >= 0) tc.daily = true;
+      else {
+        var m = /^(\d+(?:\.\d+)?)(?:\+(\d+(?:\.\d+)?))?$/.exec(raw);
+        if (m) { tc.base = parseFloat(m[1]); tc.increment = parseFloat(m[2] || 0); }
+      }
+    }
+    if (tc.daily) tc.category = "daily";
+    else if (tc.base != null) {
+      var est = tc.base + 40 * tc.increment;
+      tc.category = est < 180 ? "bullet" : est < 600 ? "blitz" : est < 1800 ? "rapid" : "classical";
+    }
+    return tc;
+  }
+  function parseClock(comment) {
+    var m = /\[%clk\s+(\d+):(\d{1,2}):(\d{1,2}(?:\.\d+)?)\]/.exec(comment || "");
+    return m ? parseInt(m[1], 10) * 3600 + parseInt(m[2], 10) * 60 + parseFloat(m[3]) : null;
+  }
+  function looksLikeFen(text) {
+    text = text.trim();
+    if (text.indexOf("\n") >= 0 || text.indexOf("[") >= 0) return false;
+    return text.split("/").length === 8 && !!board(text);
+  }
+  /* Every game in a PGN string: {headers, sans, ucis, clocks, startFen, tc, pgn}. */
+  function readGames(text) {
+    text = text.replace(/\r\n?/g, "\n").replace(/^﻿/, "").trim();
+    var chunks = /^\[Event\s/m.test(text) ? text.split(/\n(?=\[Event\s)/) : [text], out = [];
+    chunks.forEach(function (chunk) {
+      chunk = chunk.trim();
+      if (!chunk) return;
+      var headers = {}, re = /^\s*\[(\w+)\s+"((?:[^"\\]|\\.)*)"\]\s*$/gm, h;
+      while ((h = re.exec(chunk))) headers[h[1]] = h[2].replace(/\\"/g, '"');
+      var body = chunk.replace(/^\s*\[\w+\s+"(?:[^"\\]|\\.)*"\]\s*$/gm, "");
+      var startFen = headers.FEN || START_FEN, ch = board(startFen);
+      if (!ch) return;
+      var sans = [], ucis = [], clocks = [], i = 0, depth = 0, n = body.length;
+      while (i < n) {
+        var c = body[i];
+        if (c === "{") {
+          var end = body.indexOf("}", i);
+          if (end < 0) end = n;
+          if (depth === 0 && sans.length && clocks[sans.length - 1] == null) clocks[sans.length - 1] = parseClock(body.slice(i, end));
+          i = end + 1;
+        } else if (c === "(") { depth++; i++; }
+        else if (c === ")") { depth = Math.max(0, depth - 1); i++; }
+        else if (c === ";") { var nl = body.indexOf("\n", i); i = nl < 0 ? n : nl + 1; }
+        else if (/\s/.test(c)) i++;
+        else {
+          var j = i;
+          while (j < n && !/[\s{}();]/.test(body[j])) j++;
+          var tok = body.slice(i, j);
+          i = j;
+          if (depth > 0) continue;
+          tok = tok.replace(/^\d+\.+/, "");
+          if (!tok || /^\$\d+$/.test(tok) || /^(1-0|0-1|1\/2-1\/2|\*)$/.test(tok) || /^\d+\.*$/.test(tok)) continue;
+          var mv = ch.move(tok.replace(/[!?]+$/, ""), { sloppy: true });
+          if (!mv) break;
+          sans.push(mv.san); ucis.push(uciOf(mv)); clocks.push(null);
+        }
+      }
+      if (!sans.length) return;
+      out.push({ headers: headers, sans: sans, ucis: ucis, clocks: clocks, startFen: startFen, tc: parseTimeControl(headers.TimeControl), pgn: chunk, white: headers.White || "?", black: headers.Black || "?" });
+    });
+    return out;
+  }
+  function hashStr(s) {
+    var h1 = 0x811c9dc5, h2 = 0x1b873593;
+    for (var i = 0; i < s.length; i++) { h1 = Math.imul(h1 ^ s.charCodeAt(i), 16777619); h2 = Math.imul(h2 + s.charCodeAt(i), 0x85ebca6b) ^ (h2 >>> 13); }
+    return ((h1 >>> 0).toString(16) + (h2 >>> 0).toString(16)).slice(0, 10);
+  }
+  function gameId(pg) {
+    var link = pg.headers.Link || pg.headers.Site || "", m;
+    if ((m = /chess\.com\/game\/(?:live|daily)\/(\d+)/.exec(link))) return "cc-" + m[1];
+    if ((m = /lichess\.org\/(?:game\/)?(\w{8})/.exec(link))) return "li-" + m[1];
+    return "g-" + hashStr(pg.startFen + pg.ucis.join(" ") + (pg.headers.Date || "") + pg.white + pg.black);
+  }
+  function gameDate(headers) {
+    var m = /^(\d{4})\.(\d{2})\.(\d{2})$/.exec((headers.UTCDate || headers.Date || headers.EndDate || "").trim());
+    return m ? m[1] + "-" + m[2] + "-" + m[3] : null;
+  }
+  function openingName(headers, sans) {
+    if (headers.Opening && headers.Opening !== "?") return headers.Opening;
+    var m = /\/openings\/([^?#]+)/.exec(headers.ECOUrl || "");
+    if (m) { var name = m[1].replace(/-/g, " ").split(/\s\d+\./)[0].trim(); if (name) return name; }
+    var head = sans.slice(0, 4).map(function (s, i) { return i % 2 === 0 ? (i / 2 + 1) + "." + s : s; });
+    return head.length ? head.join(" ") : "?";
+  }
+  function openingFamily(name) {
+    name = name.split(/[:,]/)[0].trim();
+    var words = name.split(/\s+/), keys = ["Game", "Defense", "Defence", "Opening", "Gambit", "Attack", "System"];
+    for (var i = 1; i < words.length; i++) if (keys.indexOf(words[i]) >= 0) return words.slice(0, i + 1).join(" ");
+    return words.slice(0, 3).join(" ") || "?";
+  }
+  function termination(headers, finalCh) {
+    var t = (headers.Termination || "").toLowerCase();
+    if (t === "normal" && finalCh) {
+      if (finalCh.in_checkmate()) return "checkmate";
+      if (finalCh.in_stalemate()) return "stalemate";
+      if (finalCh.insufficient_material()) return "insufficient material";
+      return headers.Result === "1-0" || headers.Result === "0-1" ? "resignation" : "draw";
+    }
+    var table = [["checkmate", "checkmate"], ["resign", "resignation"], ["on time", "time"], ["time forfeit", "time"], ["timeout", "time"], ["abandon", "abandoned"], ["stalemate", "stalemate"], ["repetition", "repetition"], ["agreement", "agreement"], ["insufficient", "insufficient material"], ["50-move", "50-move rule"]];
+    for (var i = 0; i < table.length; i++) if (t.indexOf(table[i][0]) >= 0) return table[i][1];
+    return t || "unknown";
+  }
+  /* 'w', 'b' or null when the names cannot tell us. */
+  function resolveSide(pg, usernames, side) {
+    if (side) return side[0].toLowerCase() === "w" ? "w" : "b";
+    var names = {};
+    (usernames || []).forEach(function (u) { if (u && !GENERIC_NAMES[u.toLowerCase()]) names[u.toLowerCase()] = 1; });
+    var w = pg.white.toLowerCase(), b = pg.black.toLowerCase();
+    if (names[w] && !names[b]) return "w";
+    if (names[b] && !names[w]) return "b";
+    return null;
+  }
+
+  /* ------------------------------------------------------------ error detail */
+  function points(n) { n = Math.abs(n); return n === 1 ? "a pawn" : n + " points of material"; }
+  function solutions(multi, color) {
+    var best = multi[0], out = [], bestMate = mateFor(best, color);
+    multi.forEach(function (ev) {
+      if (!ev.pv.length) return;
+      var ok;
+      if (bestMate != null && bestMate > 0 && bestMate <= 5) { var m = mateFor(ev, color); ok = m != null && m > 0 && m <= bestMate + 2; }
+      else ok = winFor(best, color) - winFor(ev, color) <= 3;
+      if (ok && out.indexOf(ev.pv[0]) < 0) out.push(ev.pv[0]);
+    });
+    return out.length ? out : (best.pv.length ? [best.pv[0]] : []);
+  }
+  function describe(fenBefore, fenAfter, playedUci, playedSan, bestEv, afterEv, threatUci, threatReal, oppErred, heldStatusQuo, themes) {
+    var me = turnOf(fenBefore), before = board(fenBefore), after = board(fenAfter);
+    var played = findMove(before, playedUci), pvBest = bestEv.pv, pvAfter = afterEv.pv;
+    var best = pvBest.length ? findMove(before, pvBest[0]) : null, reply = pvAfter.length ? findMove(after, pvAfter[0]) : null;
+    var matPlayed = lineMaterial(fenBefore, [playedUci].concat(pvAfter), me);
+    var matBest = pvBest.length ? lineMaterial(fenBefore, pvBest, me) : 0;
+    var mateForMe = mateFor(bestEv, me), mateVsMe = mateFor(afterEv, me);
+    var playedL = moveLabel(fenBefore, playedSan), bestL = best ? moveLabel(fenBefore, best.san) : "?";
+    var bestLine = variationSan(fenBefore, pvBest), refutation = variationSan(fenAfter, pvAfter);
+    var replyL = reply ? moveLabel(fenAfter, reply.san) : null;
+    var theme = "positional", motif = null, text = "", flags = [], victimSq = null;
+
+    var hadMate = mateForMe != null && mateForMe > 0 && mateForMe <= 5;
+    var allowsMate = mateVsMe != null && mateVsMe < 0 && !(mateForMe != null && mateForMe < 0);
+    var loss = Math.max(0, -matPlayed), gain = Math.max(0, matBest);
+    var lostMaterial = loss > 0 && loss >= gain && matPlayed < matBest;
+    var couldWin = gain > 0 && gain > loss && matBest > matPlayed;
+    var threatIgnored = !!(reply && threatUci && uciOf(reply) === threatUci && threatReal);
+    function won(pts, victimType, square) { return pts >= VAL[victimType] ? "wins the " + NAME[victimType] : "wins " + points(pts) + " in the exchange on " + square; }
+
+    if (allowsMate) {
+      theme = "allowed_mate";
+      var n = Math.abs(mateVsMe), b = board(fenAfter);
+      for (var k = 0; k < pvAfter.length; k++) {
+        var mm = findMove(b, pvAfter[k]);
+        if (!mm) break;
+        var fenPrev = b.fen();
+        push(b, mm);
+        if (b.in_checkmate()) motif = detectMotif(fenPrev, pvAfter[k]);
+      }
+      text = n <= 3 ? playedL + " allows a forced mate in " + n + ": " + refutation + "."
+        : playedL + " allows a winning attack on your king starting with " + replyL + " (the engine sees a forced mate in " + n + "): " + refutation + ".";
+    } else if (hadMate && !lostMaterial) {
+      theme = "missed_mate"; motif = "checkmate";
+      text = "You had a forced mate in " + mateForMe + " starting with " + bestL + ": " + bestLine + ".";
+    } else if (lostMaterial && reply) {
+      var replySee = isCapture(reply) ? see(after, reply) : 0;
+      if (isCapture(reply) && replySee >= 1) {
+        var victimType = reply.captured, victim = NAME[victimType];
+        victimSq = reply.to;
+        if (reply.to === played.to && reply.flags.indexOf("e") < 0) {
+          if (isCapture(played)) {
+            theme = "bad_capture";
+            text = playedL + " loses material: after " + refutation + " you come out " + points(matPlayed - Math.min(0, matBest)) + " worse off.";
+          } else {
+            theme = "hung_piece_moved";
+            text = playedL + " puts your " + victim + " on " + victimSq + ", where it can be taken: " + replyL + " " + won(replySee, victimType, victimSq) + ".";
+          }
+        } else {
+          var existed = threatIgnored, nb = passTurn(before);
+          if (!existed && nb) { var rm = findMove(nb, uciOf(reply)); existed = !!(rm && isCapture(rm) && see(nb, rm) >= 1); }
+          else if (!existed) {
+            var g = grid(before), fromI = sqIdx(reply.from), toI = sqIdx(reply.to);
+            existed = !!(g[fromI] && g[fromI].color !== me && attacksFrom(g, fromI).indexOf(toI) >= 0 && g[toI] && g[toI].color === me);
+          }
+          if (existed) {
+            theme = "hung_piece_ignored"; threatIgnored = true;
+            text = "Your " + victim + " on " + victimSq + " was already under attack. " + playedL + " does not deal with it, and " + replyL + " " + won(replySee, victimType, victimSq) + ".";
+          } else {
+            theme = "hung_piece_unguarded";
+            text = playedL + " leaves your " + victim + " on " + victimSq + " without enough protection: " + replyL + " " + won(replySee, victimType, victimSq) + ".";
+          }
+        }
+      } else {
+        theme = "allowed_tactic";
+        motif = detectMotif(fenAfter, uciOf(reply));
+        text = playedL + " allows " + replyL + ", " + (MOTIF_LABELS[motif] ? "a " + MOTIF_LABELS[motif] + " that" : "which") + " wins " + points(matPlayed - Math.min(0, matBest)) + ": " + refutation + ".";
+      }
+      if (hadMate) flags.push("missed_mate");
+      else if (couldWin && matBest >= 2) { flags.push("missed_win"); text += " You also had " + bestL + ", which wins " + points(matBest) + "."; }
+    } else if (couldWin && best) {
+      if (isCapture(best) && see(before, best) >= 1) {
+        theme = "missed_free_piece"; victimSq = best.to;
+        text = bestL + " simply wins material: the " + NAME[best.captured] + " on " + victimSq + " was not properly defended (" + bestLine + ").";
+      } else {
+        theme = "missed_tactic";
+        motif = detectMotif(fenBefore, uciOf(best));
+        text = bestL + " was " + (MOTIF_LABELS[motif] ? "a " + MOTIF_LABELS[motif] : "a tactic") + " winning " + points(matBest - Math.max(0, matPlayed)) + ": " + bestLine + ".";
+      }
+    } else {
+      theme = oppErred && heldStatusQuo ? "missed_opportunity" : "positional";
+      text = bestL + " was stronger. Engine line: " + bestLine + ".";
+      if (replyL) text += " After " + playedL + " the reply " + replyL + " is the problem (" + refutation + ").";
+    }
+    if (threatIgnored && themes[theme].group !== "vision") flags.push("missed_threat");
+    if (oppErred) flags.push("opp_just_blundered");
+    return { theme: theme, motif: motif, flags: flags, explanation: text, material_played: matPlayed, material_best: matBest, victim_square: victimSq, best_line: bestLine, refutation: refutation };
+  }
+
+  /* -------------------------------------------------------------- game level */
+  function terminalEval(ch) {
+    if (ch.in_checkmate()) return { cp: null, mate: ch.turn() === "b" ? 1 : -1, pv: [] };
+    if (ch.in_stalemate() || ch.insufficient_material()) return { cp: 0, mate: null, pv: [] };
+    return null;
+  }
+  function resultFor(result, color) {
+    if (result === "1/2-1/2") return "draw";
+    if (result === "1-0") return color === "w" ? "win" : "loss";
+    if (result === "0-1") return color === "b" ? "win" : "loss";
+    return "unknown";
+  }
+  function openingReview(pg, color, wins) {
+    var ch = board(pg.startFen), standard = pg.startFen === START_FEN;
+    var home = (color === "w" ? ["b1", "g1", "c1", "f1"] : ["b8", "g8", "c8", "f8"]);
+    var castled = null, queenFirst = null, repeats = [], pawnMoves = 0, developed = null, movedFromHome = {}, movedSquares = {}, own = 0;
+    var opp = color === "w" ? "b" : "w";
+    pg.ucis.forEach(function (uci) {
+      var m = findMove(ch, uci);
+      if (!m) return;
+      if (ch.turn() === color) {
+        own++;
+        if ((m.flags.indexOf("k") >= 0 || m.flags.indexOf("q") >= 0) && castled == null) castled = own;
+        if (own <= 10) {
+          if (m.piece === "p") pawnMoves++;
+          if (m.piece === "q" && queenFirst == null && !isCapture(m)) queenFirst = own;
+          if ("nbq".indexOf(m.piece) >= 0 && movedSquares[m.from] && !isCapture(m) && attackers(grid(ch), opp, sqIdx(m.from)).length === 0) repeats.push(own);
+        }
+        if (m.piece !== "p") { delete movedSquares[m.from]; movedSquares[m.to] = 1; }
+        if (home.indexOf(m.from) >= 0) movedFromHome[m.from] = 1;
+        push(ch, m);
+        if (own === 10) developed = home.filter(function (sq) { var p = ch.get(sq); return movedFromHome[sq] || !p || p.color !== color; }).length;
+      } else { delete movedSquares[m.to]; push(ch, m); }
+    });
+    var issues = [];
+    if (standard && own >= 10) {
+      if (castled == null && own >= 15) issues.push("never_castled");
+      else if (castled != null && castled > 12) issues.push("late_castling");
+      if (queenFirst != null && queenFirst <= 5) issues.push("early_queen");
+      if (repeats.length >= 2) issues.push("moved_piece_twice");
+      if (developed != null && developed <= 2) issues.push("slow_development");
+      if (pawnMoves >= 6) issues.push("too_many_pawn_moves");
+    }
+    return { castled_move: castled, queen_first_move: queenFirst, repeat_moves: repeats, pawn_moves_first_10: pawnMoves, minors_developed_by_10: developed, win_after_move_10: wins.length ? round1(wins[Math.min(wins.length - 1, 20)]) : null, issues: issues };
+  }
+
+  /* Full review of one game from `color`'s side. opts: {depth, themes, onProgress(done,total)} */
+  async function analyseGame(pg, color, engine, opts) {
+    var depth = opts.depth || 14, themes = opts.themes, progress = opts.onProgress || function () {};
+    var fens = [pg.startFen], ch = board(pg.startFen), i;
+    for (i = 0; i < pg.ucis.length; i++) { push(ch, findMove(ch, pg.ucis[i])); fens.push(ch.fen()); }
+    var finalCh = ch, n = pg.ucis.length, total = fens.length;
+    async function evaluate(fen, d, multipv) {
+      var b = board(fen), term = terminalEval(b);
+      if (term) return [term];
+      var res = await engine.analyse(fen, d, multipv || 1);
+      return res && res.length ? res : [{ cp: 0, mate: null, pv: [] }];
+    }
+    var evals = [];
+    for (i = 0; i < fens.length; i++) { evals.push((await evaluate(fens[i], depth, 1))[0]); progress(i + 1, total, "Evaluating positions"); }
+
+    var tc = pg.tc, winsPlayer = evals.map(function (ev) { return winFor(ev, color); });
+    var plies = [], errors = [], phaseRank = 0;
+    for (i = 0; i < n; i++) {
+      var fenB = fens[i], fenA = fens[i + 1], before = board(fenB), mover = turnOf(fenB), isPlayer = mover === color;
+      var evB = evals[i], evA = evals[i + 1], uci = pg.ucis[i], san = pg.sans[i];
+      var winBest = winFor(evB, mover), winPlayed = winFor(evA, mover), sameAsBest = evB.pv[0] === uci;
+      var winLoss = sameAsBest ? 0 : Math.max(0, winBest - winPlayed);
+      var cpLoss = sameAsBest ? 0 : Math.max(0, clampCp(cpFor(evB, mover)) - clampCp(cpFor(evA, mover)));
+      var mateB = mateFor(evB, mover), mateA = mateFor(evA, mover);
+      var missedMate = !sameAsBest && mateB != null && mateB > 0 && mateB <= 5 && !(mateA != null && mateA > 0);
+      var clock = pg.clocks[i] == null ? null : pg.clocks[i], spent = null;
+      if (clock != null && tc.base != null) {
+        var prev = i >= 2 ? pg.clocks[i - 2] : tc.base;
+        if (prev != null) spent = round1(Math.max(0, prev - clock + tc.increment));
+      }
+      phaseRank = Math.max(phaseRank, PHASES.indexOf(phaseOf(before)));
+      var phase = PHASES[phaseRank], moveNo = moveNoOf(fenB);
+      var grade = (function (mn, cl) { return function (l) { return mn <= OPENING_TOLERANCE_MOVES && cl < 100 ? null : classify(l); }; })(moveNo, cpLoss);
+      var bestEv = evB, multi = null, klass = grade(winLoss);
+      if (isPlayer && (klass || missedMate) && !before.game_over()) {
+        multi = await evaluate(fenB, depth, 3);
+        bestEv = multi[0];
+        var found = false;
+        for (var q = 0; q < multi.length; q++) if (multi[q].pv[0] === uci) { winLoss = Math.min(winLoss, Math.max(0, winFor(bestEv, mover) - winFor(multi[q], mover))); found = true; break; }
+        if (!found && klass) winLoss = Math.min(winLoss, Math.max(0, winFor(bestEv, mover) - winPlayed));
+        klass = grade(winLoss);
+        var mb = mateFor(bestEv, mover);
+        missedMate = missedMate && mb != null && mb > 0 && mb <= 5;
+      }
+      var bestUci = bestEv.pv[0] || null, bestMove = bestUci ? findMove(before, bestUci) : null;
+      var ply = { ply: i + 1, move_no: moveNo, side: mover, is_player: isPlayer, san: san, uci: uci, label: moveLabel(fenB, san), fen: fenA, eval: evalText(evA), cp: clampCp(cpFor(evA, "w")), win: round1(winFor(evA, "w")), best_san: bestMove ? bestMove.san : null, best_uci: bestMove ? bestUci : null, "class": klass, win_loss: round1(winLoss), cp_loss: cpLoss, accuracy: round1(moveAccuracy(winLoss)), clock: clock, spent: spent, phase: phase };
+      plies.push(ply);
+      if (!(isPlayer && multi && (klass || missedMate))) continue;
+
+      var threatUci = null, threatReal = false, nb = MAJOR[klass] ? passTurn(before) : null;
+      if (nb && !nb.game_over()) {
+        var nullEv = (await evaluate(nb.fen(), Math.max(8, depth - 4), 1))[0];
+        threatUci = nullEv.pv[0] || null;
+        threatReal = winFor(bestEv, mover) - winFor(nullEv, mover) >= 10;
+      }
+      var oppErred = i >= 1 && !!MAJOR[plies[i - 1]["class"]];
+      var wPrev = i >= 1 ? winsPlayer[i - 1] : winsPlayer[0];
+      var detail = describe(fenB, fenA, uci, san, bestEv, evA, threatUci, threatReal, oppErred, winPlayed >= wPrev - 5, themes);
+      var flags = detail.flags;
+      if (spent != null && tc.base) {
+        if (clock != null && clock < Math.max(30, 0.1 * tc.base)) flags.push("time_trouble");
+        else if (spent <= Math.max(2, 0.01 * tc.base) && moveNo > 6) flags.push("too_fast");
+        else if (spent >= Math.max(30, 0.1 * tc.base)) flags.push("long_think");
+      }
+      var wBefore = winFor(bestEv, mover);
+      if (wBefore >= 80) flags.push("while_winning"); else if (wBefore <= 20) flags.push("while_losing");
+      var sols = solutions(multi, mover);
+      var err = { ply: i + 1, move_no: moveNo, label: ply.label, phase: phase, "class": klass || "missed_mate", fen: fenB, last_move: i >= 1 ? pg.ucis[i - 1] : null, played_san: san, played_uci: uci, best_san: ply.best_san, best_uci: ply.best_uci, solutions: sols, solutions_san: sols.map(function (u) { var m = findMove(before, u); return m ? m.san : null; }).filter(Boolean), best_line_uci: bestEv.pv.slice(0, 8), best_line_san: sanList(fenB, bestEv.pv), win_before: round1(wBefore), win_after: round1(winPlayed), win_loss: round1(winLoss), eval_before: evalTextFor(bestEv, mover), eval_after: evalTextFor(evA, mover), clock: clock, spent: spent };
+      Object.keys(detail).forEach(function (k) { err[k] = detail[k]; });
+      errors.push(err);
+      progress(total, total, "Classifying your mistakes");
+    }
+
+    function sideSummary(player) {
+      var mine = plies.filter(function (p) { return p.is_player === player; });
+      var s = { moves: mine.length, accuracy: gameAccuracy(mine.map(function (p) { return p.accuracy; })), acpl: mine.length ? round1(mean(mine.map(function (p) { return p.cp_loss; }))) : null, by_phase: {} };
+      ["blunder", "mistake", "inaccuracy"].forEach(function (k) { s[k] = mine.filter(function (p) { return p["class"] === k; }).length; });
+      PHASES.forEach(function (ph) {
+        var sub = mine.filter(function (p) { return p.phase === ph; });
+        if (sub.length) s.by_phase[ph] = { moves: sub.length, accuracy: gameAccuracy(sub.map(function (p) { return p.accuracy; })), errors: sub.filter(function (p) { return MAJOR[p["class"]]; }).length, win_lost: round1(sub.reduce(function (a, p) { return a + p.win_loss; }, 0)) };
+      });
+      return s;
+    }
+    var result = resultFor(pg.headers.Result || "*", color), term = termination(pg.headers, finalCh);
+    function pairs(test) { for (var k = 0; k + 1 < winsPlayer.length; k++) if (test(winsPlayer[k]) && test(winsPlayer[k + 1])) return true; return false; }
+    var wasWinning = pairs(function (w) { return w >= 80; }), wasLosing = pairs(function (w) { return w <= 20; });
+    var last = winsPlayer[winsPlayer.length - 1];
+    var story = { max_win: round1(Math.max.apply(null, winsPlayer)), min_win: round1(Math.min.apply(null, winsPlayer)), final_win: round1(last), was_winning: wasWinning, was_losing: wasLosing, threw_win: wasWinning && (result === "loss" || result === "draw"), comeback: wasLosing && result === "win", lost_on_time_ahead: result === "loss" && term === "time" && last >= 65 };
+
+    var playerPlies = plies.filter(function (p) { return p.is_player; });
+    var spentAll = playerPlies.map(function (p) { return p.spent; }).filter(function (x) { return x != null; }), timeInfo = null;
+    if (spentAll.length && tc.base) {
+      var big = errors.filter(function (e) { return MAJOR[e["class"]]; });
+      var bigSpent = big.map(function (e) { return e.spent; }).filter(function (x) { return x != null; });
+      var lastClock = null;
+      for (i = playerPlies.length - 1; i >= 0; i--) if (playerPlies[i].clock != null) { lastClock = playerPlies[i].clock; break; }
+      timeInfo = { avg_spent: round1(mean(spentAll)), avg_spent_on_errors: bigSpent.length ? round1(mean(bigSpent)) : null, clock_left: lastClock, clock_left_pct: lastClock != null ? round1(100 * lastClock / tc.base) : null,
+        moves_in_time_trouble: playerPlies.filter(function (p) { return p.clock != null && p.clock < Math.max(30, 0.1 * tc.base); }).length,
+        fast_errors: big.filter(function (e) { return e.flags.indexOf("too_fast") >= 0; }).length, time_trouble_errors: big.filter(function (e) { return e.flags.indexOf("time_trouble") >= 0; }).length };
+    }
+    var name = openingName(pg.headers, pg.sans);
+    function rating(key) { var v = parseInt(pg.headers[key], 10); return isNaN(v) ? null : v; }
+    var link = pg.headers.Link || ((pg.headers.Site || "").indexOf("http") >= 0 ? pg.headers.Site : null);
+    return {
+      id: gameId(pg), source: "app", analysed_at: new Date().toISOString(), engine: engine.name || "Stockfish (browser)", depth: depth,
+      white: pg.white, black: pg.black, player: color === "w" ? "white" : "black", player_name: color === "w" ? pg.white : pg.black, opponent_name: color === "w" ? pg.black : pg.white,
+      player_rating: rating(color === "w" ? "WhiteElo" : "BlackElo"), opponent_rating: rating(color === "w" ? "BlackElo" : "WhiteElo"),
+      date: gameDate(pg.headers), link: link, time_control: { raw: tc.raw, base: tc.base, increment: tc.increment, category: tc.category },
+      eco: pg.headers.ECO || null, opening: name, opening_family: openingFamily(name), result: result, termination: term, moves: Math.floor((n + 1) / 2), start_fen: pg.startFen,
+      player_summary: sideSummary(true), opponent_summary: sideSummary(false), story: story, opening_review: openingReview(pg, color, winsPlayer), time: timeInfo, errors: errors, plies: plies, coach_notes: "", pgn: pg.pgn
+    };
+  }
+
+  /* ------------------------------------------------- lessons, profile, puzzles */
+  function fmtClock(s) { if (s == null) return "-"; s = Math.floor(s); return Math.floor(s / 60) + ":" + ("0" + (s % 60)).slice(-2); }
+  function headline(g) {
+    var you = g.player_name + " (" + g.player.charAt(0).toUpperCase() + g.player.slice(1) + (g.player_rating ? ", " + g.player_rating + ")" : ")");
+    var opp = g.opponent_name + (g.opponent_rating ? " (" + g.opponent_rating + ")" : "");
+    var res = { win: "Win", loss: "Loss", draw: "Draw" }[g.result] || "Result unknown";
+    return you + " vs " + opp + ": " + res + (g.termination && g.termination !== "unknown" ? " by " + g.termination : "");
+  }
+  function gameLessons(g, S) {
+    var lessons = [], big = g.errors.filter(function (e) { return MAJOR[e["class"]]; }), cost = {};
+    big.forEach(function (e) { cost[e.theme] = (cost[e.theme] || 0) + e.win_loss; });
+    Object.keys(cost).sort(function (a, b) { return cost[b] - cost[a]; }).slice(0, 2).forEach(function (theme) {
+      var mine = big.filter(function (e) { return e.theme === theme; }), info = S.themes[theme];
+      lessons.push("**" + info.label + "** (" + mine.length + "x: " + mine.map(function (e) { return e.label; }).join(", ") + "; " + Math.round(cost[theme]) + "% win chance). " + info.habit);
+    });
+    var threat = big.filter(function (e) { return e.flags.indexOf("missed_threat") >= 0; });
+    if (threat.length >= 2) lessons.push("**" + threat.length + " of your " + big.length + " big errors ignored a threat that was already on the board.** After each opponent move, find what it attacks before thinking about your own plan.");
+    var t = g.time;
+    if (t && big.length) {
+      if (t.fast_errors >= 2 || (t.fast_errors && t.fast_errors * 2 >= big.length)) lessons.push("**" + t.fast_errors + " big error" + (t.fast_errors === 1 ? " was" : "s were") + " played almost instantly.** You finished with " + fmtClock(t.clock_left) + " unused. Spend it on a blunder check.");
+      else if (t.time_trouble_errors >= 2) lessons.push("**" + t.time_trouble_errors + " big errors came in time trouble.** Move faster in the opening and on forced recaptures so you have time when it matters.");
+    }
+    if (g.story.threw_win) lessons.push("**You were clearly winning (peak " + Math.round(g.story.max_win) + "%) and did not win.** When ahead: trade pieces (not pawns), remove counterplay first, and keep doing blunder checks.");
+    g.opening_review.issues.forEach(function (i) { if (lessons.length < 4) lessons.push("**Opening:** " + S.opening_issues[i]); });
+    return lessons.slice(0, 4);
+  }
+  function slimGame(g, S) {
+    return {
+      id: g.id, date: g.date, headline: headline(g), player: g.player, white: g.white, black: g.black, opponent: g.opponent_name, opponent_rating: g.opponent_rating, player_rating: g.player_rating,
+      result: g.result, termination: g.termination, opening: g.opening, tc: g.time_control.category, moves: g.moves, link: g.link, start: g.start_fen.split(" ")[0], source: g.source || "repo",
+      you: { accuracy: g.player_summary.accuracy, blunder: g.player_summary.blunder, mistake: g.player_summary.mistake, inaccuracy: g.player_summary.inaccuracy },
+      opp: { accuracy: g.opponent_summary.accuracy, blunder: g.opponent_summary.blunder, mistake: g.opponent_summary.mistake, inaccuracy: g.opponent_summary.inaccuracy },
+      story: g.story, time: g.time, lessons: gameLessons(g, S), opening_issues: g.opening_review.issues.map(function (i) { return S.opening_issues[i]; }), notes: g.coach_notes || "",
+      plies: g.plies.map(function (p) { return [p.san, p.fen.split(" ")[0], p.win, p["class"] || "", p.is_player ? 1 : 0, p.best_san || "", p.uci, p.eval]; }),
+      errors: g.errors.map(function (e) { return { ply: e.ply, label: e.label, "class": e["class"], theme: e.theme, explanation: e.explanation, best: e.best_san, line: e.best_line, loss: e.win_loss, flags: e.flags.map(function (f) { return S.flags[f]; }).filter(Boolean), spent: e.spent }; })
+    };
+  }
+  function sortGames(games) {
+    return games.slice().sort(function (a, b) { var ka = (a.date || "") + "|" + (a.analysed_at || "") + "|" + a.id, kb = (b.date || "") + "|" + (b.analysed_at || "") + "|" + b.id; return ka < kb ? -1 : ka > kb ? 1 : 0; });
+  }
+  function scorePct(gs) { return round1(100 * mean(gs.map(function (g) { return g.result === "win" ? 1 : g.result === "draw" ? 0.5 : 0; }))); }
+  function buildGoal(cfg, games, today) {
+    var d0 = new Date(cfg.start_date + "T00:00:00Z"), d1 = new Date(cfg.target_date + "T00:00:00Z"), now = today || new Date();
+    var frac = Math.min(1, Math.max(0, (now - d0) / Math.max(1, d1 - d0)));
+    var expected = Math.round(cfg.start_rating + frac * (cfg.target_rating - cfg.start_rating));
+    var rated = games.filter(function (g) { return g.player_rating; }), current = rated.length ? rated[rated.length - 1].player_rating : null;
+    return { start_rating: cfg.start_rating, target_rating: cfg.target_rating, start_date: cfg.start_date, target_date: cfg.target_date, days_left: Math.max(0, Math.round((d1 - now) / 864e5)), expected_today: expected, current_rating: current, on_track: current != null ? current >= expected - 15 : null, points_to_go: current != null ? cfg.target_rating - current : cfg.target_rating - cfg.start_rating };
+  }
+  function buildProfile(games, cfg, S, today) {
+    games = sortGames(games);
+    var n = games.length, prof = { games: n, goal: buildGoal(cfg, games, today), focus: [] };
+    if (!n) return prof;
+    var RECENT = 10, recent = games.slice(-RECENT), earlier = games.slice(0, Math.max(0, n - RECENT)).slice(-RECENT);
+    prof.record = { win: 0, draw: 0, loss: 0 };
+    games.forEach(function (g) { if (prof.record[g.result] != null) prof.record[g.result]++; });
+    function block(gs) {
+      if (!gs.length) return null;
+      return { games: gs.length, accuracy: avg(gs.map(function (g) { return g.player_summary.accuracy; })), acpl: avg(gs.map(function (g) { return g.player_summary.acpl; })), blunders_per_game: Math.round(100 * mean(gs.map(function (g) { return g.player_summary.blunder; }))) / 100, mistakes_per_game: Math.round(100 * mean(gs.map(function (g) { return g.player_summary.mistake; }))) / 100, score_pct: scorePct(gs) };
+    }
+    prof.overall = block(games); prof.recent = block(recent); prof.earlier = block(earlier);
+    prof.trend = games.map(function (g) { return { id: g.id, date: g.date, rating: g.player_rating, accuracy: g.player_summary.accuracy, blunders: g.player_summary.blunder, mistakes: g.player_summary.mistake, result: g.result, color: g.player, opponent: g.opponent_name, opponent_rating: g.opponent_rating, opening: g.opening, moves: g.moves, category: g.time_control.category }; });
+
+    var themes = {}, flagCounts = {}, totalBig = 0, totalLost = 0;
+    games.forEach(function (g, gi) {
+      var isRecent = gi >= n - RECENT;
+      g.errors.forEach(function (e) {
+        if (!MAJOR[e["class"]] && e["class"] !== "missed_mate") return;
+        var t = themes[e.theme] || (themes[e.theme] = { theme: e.theme, count: 0, win_lost: 0, recent_count: 0, recent_lost: 0, games: {}, motifs: {}, examples: [] });
+        t.count++; t.win_lost += e.win_loss; t.games[g.id] = 1;
+        if (isRecent) { t.recent_count++; t.recent_lost += e.win_loss; }
+        if (e.motif) t.motifs[e.motif] = (t.motifs[e.motif] || 0) + 1;
+        t.examples.push({ game: g.id, label: e.label, win_loss: e.win_loss, date: g.date });
+        totalBig++; totalLost += e.win_loss;
+        e.flags.forEach(function (f) { flagCounts[f] = (flagCounts[f] || 0) + 1; });
+      });
+    });
+    prof.themes = Object.keys(themes).map(function (k) {
+      var t = themes[k], info = S.themes[k];
+      return { theme: k, label: info.label, "short": info["short"], group: info.group, count: t.count, per_game: Math.round(100 * t.count / n) / 100, win_lost: round1(t.win_lost), share: totalLost ? round1(100 * t.win_lost / totalLost) : 0, games: Object.keys(t.games).length, recent_count: t.recent_count, recent_lost: round1(t.recent_lost), motifs: t.motifs, examples: t.examples.slice(-5) };
+    }).sort(function (a, b) { return b.win_lost - a.win_lost; });
+    prof.big_errors = totalBig;
+    var groups = {};
+    prof.themes.forEach(function (r) { groups[r.group] = (groups[r.group] || 0) + r.win_lost; });
+    prof.groups = Object.keys(groups).sort(function (a, b) { return groups[b] - groups[a]; }).map(function (k) { return { group: k, label: S.groups[k], win_lost: round1(groups[k]), share: totalLost ? round1(100 * groups[k] / totalLost) : 0 }; });
+    prof.flags = Object.keys(flagCounts).filter(function (f) { return S.flags[f]; }).sort(function (a, b) { return flagCounts[b] - flagCounts[a]; }).map(function (f) { return { flag: f, label: S.flags[f], count: flagCounts[f], share: totalBig ? round1(100 * flagCounts[f] / totalBig) : 0 }; });
+
+    prof.phases = {};
+    PHASES.forEach(function (ph) {
+      var rows = games.map(function (g) { return g.player_summary.by_phase[ph]; }).filter(Boolean);
+      if (!rows.length) return;
+      var moves = rows.reduce(function (a, r) { return a + r.moves; }, 0), errs = rows.reduce(function (a, r) { return a + r.errors; }, 0);
+      prof.phases[ph] = { games: rows.length, moves: moves, accuracy: round1(rows.reduce(function (a, r) { return a + r.accuracy * r.moves; }, 0) / moves), errors: errs, errors_per_100_moves: round1(100 * errs / moves), win_lost: round1(rows.reduce(function (a, r) { return a + r.win_lost; }, 0)) };
+    });
+    prof.by_color = {};
+    ["white", "black"].forEach(function (c) { var gs = games.filter(function (g) { return g.player === c; }); if (gs.length) prof.by_color[c] = block(gs); });
+    var op = {};
+    games.forEach(function (g) { var k = g.player + "|" + g.opening_family; (op[k] = op[k] || []).push(g); });
+    prof.openings = Object.keys(op).map(function (k) { var gs = op[k]; return { color: gs[0].player, opening: gs[0].opening_family, games: gs.length, score_pct: scorePct(gs), accuracy: avg(gs.map(function (g) { return g.player_summary.accuracy; })), win_after_move_10: avg(gs.map(function (g) { return g.opening_review.win_after_move_10; })) }; }).sort(function (a, b) { return b.games - a.games; });
+    var issues = {};
+    games.forEach(function (g) { g.opening_review.issues.forEach(function (i) { issues[i] = (issues[i] || 0) + 1; }); });
+    prof.opening_issues = Object.keys(issues).sort(function (a, b) { return issues[b] - issues[a]; }).map(function (i) { return { issue: i, label: S.opening_issues[i], games: issues[i], share: round1(100 * issues[i] / n) }; });
+    var timed = games.filter(function (g) { return g.time; });
+    if (timed.length) {
+      prof.time = { games: timed.length, avg_clock_left_pct: avg(timed.map(function (g) { return g.time.clock_left_pct; })), avg_spent: avg(timed.map(function (g) { return g.time.avg_spent; })), avg_spent_on_errors: avg(timed.map(function (g) { return g.time.avg_spent_on_errors; })),
+        fast_errors: timed.reduce(function (a, g) { return a + g.time.fast_errors; }, 0), time_trouble_errors: timed.reduce(function (a, g) { return a + g.time.time_trouble_errors; }, 0),
+        big_errors: timed.reduce(function (a, g) { return a + g.errors.filter(function (e) { return MAJOR[e["class"]]; }).length; }, 0), losses_on_time: timed.filter(function (g) { return g.result === "loss" && g.termination === "time"; }).length };
+    }
+    var winning = games.filter(function (g) { return g.story.was_winning; });
+    prof.conversion = { winning_positions: winning.length, converted: winning.filter(function (g) { return g.result === "win"; }).length, thrown: winning.filter(function (g) { return g.story.threw_win; }).length, comebacks: games.filter(function (g) { return g.story.comeback; }).length };
+    prof.focus = pickFocus(prof, S);
+    return prof;
+  }
+  function pickFocus(prof, S) {
+    var scored = (prof.themes || []).slice().sort(function (a, b) { return (b.recent_lost * 2 + b.win_lost) - (a.recent_lost * 2 + a.win_lost); });
+    var tactical = scored.filter(function (r) { return r.group !== "strategy"; });
+    var focus = (tactical.length ? tactical : scored).slice(0, 2).map(function (r) {
+      var info = S.themes[r.theme];
+      return { kind: "theme", key: r.theme, title: info.label, why: r.count + " big error" + (r.count === 1 ? "" : "s") + " across " + r.games + " game" + (r.games === 1 ? "" : "s") + ", " + r.share + "% of all the win chance you gave away.", habit: info.habit, drill: info.drill, puzzles: info.puzzles };
+    });
+    var flags = {};
+    (prof.flags || []).forEach(function (f) { flags[f.flag] = f; });
+    var t = prof.time, conv = prof.conversion || {};
+    if (flags.missed_threat && flags.missed_threat.share >= 30 && !focus.some(function (f) { return f.key === "hung_piece_ignored"; })) {
+      focus.push({ kind: "habit", key: "missed_threat", title: "Opponent's threats", why: flags.missed_threat.share + "% of your big errors ignored a threat that was already there.", habit: "Before looking at your own ideas, say what the opponent's last move attacks or prepares.", drill: "In your next games, physically pause for 3 seconds after each opponent move.", puzzles: S.themes.hung_piece_ignored.puzzles });
+    } else if (t && t.big_errors && t.fast_errors / t.big_errors >= 0.3) {
+      focus.push({ kind: "habit", key: "too_fast", title: "Slow down on critical moves", why: t.fast_errors + " of " + t.big_errors + " big errors were played almost instantly, and you finish games with " + t.avg_clock_left_pct + "% of your clock unused on average.", habit: "Any move that captures, checks, or leaves a piece en prise gets a 10-second blunder check.", drill: "Play 15|10 rapid this week and aim to use at least 70% of your clock.", puzzles: [] });
+    }
+    if (focus.length < 3 && conv.winning_positions >= 4 && conv.thrown / conv.winning_positions >= 0.3) {
+      focus.push({ kind: "habit", key: "conversion", title: "Converting winning positions", why: "You had a clearly winning position in " + conv.winning_positions + " games and failed to win " + conv.thrown + " of them.", habit: "When ahead: trade pieces, keep your king safe, stop counterplay before attacking.", drill: "Play out winning positions from your own games against the engine until you win 3 in a row.", puzzles: ["https://lichess.org/training/endgame"] });
+    }
+    return focus.slice(0, 3);
+  }
+  function buildPuzzles(games, S) {
+    var out = [];
+    sortGames(games).forEach(function (g) {
+      g.errors.forEach(function (e) {
+        if (!MAJOR[e["class"]] && e["class"] !== "missed_mate") return;
+        if (!e.solutions.length || e.solutions.indexOf(e.played_uci) >= 0) return;
+        if (e.win_before < 20) return;
+        if (e.win_after >= 88 && e.theme !== "missed_mate") return;
+        var info = S.themes[e.theme], ch = board(e.fen);
+        if (!ch) return;
+        var prompt = info.group === "vision" ? "You missed a chance here. Find the strongest move." : e.theme === "positional" ? "Your move here cost you. Find a better one." : "Your move here lost material or worse. Find the safe, strong move.";
+        out.push({ id: g.id + "-" + e.ply, game: g.id, date: g.date, opponent: g.opponent_name, label: e.label, fen: e.fen, placement: e.fen.split(" ")[0], side: turnOf(e.fen), last_move: e.last_move, played_san: e.played_san, played_uci: e.played_uci, solutions: e.solutions, solutions_san: e.solutions_san, best_san: e.best_san, line_san: e.best_line_san, line_uci: e.best_line_uci, theme: e.theme, theme_label: info["short"], "class": e["class"], win_loss: e.win_loss, prompt: prompt, explanation: e.explanation, legal: legal(ch).map(uciOf) });
+      });
+    });
+    return out;
+  }
+  /* Everything the page renders, from full game objects. */
+  function buildView(games, cfg, S, today) {
+    var sorted = sortGames(games);
+    return { profile: buildProfile(sorted, cfg, S, today), games: sorted.slice().reverse().map(function (g) { return slimGame(g, S); }), games_total: sorted.length, puzzles: buildPuzzles(sorted, S) };
+  }
+  /* The facts a written coach review must stick to. */
+  function coachBrief(g, prof, S) {
+    var lines = [headline(g), (g.date || "") + " | " + g.time_control.category + " " + g.time_control.raw + " | " + g.opening + " | " + g.moves + " moves",
+      "Player accuracy " + g.player_summary.accuracy + ", blunders " + g.player_summary.blunder + ", mistakes " + g.player_summary.mistake + ". Opponent accuracy " + g.opponent_summary.accuracy + ", blunders " + g.opponent_summary.blunder + ".",
+      "Winning chances ranged " + g.story.min_win + "% to " + g.story.max_win + "%, ended " + g.story.final_win + "%." + (g.story.threw_win ? " Threw a clearly winning position." : "") + (g.story.comeback ? " Came back from a clearly lost position." : "")];
+    if (g.time) lines.push("Clock: " + g.time.avg_spent + "s per move on average, " + fmtClock(g.time.clock_left) + " left at the end (" + g.time.clock_left_pct + "% unused).");
+    lines.push("Opening: castled " + (g.opening_review.castled_move ? "on move " + g.opening_review.castled_move : "never") + "; " + g.opening_review.issues.map(function (i) { return S.opening_issues[i]; }).join(" "));
+    lines.push("", "The player's errors, most costly first (these are verified engine facts):");
+    g.errors.slice().sort(function (a, b) { return b.win_loss - a.win_loss; }).filter(function (e) { return e["class"] !== "inaccuracy"; }).forEach(function (e) {
+      lines.push("- " + e.label + " (" + e["class"] + ", type: " + S.themes[e.theme].label + ", cost " + Math.round(e.win_loss) + "% win chance). " + e.explanation + " Better: " + e.best_san + " (" + e.best_line + ")." + (e.flags.length ? " Context: " + e.flags.map(function (f) { return S.flags[f]; }).filter(Boolean).join("; ") + "." : "") + (e.spent != null ? " Time spent: " + Math.round(e.spent) + "s." : ""));
+    });
+    if (prof && prof.games > 1 && prof.themes) {
+      lines.push("", "Across the player's " + prof.games + " analysed games: " + prof.recent.blunders_per_game + " blunders per game recently. Most costly error types: " + prof.themes.slice(0, 3).map(function (t) { return t.label + " (" + t.count + "x)"; }).join(", ") + ".");
+    }
+    return lines.join("\n");
+  }
+
+  return {
+    init: init, readGames: readGames, looksLikeFen: looksLikeFen, resolveSide: resolveSide, gameId: gameId, analyseGame: analyseGame,
+    buildView: buildView, buildProfile: buildProfile, buildPuzzles: buildPuzzles, slimGame: slimGame, gameLessons: gameLessons, headline: headline, coachBrief: coachBrief,
+    // exposed for tests
+    _: { see: see, lineMaterial: lineMaterial, detectMotif: detectMotif, hangingPieces: hangingPieces, board: board, findMove: findMove, variationSan: variationSan, winPct: winPct, parseTimeControl: parseTimeControl, termination: termination, openingName: openingName, openingFamily: openingFamily, passTurn: passTurn, GENERIC_NAMES: GENERIC_NAMES }
+  };
+});

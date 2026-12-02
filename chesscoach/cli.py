@@ -12,7 +12,7 @@ from . import report, store
 from .config import load_config, path, save_config
 from .engine import Engine, EngineNotFound
 from .plan import render_markdown
-from .pgnio import game_date, game_id, looks_like_fen, read_games, resolve_side
+from .pgnio import GENERIC_NAMES, game_date, game_id, looks_like_fen, read_games, resolve_side
 
 
 def _read_input(arg: str) -> str:
@@ -90,7 +90,9 @@ def cmd_analyze(args) -> int:
             done.append(a)
             # Learn the username so later games resolve on their own.
             name = a["player_name"]
-            if name and name != "?" and name.lower() not in {u.lower() for u in cfg["usernames"]}:
+            distinct = a["player_name"].lower() != a["opponent_name"].lower()
+            known = {u.lower() for u in cfg["usernames"]}
+            if distinct and name.lower() not in GENERIC_NAMES and name.lower() not in known:
                 cfg["usernames"].append(name)
                 save_config(cfg)
 

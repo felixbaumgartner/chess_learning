@@ -1,0 +1,96 @@
+// End-to-end check of the app in a real browser: upload a PGN, pick a side, read the review.
+// Usage: node tests/js/e2e.js [screenshot-dir]   (needs Playwright; serves docs/ itself)
+const http = require("http"), fs = require("fs"), path = require("path");
+const { chromium } = require("playwright");
+const ROOT = path.join(__dirname, "../../docs"), FIXTURE = path.join(__dirname, "../fixtures/lichess_blitz.pgn");
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".json": "application/json" };
+const shots = process.argv[2];
+
+const server = http.createServer((req, res) => {
+  const file = path.join(ROOT, decodeURIComponent(req.url.split(/[?#]/)[0]).replace(/\/$/, "/index.html"));
+  if (!file.startsWith(ROOT) || !fs.existsSync(file)) { res.writeHead(404); return res.end("not found"); }
+  res.writeHead(200, { "Content-Type": TYPES[path.extname(file)] || "application/octet-stream" });
+  fs.createReadStream(file).pipe(res);
+});
+
+(async () => {
+  await new Promise(r => server.listen(0, "127.0.0.1", r));
+  const url = "http://127.0.0.1:" + server.address().port + "/";
+  const browser = await chromium.launch();
+  const page = await browser.newPage({ viewport: { width: 1100, height: 900 } });
+  const errors = [];
+  page.on("pageerror", e => errors.push("pageerror: " + e.message));
+  page.on("console", m => { if (m.type() === "error") errors.push("console: " + m.text()); });
+  const check = (ok, what) => { console.log((ok ? "ok   " : "FAIL ") + what); if (!ok) process.exitCode = 1; };
+
+  await page.goto(url);
+  check(await page.locator("#view-progress .empty").count() === 1, "empty state on first open");
+  await page.click("[data-goto=add]");
+  await page.waitForSelector("#pgn-file", { state: "attached", timeout: 5000 });
+  check(true, "add-game view opens");
+
+  // Bad input gets a clear message.
+  await page.fill("#pgn-text", "hello there");
+  await page.click("#pgn-go");
+  check((await page.textContent("#add-live")).includes("No game found"), "nonsense text is rejected with a reason");
+  await page.fill("#pgn-text", "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+  await page.click("#pgn-go");
+  check((await page.textContent("#add-live")).includes("FEN"), "a bare FEN is explained");
+
+  // Upload the real file: both players are 'Anonymous', so the app must ask.
+  const t0 = Date.now();
+  await page.setInputFiles("#pgn-file", FIXTURE);
+  await page.waitForSelector("[data-side=w]", { timeout: 10000 });
+  check(true, "asks which side when names cannot tell");
+  await page.click("[data-side=w]");
+  await page.waitForSelector("#rboard", { timeout: 240000 });
+  console.log("     analysis took " + ((Date.now() - t0) / 1000).toFixed(1) + "s");
+  const head = await page.textContent("#view-games h2");
+  check(/Anonymous \(White\) vs Anonymous: Loss by resignation/.test(head), "review opens: " + head);
+  const chips = await page.locator("#view-games .chips .chip").allTextContents();
+  check(chips.some(c => c.startsWith("15.Bxf7+")), "15.Bxf7+ is flagged: " + chips.join(", "));
+  const card = await page.textContent("#view-games .panel .card");
+  check(/blunder|mistake/i.test(card), "opens on the costliest error: " + card.slice(0, 90));
+  if (shots) await page.screenshot({ path: path.join(shots, "app-review.png"), fullPage: true });
+
+  await page.click("#tab-progress");
+  await page.waitForSelector("#view-progress .focus", { timeout: 5000 });
+  check((await page.textContent("#view-progress")).includes("What to work on now"), "progress has a focus list");
+  check(await page.textContent("#due-count") !== "0", "trainer has due positions: " + await page.textContent("#due-count"));
+  if (shots) await page.screenshot({ path: path.join(shots, "app-progress.png"), fullPage: true });
+
+  // Persistence: reload and the game is still there.
+  await page.reload();
+  await page.click("#tab-games");
+  await page.waitForSelector("tr.click", { timeout: 5000 });
+  check(await page.locator("tr.click").count() === 1, "game survives a reload");
+
+  // Uploading the same game again is recognised.
+  await page.click("#tab-add");
+  await page.waitForSelector("#drop", { timeout: 5000 });
+  await page.setInputFiles("#pgn-file", FIXTURE);
+  await page.waitForTimeout(1500);
+  const live = await page.textContent("#add-live");
+  check(live.includes("already analysed"), "duplicate upload is recognised: " + live);
+
+  // Trainer works on the uploaded game's mistakes.
+  await page.click("#tab-trainer");
+  await page.waitForSelector("#tboard", { timeout: 5000 });
+  check(await page.locator("#tboard .sq").count() === 64, "trainer shows a board");
+
+  // Delete.
+  await page.click("#tab-games"); await page.waitForSelector("tr.click", { timeout: 5000 }); await page.click("tr.click button");
+  await page.click("#del-game"); await page.click("#del-game");
+  check(await page.locator("#view-games .empty").count() === 1, "game can be deleted");
+
+  // Phone width: add view fits.
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.click("#tab-add");
+  await page.waitForSelector("#drop", { timeout: 5000 });
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  check(overflow <= 0, "no sideways scroll on a phone (overflow " + overflow + ")");
+  if (shots) await page.screenshot({ path: path.join(shots, "app-add-phone.png"), fullPage: true });
+
+  check(errors.length === 0, "no page errors" + (errors.length ? ": " + errors.join(" | ") : ""));
+  await browser.close(); server.close();
+})().catch(e => { console.error(e); process.exit(1); });
