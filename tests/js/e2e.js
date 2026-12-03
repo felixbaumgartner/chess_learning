@@ -79,6 +79,7 @@ const server = http.createServer((req, res) => {
   check(await page.locator("#tboard .sq").count() === 64, "trainer shows a board");
   // The Claude viewer marks the page root with data-theme; trainer buttons must still work.
   await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+  await page.locator("#view-trainer .chip[data-filter]:not([data-filter=all]):not([data-filter=threat])").first().click();
   await page.click("#hint");
   check(await page.locator("#tboard .sq.hint").count() === 1, "hint highlights a piece with data-theme set on the root");
   await page.click("#giveup");
@@ -93,10 +94,62 @@ const server = http.createServer((req, res) => {
   await page.click("#view-trainer .chip[data-filter=all]");
   await page.evaluate(() => document.documentElement.removeAttribute("data-theme"));
 
+  // Spot-the-threat drill: play the opponent's threatening move.
+  const sq = x => (8 - +x[1]) * 8 + (x.charCodeAt(0) - 97);
+  await page.click("#view-trainer .chip[data-filter=threat]");
+  await page.waitForSelector("#tboard", { timeout: 5000 });
+  const prompt = await page.textContent("#view-trainer .panel .card");
+  check(/What is the threat\?/.test(prompt), "threat drill is offered: " + prompt.slice(0, 110));
+  const threats = await page.evaluate(() => { const g = JSON.parse(localStorage.getItem("chess-coach-games-v1")); return Object.values(g)[0].threats; });
+  const th = threats.find(t => prompt.includes("just played " + t.last_label + "."));
+  check(!!th, "the drill matches a stored threat (" + threats.length + " found in the game)");
+  await page.click(`#tboard .sq[data-i="${sq(th.played_san ? th.accept[0].slice(2, 4) : "a1")}"]`); // a square that is not the opponent's piece: ignored
+  await page.click(`#tboard .sq[data-i="${sq(th.accept[0].slice(0, 2))}"]`);
+  await page.click(`#tboard .sq[data-i="${sq(th.accept[0].slice(2, 4))}"]`);
+  check((await page.textContent("#view-trainer .feedback")).includes("that is the threat"), "clicking the opponent's move solves it");
+  check((await page.textContent("#view-trainer .card.good")).includes("In the game you played"), "the answer says what you did about it");
+  await page.click("#view-trainer .chip[data-filter=all]");
+
+  // Rating typed in by hand drives the goal bar.
+  await page.click("#tab-add"); await page.waitForSelector("#set-now", { timeout: 5000 });
+  await page.selectOption("#set-cat", "blitz"); await page.fill("#set-now", "1075"); await page.click("#set-save");
+  await page.waitForFunction(() => document.querySelector("#goal").textContent.includes("1075"), null, { timeout: 5000 });
+  check((await page.textContent("#goal")).includes("latest blitz rating"), "typed-in rating shows in the goal bar: " + (await page.textContent("#goal")).slice(0, 60));
+  await page.click("#tab-progress"); await page.waitForSelector("#view-progress .focus", { timeout: 5000 });
+  check((await page.textContent("#view-progress")).includes("By time control"), "progress splits by time control");
+
+  // A game stored by an older version of the app is re-analysed on load.
+  await page.evaluate(() => { const k = "chess-coach-games-v1", g = JSON.parse(localStorage.getItem(k)); Object.values(g).forEach(x => { delete x.v; delete x.threats; x.coach_notes = "keep me"; }); localStorage.setItem(k, JSON.stringify(g)); });
+  await page.reload();
+  await page.waitForFunction(() => { const g = Object.values(JSON.parse(localStorage.getItem("chess-coach-games-v1")))[0]; return g.v >= 2 && Array.isArray(g.threats); }, null, { timeout: 120000 });
+  const up = await page.evaluate(() => { const g = Object.values(JSON.parse(localStorage.getItem("chess-coach-games-v1")))[0]; return { notes: g.coach_notes, hidden: document.querySelector("#work-banner").hidden }; });
+  check(up.notes === "keep me", "old game upgraded in place, coach notes kept");
+  await page.waitForFunction(() => document.querySelector("#work-banner").hidden, null, { timeout: 10000 });
+
+  // Multi-move drill: a knight fork that takes two moves to cash in.
+  await page.click("#tab-add"); await page.waitForSelector("#pgn-text", { timeout: 5000 });
+  await page.fill("#pgn-text", '[SetUp "1"]\n[FEN "6k1/pp3ppp/8/4n3/8/6P1/PP1Q1P1P/6K1 b - - 0 1"]\n\n1... h6 2. Kg2 Kh7 *');
+  await page.click("#pgn-go");
+  await page.waitForSelector("[data-side=b]", { timeout: 10000 }); await page.click("[data-side=b]");
+  await page.waitForSelector("#rboard", { timeout: 120000 });
+  await page.click("#tab-trainer"); await page.waitForSelector("#tboard", { timeout: 5000 });
+  await page.click("#view-trainer .chip[data-filter=missed_tactic]");
+  for (let k = 0; k < 6 && !(await page.textContent("#view-trainer .panel .card")).includes("moves deep"); k++) { await page.click("#giveup"); await page.click("#next"); }
+  check((await page.textContent("#view-trainer .panel .card")).includes("moves deep"), "a multi-move drill is offered");
+  await page.click(`#tboard .sq[data-i="${sq("e5")}"]`); await page.click(`#tboard .sq[data-i="${sq("f3")}"]`);
+  await page.waitForFunction(() => document.querySelector("#view-trainer .feedback").textContent.includes("next move"), null, { timeout: 5000 });
+  check(true, "after the first move the opponent replies and a second move is asked for");
+  await page.click(`#tboard .sq[data-i="${sq("f3")}"]`); await page.click(`#tboard .sq[data-i="${sq("d2")}"]`);
+  check((await page.textContent("#view-trainer .feedback")).includes("Correct"), "second move completes the drill: " + await page.textContent("#view-trainer .feedback"));
+  await page.click("#view-trainer .chip[data-filter=all]");
+
   // Delete.
-  await page.click("#tab-games"); await page.waitForSelector("tr.click", { timeout: 5000 }); await page.click("tr.click button");
+  await page.click("#tab-games"); await page.waitForSelector("tr.click", { timeout: 5000 });
+  const before = await page.locator("tr.click").count();
+  await page.click("tr.click button");
   await page.click("#del-game"); await page.click("#del-game");
-  check(await page.locator("#view-games .empty").count() === 1, "game can be deleted");
+  await page.waitForTimeout(300);
+  check(await page.locator("tr.click").count() === before - 1, "a game can be deleted (" + before + " before)");
 
   // Phone width: add view fits.
   await page.setViewportSize({ width: 390, height: 800 });

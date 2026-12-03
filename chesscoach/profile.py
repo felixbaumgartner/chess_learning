@@ -20,6 +20,21 @@ def _avg(xs: list[float]) -> float | None:
     return round(mean(xs), 1) if xs else None
 
 
+def rating_points(cfg: dict, games: list[dict], category: str) -> list[dict]:
+    """Rating points for one time control: ratings in the PGNs plus ones typed in by hand."""
+    pts = [
+        {"date": g.get("date") or "", "rating": g["player_rating"], "source": "game"}
+        for g in games
+        if g.get("player_rating") and g["time_control"]["category"] == category
+    ]
+    pts += [
+        {"date": r.get("date") or "", "rating": r["rating"], "source": "manual"}
+        for r in cfg.get("ratings", [])
+        if r.get("category") == category and r.get("rating")
+    ]
+    return sorted(pts, key=lambda p: (p["date"], p["source"] == "manual"))
+
+
 def _goal(cfg: dict, games: list[dict]) -> dict:
     start, target = cfg["start_rating"], cfg["target_rating"]
     d0 = dt.date.fromisoformat(cfg["start_date"])
@@ -27,9 +42,12 @@ def _goal(cfg: dict, games: list[dict]) -> dict:
     now = today()
     frac = min(1.0, max(0.0, (now - d0).days / max(1, (d1 - d0).days)))
     expected = round(start + frac * (target - start))
-    rated = [g for g in games if g.get("player_rating")]
-    current = rated[-1]["player_rating"] if rated else None
+    category = cfg.get("goal_category") or "rapid"
+    pts = rating_points(cfg, games, category)
+    current = pts[-1]["rating"] if pts else None
     return {
+        "category": category,
+        "rating_history": pts,
         "start_rating": start,
         "target_rating": target,
         "start_date": cfg["start_date"],
@@ -168,6 +186,22 @@ def build_profile(games: list[dict], cfg: dict) -> dict:
                 "win_lost": round(sum(r["win_lost"] for r in rows), 1),
             }
     prof["phases"] = phases
+
+    cats: dict[str, list[dict]] = defaultdict(list)
+    for g in games:
+        cats[g["time_control"]["category"]].append(g)
+    by_category = []
+    for c, gs in cats.items():
+        pts = rating_points(cfg, games, c)
+        by_category.append(
+            block(gs)
+            | {
+                "category": c,
+                "rating": pts[-1]["rating"] if pts else None,
+                "clock_left_pct": _avg([g["time"]["clock_left_pct"] if g.get("time") else None for g in gs]),
+            }
+        )
+    prof["by_category"] = sorted(by_category, key=lambda r: -r["games"])
 
     # ---- colours and openings
     by_color = {}
@@ -314,6 +348,8 @@ def build_puzzles(games: list[dict]) -> list[dict]:
             out.append(
                 {
                     "id": f"{g['id']}-{e['ply']}",
+                    "kind": "move",
+                    "follow": e.get("follow", []),
                     "game": g["id"],
                     "date": g["date"],
                     "opponent": g["opponent_name"],
@@ -334,6 +370,34 @@ def build_puzzles(games: list[dict]) -> list[dict]:
                     "win_loss": e["win_loss"],
                     "prompt": prompt,
                     "explanation": e["explanation"],
+                }
+            )
+        # "What is the threat?" positions: the answer is the move the opponent wants to play next.
+        ranked = sorted(g.get("threats", []), key=lambda t: (-(100 if t["mate"] else t["wins"]), t["handled"]))
+        for t in ranked[:6]:
+            tail = {
+                "dealt": ", which dealt with it.",
+                "dealt_but_error": ", which stopped the threat but was a mistake for another reason.",
+                "allowed_ok": ", which was fine: you had something stronger than defending.",
+                "missed": ", which did not deal with it.",
+            }[t["outcome"]]
+            out.append(
+                {
+                    "id": f"{g['id']}-t{t['ply']}",
+                    "kind": "threat",
+                    "game": g["id"],
+                    "date": g["date"],
+                    "opponent": g["opponent_name"],
+                    "label": t["last_label"],
+                    "fen": t["fen"],
+                    "side": "w" if " w " in t["fen"] else "b",
+                    "last_move": t["last_move"],
+                    "solutions": t["accept"],
+                    "best_san": t["threat_san"],
+                    "theme": "threat",
+                    "theme_label": "Spot the threat",
+                    "prompt": f"Your opponent just played {t['last_label']}. What is the threat?",
+                    "explanation": f"{t['text']}. In the game you played {t['played_label']}{tail}",
                 }
             )
     return out
@@ -375,7 +439,7 @@ def render_progress(prof: dict, puzzles: list[dict]) -> str:
     if cur is not None:
         state = "on track" if g["on_track"] else "behind the straight-line pace"
         out.append(
-            f"Latest rating seen: **{cur}**. Straight-line pace says {g['expected_today']} today, so you are {state}. "
+            f"Latest {g['category']} rating seen: **{cur}**. Straight-line pace says {g['expected_today']} today, so you are {state}. "
             f"{g['points_to_go']} points to go."
         )
         out.append("")
@@ -427,6 +491,17 @@ def render_progress(prof: dict, puzzles: list[dict]) -> str:
             for f in prof["flags"]:
                 out.append(f"- {f['share']}% ({f['count']}): {f['label']}")
             out.append("")
+
+    out.append("## By time control\n")
+    out.append("| Type | Games | Score % | Blunders per game | Clock unused % | Rating |")
+    out.append("|---|---|---|---|---|---|")
+    for c in prof["by_category"]:
+        mark = " (goal)" if c["category"] == g["category"] else ""
+        out.append(
+            f"| {c['category']}{mark} | {c['games']} | {c['score_pct']} | {c['blunders_per_game']} | "
+            f"{c['clock_left_pct'] if c['clock_left_pct'] is not None else '-'} | {c['rating'] or '-'} |"
+        )
+    out.append("")
 
     if prof["phases"]:
         out.append("## By phase\n")

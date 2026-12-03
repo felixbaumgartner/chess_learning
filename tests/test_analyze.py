@@ -169,3 +169,29 @@ def test_desperado_capture_counts_everything_lost(engine):
     assert e["class"] == "blunder"
     assert e["material_played"] <= -5
     assert "while_winning" in e["flags"]
+
+
+def test_threat_positions(engine):
+    (pg,) = read_games("1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. a3 axb5 *")
+    a = analyse_game(pg, chess.WHITE, engine, DEPTH)
+    t = next(x for x in a["threats"] if x["ply"] == 7)
+    assert t["accept"] == ["a6b5"]
+    assert t["outcome"] == "missed" and t["handled"] is False
+    assert "wins the bishop on b5" in t["text"]
+    assert t["last_label"] == "3...a6"
+
+    pgn = '[White "Opp"]\n[Black "Me"]\n[Result "1-0"]\n\n1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# 1-0\n'
+    (pg,) = read_games(pgn)
+    a = analyse_game(pg, chess.BLACK, engine, DEPTH)
+    t = next(x for x in a["threats"] if x["ply"] == 6)
+    assert t["mate"] and t["accept"] == ["h5f7"] and t["outcome"] == "missed"
+    assert not any(x["ply"] == 4 for x in a["threats"])  # 2.Qh5 only attacks a pawn
+    assert a["v"] == 2
+
+
+def test_follow_up_moves(engine):
+    a = run(engine, "6k1/pp3ppp/8/4n3/8/6P1/PP1Q1P1P/6K1 b - - 0 1", "1... h6 2. Kg2 Kh7", chess.BLACK)
+    e = first_error(a)
+    assert e["best_san"] == "Nf3+"
+    assert e["follow"], "expected a second move to find"
+    assert "f3d2" in e["follow"][0]["accept"]

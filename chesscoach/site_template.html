@@ -172,7 +172,7 @@ ul.plain { margin: 0; padding-left: 1.1rem; display: grid; gap: 6px; }
 .drop.over, .drop:hover { border-color: var(--accent); background: var(--accent-soft); }
 .drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .drop strong { font-family: var(--font-display); font-size: 1.1rem; }
-textarea, input[type="text"], input[type="number"], input[type="date"] { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; width: 100%; }
+textarea, select, input[type="text"], input[type="number"], input[type="date"] { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; width: 100%; }
 textarea { font-family: var(--font-mono); font-size: .82rem; min-height: 120px; resize: vertical; }
 .progress { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; }
 .progress i { display: block; height: 100%; width: 0; background: var(--accent); }
@@ -209,6 +209,7 @@ textarea { font-family: var(--font-mono); font-size: .82rem; min-height: 120px; 
     </nav>
   </header>
   <main>
+    <div class="banner" id="work-banner" role="status" hidden></div>
     <div class="banner" id="sample-banner" hidden>Sample data. These games are examples so you can see how the tool works. They are replaced as soon as your first game is analysed.</div>
     <section class="view" id="view-progress"></section>
     <section class="view" id="view-games" hidden></section>
@@ -283,11 +284,11 @@ function renderHeader() {
   const pct = v => Math.max(0, Math.min(100, 100 * (v - g.start_rating) / span));
   const cur = g.current_rating;
   $("#goal").innerHTML =
-    '<div class="goal-line"><span><strong class="num">' + (cur == null ? g.start_rating : cur) + "</strong> " + (cur == null ? "starting rating" : "latest rating") +
+    '<div class="goal-line"><span><strong class="num">' + (cur == null ? g.start_rating : cur) + "</strong> " + (cur == null ? "starting rating" : "latest " + esc(g.category) + " rating") +
     '</span><span>goal <strong class="num">' + g.target_rating + "</strong> by " + esc(g.target_date) + " · " + g.days_left + " days left</span></div>" +
     '<div class="track" role="img" aria-label="Rating progress from ' + g.start_rating + " to " + g.target_rating + '"><div class="fill" style="width:' + pct(cur == null ? g.start_rating : cur) + '%"></div>' +
     '<div class="pace" style="left:' + pct(g.expected_today) + '%" title="Straight-line pace today: ' + g.expected_today + '"></div></div>' +
-    '<div class="goal-line"><span>' + (cur == null ? "No rated games analysed yet" : (g.on_track ? "On pace" : "Behind pace") + " (pace today: " + g.expected_today + ")") + "</span><span>" + g.points_to_go + " points to go</span></div>";
+    '<div class="goal-line"><span>' + (cur == null ? "No " + esc(g.category) + " rating yet: enter it under Add game" : (g.on_track ? "On pace" : "Behind pace") + " (pace today: " + g.expected_today + ")") + "</span><span>" + g.points_to_go + " points to go</span></div>";
   $("#sample-banner").hidden = !D.sample;
 }
 
@@ -360,6 +361,13 @@ function renderProgress() {
     h += '<div class="block"><h2>When the errors happen</h2>' +
       (P.flags.length ? '<div class="bars">' + P.flags.map(f => '<div class="bar-row"><span class="name">' + esc(f.label.charAt(0).toUpperCase() + f.label.slice(1)) + '</span><span class="val num">' + fmt(f.share, 0) + '%</span><div class="bar"><i style="width:' + f.share + '%"></i></div></div>').join("") + '</div><p class="muted" style="font-size:.8rem">Share of your ' + P.big_errors + " mistakes and blunders. One error can count in several rows.</p>" : '<p class="muted">Nothing notable yet.</p>') + "</div></div>";
   }
+  const hist = P.goal.rating_history;
+  h += '<div class="two"><div class="block"><h2>By time control</h2><div class="tbl-wrap"><table><thead><tr><th>Type</th><th class="num">Games</th><th class="num">Score</th><th class="num">Blunders</th><th class="num">Clock unused</th><th class="num">Rating</th></tr></thead><tbody>' +
+    P.by_category.map(c => "<tr><td>" + esc(c.category) + (c.category === P.goal.category ? ' <span class="pill" style="color:var(--accent)">goal</span>' : "") + '</td><td class="num mono">' + c.games + '</td><td class="num mono">' + fmt(c.score_pct, 0) + '%</td><td class="num mono">' + fmt(c.blunders_per_game, 2) + '</td><td class="num mono">' + (c.clock_left_pct == null ? "-" : fmt(c.clock_left_pct, 0) + "%") + '</td><td class="num mono">' + (c.rating || "-") + "</td></tr>").join("") +
+    '</tbody></table></div><p class="muted" style="font-size:.8rem">Blunders are per game. "Clock unused" is how much of your starting time was left when the game ended.</p></div>' +
+    '<div class="block"><h2>' + esc(P.goal.category.charAt(0).toUpperCase() + P.goal.category.slice(1)) + " rating</h2>" +
+    (hist.length >= 2 ? '<div class="chart">' + trendSVG(hist.map(x => x.rating), { min: Math.floor((Math.min(P.goal.start_rating, ...hist.map(x => x.rating)) - 20) / 50) * 50, max: Math.ceil((Math.max(...hist.map(x => x.rating)) + 20) / 50) * 50, colors: hist.map(() => cssVar("--accent")), titles: hist.map(x => (x.date || "") + ": " + x.rating), first: hist[0].date || "first", last: hist[hist.length - 1].date || "latest", label: "Rating over time" }) + "</div>"
+      : '<p class="muted">' + (hist.length ? "One rating so far: " + hist[0].rating + ". " : "") + "The chart appears once there are two ratings. They come from rated " + esc(P.goal.category) + ' games you upload, or type your rating in under Add game.</p><div class="btns"><button class="btn" data-goto="add">Enter my rating</button></div>') + "</div></div>";
   const ph = P.phases, tm = P.time, cv = P.conversion;
   h += '<div class="two"><div class="block"><h2>By phase of the game</h2><div class="tbl-wrap"><table><thead><tr><th>Phase</th><th class="num">Accuracy</th><th class="num">Big errors / 100 moves</th></tr></thead><tbody>' +
     Object.keys(ph).map(k => "<tr><td>" + k.charAt(0).toUpperCase() + k.slice(1) + '</td><td class="num mono">' + fmt(ph[k].accuracy) + '</td><td class="num mono">' + fmt(ph[k].errors_per_100_moves) + "</td></tr>").join("") + "</tbody></table></div>" +
@@ -453,45 +461,55 @@ try { srs = JSON.parse(localStorage.getItem(SRS_KEY)) || {}; } catch (e) { srs =
 const saveSrs = () => { try { localStorage.setItem(SRS_KEY, JSON.stringify(srs)); } catch (e) { /* progress just is not remembered */ } Store.saveSrs(srs); };
 const isDue = p => !srs[p.id] || srs[p.id].due <= today;
 let T = { theme: "all", queue: [], cur: null };
+const inFilter = p => T.theme === "all" || p.theme === T.theme;
+const drillLabel = t => t === "threat" ? "Spot the threat" : D.themes[t].short;
 function buildQueue() {
-  T.queue = D.puzzles.filter(p => isDue(p) && (T.theme === "all" || p.theme === T.theme))
+  T.queue = D.puzzles.filter(p => isDue(p) && inFilter(p))
     .sort((a, b) => ((srs[a.id] || {}).box || 0) - ((srs[b.id] || {}).box || 0) || b.win_loss - a.win_loss).map(p => p.id);
 }
 function loadPuzzle() {
   const id = T.queue[0], p = D.puzzles.find(x => x.id === id);
-  T.cur = p ? { p: p, pos: parsePlacement(p.placement), sel: null, failed: false, solved: false, step: 0, msg: "", tone: "", hint: null, last: uciSquares(p.last_move) } : null;
+  T.cur = p ? { p: p, pos: parsePlacement(p.placement), sel: null, failed: false, solved: false, stage: 0, busy: false, step: 0, msg: "", tone: "", hint: null, last: uciSquares(p.last_move) } : null;
 }
+/* What counts as right, and which moves exist, at the current stage of a drill. */
+const stageOf = c => c.stage === 0 ? { accept: c.p.solutions, legal: c.p.legal } : c.p.follow[c.stage - 1];
 function updateDueCount() {
   const n = D.puzzles.filter(isDue).length, el = $("#due-count");
   el.hidden = !D.puzzles.length; el.textContent = n;
 }
 function renderTrainer() {
   const el = $("#view-trainer");
-  if (!D.puzzles.length) { el.innerHTML = '<div class="empty"><h2>No drill positions yet</h2><p>Every mistake and blunder from your analysed games becomes a position here: you are put back at the moment before the error and asked to find the better move.</p></div>'; return; }
-  const themes = Array.from(new Set(D.puzzles.map(p => p.theme)));
+  if (!D.puzzles.length) { el.innerHTML = '<div class="empty"><h2>No drill positions yet</h2><p>Two kinds of position come from your analysed games. Each mistake and blunder puts you back at the moment before the error and asks for the better move. Each time your opponent created a real threat, you are asked to spot it.</p><div class="btns"><button class="btn primary" data-goto="add">Add a game</button></div></div>'; return; }
+  const themes = Array.from(new Set(D.puzzles.map(p => p.theme))).sort((a, b) => (a === "threat" ? -1 : 0) - (b === "threat" ? -1 : 0));
   const learned = D.puzzles.filter(p => (srs[p.id] || {}).box >= 3).length;
-  let h = '<div class="block"><h2>Your mistakes, replayed</h2><p class="muted">' + D.puzzles.length + " positions from your own games · " + D.puzzles.filter(isDue).length + " due now · " + learned + ' learned. Solved positions come back after 1, 3, 7, 16 and 35 days.</p><div class="chips">' +
-    '<button class="chip" data-filter="all" aria-pressed="' + (T.theme === "all") + '">All</button>' + themes.map(t => '<button class="chip" data-filter="' + t + '" aria-pressed="' + (T.theme === t) + '">' + esc(D.themes[t].short) + "</button>").join("") + "</div></div>";
+  let h = '<div class="block"><h2>Your games, replayed</h2><p class="muted">' + D.puzzles.length + " positions from your own games · " + D.puzzles.filter(isDue).length + " due now · " + learned + ' learned. Solved positions come back after 1, 3, 7, 16 and 35 days.</p><div class="chips">' +
+    '<button class="chip" data-filter="all" aria-pressed="' + (T.theme === "all") + '">All</button>' + themes.map(t => '<button class="chip" data-filter="' + t + '" aria-pressed="' + (T.theme === t) + '">' + esc(drillLabel(t)) + "</button>").join("") + "</div></div>";
   const c = T.cur;
   if (!c) {
     h += '<div class="empty"><h2>Nothing due right now</h2><p>You are up to date. New positions arrive with every game you analyse, and solved ones return on schedule.</p><div class="btns"><button class="btn" id="redo">Practise all again anyway</button></div></div>';
     el.innerHTML = h; return;
   }
-  const p = c.p, flip = p.side === "b";
+  const p = c.p, flip = p.side === "b", threat = p.kind === "threat", sideName = x => x === "w" ? "White" : "Black";
   let targets = null;
   if (c.sel != null && !c.solved) {
     const from = "abcdefgh"[c.sel % 8] + (8 - Math.floor(c.sel / 8));
-    targets = new Set(p.legal.filter(u => u.slice(0, 2) === from).map(u => sqIndex(u.slice(2, 4))));
+    targets = new Set(stageOf(c).legal.filter(u => u.slice(0, 2) === from).map(u => sqIndex(u.slice(2, 4))));
   }
-  h += '<div class="split"><div><div class="board' + (c.solved ? "" : " play") + '" id="tboard">' + boardHTML(c.pos, { flip: flip, last: c.last, sel: c.sel, targets: targets, hint: c.hint }) + "</div>" +
-    (c.solved ? '<div class="nav"><button class="btn" data-step="-1" aria-label="Back one move"' + (c.step <= 0 ? " disabled" : "") + '>&lt;</button><button class="btn" data-step="1" aria-label="Forward one move"' + (c.step >= p.line_uci.length ? " disabled" : "") + ">&gt;</button></div>" : "") + "</div>" +
-    '<div class="panel"><div class="card"><div class="label">' + T.queue.length + " left in this session · " + esc(p.theme_label) + "</div><h3>" + (p.side === "w" ? "White" : "Black") + " to move</h3><p>" + esc(p.prompt) + '</p><p class="muted" style="font-size:.9rem">From your game vs ' + esc(p.opponent) + (p.date ? " on " + esc(p.date) : "") + ". You played <span class=\"mono\">" + esc(p.played_san) + "</span>.</p></div>" +
+  const title = threat ? "What is the threat?" : sideName(p.side) + " to move" + (c.stage ? " (move " + (c.stage + 1) + ")" : "");
+  const context = threat
+    ? "From your game vs " + esc(p.opponent) + (p.date ? " on " + esc(p.date) : "") + ". You are " + sideName(p.side) + ": click one of " + sideName(p.move_side) + "'s pieces, then where it would go."
+    : "From your game vs " + esc(p.opponent) + (p.date ? " on " + esc(p.date) : "") + '. You played <span class="mono">' + esc(p.played_san) + "</span>." + (p.follow.length ? " This one is " + (p.follow.length + 1) + " moves deep." : "");
+  h += '<div class="split"><div><div class="board' + (c.solved || c.busy ? "" : " play") + '" id="tboard">' + boardHTML(c.pos, { flip: flip, last: c.last, sel: c.sel, targets: targets, hint: c.hint }) + "</div>" +
+    (c.solved && p.line_uci.length ? '<div class="nav"><button class="btn" data-step="-1" aria-label="Back one move"' + (c.step <= 0 ? " disabled" : "") + '>&lt;</button><button class="btn" data-step="1" aria-label="Forward one move"' + (c.step >= p.line_uci.length ? " disabled" : "") + ">&gt;</button></div>" : "") + "</div>" +
+    '<div class="panel"><div class="card"><div class="label">' + T.queue.length + " left in this session · " + esc(p.theme_label) + "</div><h3>" + title + "</h3><p>" + esc(p.prompt) + '</p><p class="muted" style="font-size:.9rem">' + context + "</p></div>" +
     '<p class="feedback c-' + c.tone + '" role="status">' + esc(c.msg) + "</p>";
-  if (c.solved) {
-    h += '<div class="card good"><p><strong>Best:</strong> <span class="mono">' + esc(p.best_san) + "</span>" + (p.solutions_san.length > 1 ? ' <span class="muted">(also good: ' + esc(p.solutions_san.filter(s => s !== p.best_san).join(", ")) + ")</span>" : "") + "</p><p>" + esc(p.explanation) + '</p><p class="line muted">' + esc(p.line_san.join(" ")) + "</p></div>" +
+  if (c.solved && threat) {
+    h += '<div class="card good"><p><strong>The threat:</strong> <span class="mono">' + esc(p.best_san) + "</span></p><p>" + esc(p.explanation) + '</p></div><div class="btns"><button class="btn primary" id="next">Next position</button></div>';
+  } else if (c.solved) {
+    h += '<div class="card good"><p><strong>Best:</strong> <span class="mono">' + esc(p.best_san) + "</span>" + (p.solutions_san.length > 1 ? ' <span class="muted">(also good: ' + esc(p.solutions_san.filter(x => x !== p.best_san).join(", ")) + ")</span>" : "") + "</p><p>" + esc(p.explanation) + '</p><p class="line muted">' + esc(p.line_san.join(" ")) + "</p></div>" +
       '<div class="btns"><button class="btn primary" id="next">Next position</button></div>';
   } else {
-    h += '<div class="btns"><button class="btn" id="hint">Show which piece</button><button class="btn" id="giveup">Show the answer</button></div>';
+    h += '<div class="btns"><button class="btn" id="hint"' + (c.busy ? " disabled" : "") + '>Show which piece</button><button class="btn" id="giveup"' + (c.busy ? " disabled" : "") + ">Show the answer</button></div>";
   }
   el.innerHTML = h + "</div></div>";
 }
@@ -503,20 +521,50 @@ function finish(correctFirstTry) {
   srs[id] = s; saveSrs(); updateDueCount();
 }
 function tryMove(from, to) {
-  const c = T.cur, p = c.p, name = i => "abcdefgh"[i % 8] + (8 - Math.floor(i / 8)), base = name(from) + name(to);
-  const cands = p.legal.filter(u => u.slice(0, 4) === base);
+  const c = T.cur, p = c.p, st = stageOf(c), name = i => "abcdefgh"[i % 8] + (8 - Math.floor(i / 8)), base = name(from) + name(to);
+  const cands = st.legal.filter(u => u.slice(0, 4) === base);
   if (!cands.length) { c.sel = null; return renderTrainer(); }
-  const uci = cands.find(u => p.solutions.indexOf(u) >= 0) || cands.find(u => u.length === 4 || u[4] === "q") || cands[0];
+  const uci = cands.find(u => st.accept.indexOf(u) >= 0) || cands.find(u => u.length === 4 || u[4] === "q") || cands[0];
   c.sel = null; c.hint = null;
-  if (p.solutions.indexOf(uci) >= 0) {
-    c.solved = true; c.pos = applyMove(c.pos, uci); c.last = uciSquares(uci);
-    c.step = p.line_uci[0] === uci ? 1 : 0; c.alt = p.line_uci[0] === uci ? null : uci;
-    c.msg = c.failed ? "Correct. It will come back later today so it sticks." : "Correct, first try."; c.tone = "good";
-    finish(!c.failed);
-  } else {
+  if (st.accept.indexOf(uci) < 0) {
     c.failed = true; c.tone = "bad";
-    c.msg = uci === p.played_uci ? "That is the move you played in the game. Look for something better." : "Not the best move here. Try again.";
+    c.msg = p.kind === "threat" ? "That is not the main threat. Look at what " + p.last_san + " attacks or opens up."
+      : c.stage === 0 && uci === p.played_uci ? "That is the move you played in the game. Look for something better." : "Not the best move here. Try again.";
+    return renderTrainer();
   }
+  c.pos = applyMove(c.pos, uci); c.last = uciSquares(uci);
+  const onLine = p.line_uci[c.stage * 2] === uci, next = p.follow[c.stage];
+  if (onLine && next) {
+    // The opponent answers, then the next move is asked for.
+    c.busy = true; c.tone = "good"; c.msg = "Good. Your opponent replies...";
+    renderTrainer();
+    setTimeout(() => {
+      if (T.cur !== c) return;
+      c.pos = applyMove(c.pos, next.reply); c.last = uciSquares(next.reply);
+      c.stage++; c.busy = false; c.msg = "Now find the next move.";
+      if (currentView() === "trainer") renderTrainer();
+    }, 600);
+    return;
+  }
+  c.solved = true; c.step = onLine ? c.stage * 2 + 1 : c.stage * 2;
+  c.tone = "good";
+  c.msg = c.failed ? "Correct. It will come back later today so it sticks." : p.kind === "threat" ? "Yes, that is the threat." : "Correct, first try.";
+  finish(!c.failed);
+  renderTrainer();
+}
+function showAnswer() {
+  const c = T.cur, p = c.p;
+  c.failed = true; c.solved = true; c.sel = null; c.hint = null; c.tone = "mild";
+  c.msg = "Here is the answer. This one comes back later today.";
+  if (p.kind === "threat") { c.pos = applyMove(parsePlacement(p.placement), p.solutions[0]); c.last = uciSquares(p.solutions[0]); }
+  else {
+    c.step = Math.min(p.line_uci.length, c.stage * 2 + 1);
+    let pos = parsePlacement(p.placement);
+    for (let i = 0; i < c.step; i++) pos = applyMove(pos, p.line_uci[i]);
+    if (!c.step) pos = applyMove(pos, p.solutions[0]);
+    c.pos = pos; c.last = uciSquares(c.step ? p.line_uci[c.step - 1] : p.solutions[0]);
+  }
+  finish(false);
   renderTrainer();
 }
 function stepLine(d) {
@@ -571,15 +619,16 @@ $("#view-trainer").addEventListener("click", e => {
   const t = e.target, c = T.cur;
   // Not "data-theme": the Claude viewer sets that attribute on the page root for dark mode.
   const th = t.closest(".chip[data-filter]"); if (th) { T.theme = th.dataset.filter; buildQueue(); loadPuzzle(); return renderTrainer(); }
-  if (t.closest("#redo")) { T.queue = D.puzzles.filter(p => T.theme === "all" || p.theme === T.theme).map(p => p.id); loadPuzzle(); return renderTrainer(); }
+  if (t.closest("#redo")) { T.queue = D.puzzles.filter(inFilter).map(p => p.id); loadPuzzle(); return renderTrainer(); }
   if (!c) return;
   if (t.closest("#next")) { loadPuzzle(); return renderTrainer(); }
-  if (t.closest("#hint")) { c.failed = true; c.hint = sqIndex(c.p.solutions[0].slice(0, 2)); c.msg = "The highlighted piece is the one to move."; c.tone = "mild"; return renderTrainer(); }
-  if (t.closest("#giveup")) { c.failed = true; c.solved = true; c.pos = applyMove(parsePlacement(c.p.placement), c.p.line_uci[0] || c.p.solutions[0]); c.last = uciSquares(c.p.line_uci[0] || c.p.solutions[0]); c.step = 1; c.msg = "Here is the answer. This one comes back later today."; c.tone = "mild"; finish(false); return renderTrainer(); }
+  if (c.busy) return;
+  if (t.closest("#hint")) { c.failed = true; c.hint = sqIndex(stageOf(c).accept[0].slice(0, 2)); c.msg = "The highlighted piece is the one to move."; c.tone = "mild"; return renderTrainer(); }
+  if (t.closest("#giveup")) return showAnswer();
   const st = t.closest("[data-step]"); if (st) return stepLine(+st.dataset.step);
   const sq = t.closest(".sq");
   if (sq && !c.solved) {
-    const i = +sq.dataset.i, piece = c.pos[i], mine = piece && (piece === piece.toUpperCase()) === (c.p.side === "w");
+    const i = +sq.dataset.i, piece = c.pos[i], mine = piece && (piece === piece.toUpperCase()) === (c.p.move_side === "w");
     if (c.sel != null && c.sel !== i && !mine) return tryMove(c.sel, i);
     c.sel = mine && c.sel !== i ? i : null;
     renderTrainer();
@@ -626,7 +675,18 @@ const App = {
     if (!(B.sample && Object.keys(local).length)) (B.games_full || []).forEach(g => { this.games[g.id] = g; });
     Object.keys(local).forEach(id => { this.games[id] = local[id]; });
     this.rebuild();
-    this.connect();
+    this.connect().then(() => this.upgrade());
+  },
+  /* Games analysed by an older version of the app get the new drills: re-run them quietly. */
+  upgrade() {
+    Object.keys(this.games).forEach(id => {
+      const g = this.games[id];
+      if (g.source !== "app" || !g.pgn || (g.v || 1) >= Core.ANALYSIS_VERSION || Add.items.some(it => it.id === id)) return;
+      let pg = null;
+      try { pg = Core.readGames(g.pgn)[0]; } catch (e) { pg = null; }
+      if (pg) Add.items.push({ pg: pg, id: id, side: g.player === "white" ? "w" : "b", upgrade: true, notes: g.coach_notes || "" });
+    });
+    if (Add.items.length) { Add.total = Add.done + Add.items.length; runQueue(); }
   },
   async connect() {
     if (!(window.claude && window.claude.use)) return;
@@ -737,7 +797,9 @@ function renderAdd() {
     '<label>Your usernames (comma separated)<input type="text" id="set-users" value="' + esc((c.usernames || []).join(", ")) + '" placeholder="chess.com or Lichess name"></label>' +
     '<label>Starting rating<input type="number" id="set-start" value="' + esc(c.start_rating) + '"></label>' +
     '<label>Goal rating<input type="number" id="set-target" value="' + esc(c.target_rating) + '"></label>' +
-    '<label>Goal date<input type="date" id="set-date" value="' + esc(c.target_date) + '"></label></div>' +
+    '<label>Goal date<input type="date" id="set-date" value="' + esc(c.target_date) + '"></label>' +
+    '<label>The goal is for<select id="set-cat">' + ["rapid", "blitz", "bullet", "daily", "classical"].map(x => '<option value="' + x + '"' + (x === (c.goal_category || "rapid") ? " selected" : "") + ">" + x + "</option>").join("") + "</select></label>" +
+    '<label>My rating in it today<input type="number" id="set-now" placeholder="e.g. 1050"></label></div>' +
     '<div class="btns"><button class="btn" id="set-save">Save details</button><span class="notice muted" id="set-note">' + esc(Add.saved) + '</span></div>' +
     '<p class="notice muted">' + (Store.db ? "Your games and progress are saved to this page in your Claude account, so they follow you across devices." : "Your games and progress are saved in this browser on this device.") + "</p></div>";
   $("#pgn-text").value = Add.text;
@@ -757,6 +819,9 @@ function renderAddLive() {
 }
 function addStatus(msg, pct) {
   Add.msg = msg; if (pct != null) Add.pct = pct;
+  const wb = $("#work-banner"), quiet = Add.items.length && Add.items[0].upgrade;
+  wb.hidden = !quiet;
+  if (quiet) wb.textContent = "Updating your earlier games for the new drills. " + msg;
   const st = $("#add-status"), bar = $("#add-bar");
   if (st && bar) { st.textContent = msg; bar.style.width = Add.pct + "%"; } else renderAddLive();
 }
@@ -800,11 +865,15 @@ async function runQueue() {
         depth: App.engine.kind === "asm" ? 10 : 16, themes: S.themes,
         onProgress: (d, t, what) => addStatus(of + what + " (" + d + " of " + t + ")", Math.round(100 * d / t))
       });
+      if (it.upgrade) g.coach_notes = it.notes;
       const kept = App.addGame(g);
-      Add.items.shift(); Add.done++; Add.last = g.id;
+      Add.items.shift(); Add.done++;
+      if (!it.upgrade) Add.last = g.id;
       if (!kept) { Add.err = true; Add.msg = "This browser's storage is full, so the game could not be saved. Delete some older games and try again."; }
     }
     Add.running = false; Add.text = "";
+    $("#work-banner").hidden = true;
+    if (!Add.last) { Add.done = 0; Add.total = 0; Add.msg = ""; return App.rebuild(); }
     if (Add.last) {
       const id = Add.last; Add.last = null; Add.done = 0; Add.total = 0;
       if (!Add.err) Add.msg = "";
@@ -819,6 +888,7 @@ async function runQueue() {
     Add.err = true; Add.items = []; Add.pending = null;
     Add.msg = "The analysis could not finish: " + (e && e.message ? e.message : "unknown error") + ".";
     if (App.engine) { App.engine.terminate(); App.engine = null; }
+    $("#work-banner").hidden = true;
   }
   Add.running = false;
   renderAddLive();
@@ -847,6 +917,9 @@ addView.addEventListener("click", e => {
     c.usernames = $("#set-users").value.split(",").map(x => x.trim()).filter(Boolean);
     c.start_rating = num("#set-start", c.start_rating); c.target_rating = Math.max(c.start_rating + 1, num("#set-target", c.target_rating));
     if (/^\d{4}-\d{2}-\d{2}$/.test($("#set-date").value)) c.target_date = $("#set-date").value;
+    c.goal_category = $("#set-cat").value;
+    const now = parseInt($("#set-now").value, 10), day = new Date().toISOString().slice(0, 10);
+    if (!isNaN(now) && now > 0) c.ratings = (c.ratings || []).filter(r => !(r.date === day && r.category === c.goal_category)).concat([{ date: day, category: c.goal_category, rating: now }]);
     Store.saveSettings(c);
     Add.saved = "Saved.";
     App.rebuild();

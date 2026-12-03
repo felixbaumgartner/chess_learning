@@ -14,6 +14,9 @@ from .chessutil import (
     VALUES,
     captured_piece_type,
     detect_motif,
+    find_threats,
+    threat_remains,
+    threat_text,
     line_material,
     pass_turn,
     phase_of,
@@ -33,6 +36,7 @@ from .pgnio import (
 )
 
 BLUNDER, MISTAKE, INACCURACY = 20.0, 10.0, 5.0  # win% given away
+ANALYSIS_VERSION = 2  # same number as docs/app/core.js; bump both when the output changes
 PHASES = ("opening", "middlegame", "endgame")
 OPENING_TOLERANCE_MOVES = 8
 
@@ -383,7 +387,44 @@ def analyse_game(
 
     plies: list[dict] = []
     errors: list[dict] = []
+    threats: list[dict] = []
     phase_rank = 0
+
+    def follow_steps(start: chess.Board, pv: list[chess.Move], mover: chess.Color) -> list[dict]:
+        """After the first correct move of a drill: further moves worth asking for,
+        for as long as one move is clearly best."""
+        steps: list[dict] = []
+        b = start.copy(stack=False)
+        idx = 0
+        while len(steps) < 2:
+            if idx + 1 >= len(pv) or pv[idx] not in b.legal_moves:
+                break
+            b.push(pv[idx])
+            if pv[idx + 1] not in b.legal_moves:
+                break
+            b.push(pv[idx + 1])
+            idx += 2
+            if b.is_game_over() or idx >= len(pv) or b.legal_moves.count() < 2:
+                break
+            multi = engine.analyse(b, depth, multipv=3)
+            acc = _solutions(multi, mover)
+            best_mate = multi[0].mate_for(mover)
+            mating = best_mate is not None and 0 < best_mate <= 5
+            gap = multi[0].win_for(mover) - multi[-1].win_for(mover)
+            if pv[idx] not in acc:
+                break  # the line and the fresh search disagree
+            if not mating and (len(acc) >= len(multi) or gap < 8):
+                break  # several moves equally good: nothing to find
+            steps.append(
+                {
+                    "reply": pv[idx - 1].uci(),
+                    "fen": b.fen(),
+                    "accept": [m.uci() for m in acc],
+                    "accept_san": [b.san(m) for m in acc if m in b.legal_moves],
+                }
+            )
+        return steps
+
     for i, mv in enumerate(pg.moves):
         before, after = boards[i], boards[i + 1]
         mover = before.turn
@@ -461,6 +502,36 @@ def analyse_game(
         }
         plies.append(ply)
 
+        # Threat drill material: did the opponent's last move create a concrete threat here?
+        if is_player and i >= 1 and not before.is_check():
+            found = find_threats(before, boards[i - 1].copy(stack=False))
+            passed = pass_turn(before)
+            if found and passed is not None:
+                pass_ev = engine.evaluate(passed, max(8, depth - 4))
+                if best_ev.win_for(mover) - pass_ev.win_for(mover) >= 8:
+                    remains = any(threat_remains(after.copy(stack=False), t) for t in found)
+                    big = klass in ("mistake", "blunder")
+                    outcome = ("missed" if big else "allowed_ok") if remains else ("dealt_but_error" if big else "dealt")
+                    threats.append(
+                        {
+                            "ply": i + 1,
+                            "fen": before.fen(),
+                            "last_move": pg.moves[i - 1].uci(),
+                            "last_san": plies[i - 1]["san"],
+                            "last_label": plies[i - 1]["label"],
+                            "accept": [t["uci"] for t in found],
+                            "threat_san": found[0]["san"],
+                            "mate": found[0]["mate"],
+                            "wins": found[0]["wins"],
+                            "text": "; ".join(threat_text(t) for t in found),
+                            "played_san": ply["san"],
+                            "played_label": ply["label"],
+                            "best_san": ply["best_san"],
+                            "outcome": outcome,
+                            "handled": outcome != "missed",
+                        }
+                    )
+
         if not (is_player and multi is not None and (klass or missed_mate)):
             continue
 
@@ -518,6 +589,9 @@ def analyse_game(
                 "clock": clock,
                 "spent": spent,
                 **detail,
+                "follow": follow_steps(before, best_ev.pv, mover)
+                if (klass in ("mistake", "blunder") or missed_mate) and best_ev.best in solutions
+                else [],
             }
         )
 
@@ -591,6 +665,7 @@ def analyse_game(
 
     return {
         "id": game_id(pg),
+        "v": ANALYSIS_VERSION,
         "tool_version": __version__,
         "analysed_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "engine": engine.name,
@@ -623,6 +698,7 @@ def analyse_game(
         "opening_review": _opening_review(pg, color, wins_player),
         "time": time_info,
         "errors": errors,
+        "threats": threats,
         "plies": plies,
         "coach_notes": "",
     }

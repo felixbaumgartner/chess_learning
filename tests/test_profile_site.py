@@ -70,7 +70,7 @@ def test_analyze_writes_everything(analysed):
 
     progress = (home / "PROGRESS.md").read_text()
     assert "Games analysed: 2 (0W 0D 2L)" in progress
-    assert "Latest rating seen: **1042**" in progress
+    assert "Latest rapid rating seen: **1042**" in progress
     assert "## Current focus" in progress
     assert (home / "training/PLAN.md").read_text().startswith("# Training plan: 1050 to 1500")
 
@@ -144,3 +144,20 @@ def test_empty_profile(home, capsys):
     assert cli.main(["profile"]) == 0
     assert "No games analysed yet" in capsys.readouterr().out
     assert (home / "docs/index.html").exists()
+
+
+def test_goal_follows_time_control_and_typed_ratings(home):
+    from chesscoach.profile import rating_points
+
+    def g(cat, rating, date):
+        return {"player_rating": rating, "date": date, "time_control": {"category": cat}}
+
+    games = [g("blitz", 900, "2026-12-01"), g("rapid", 1060, "2026-12-02"), g("blitz", 950, "2026-12-05")]
+    cfg = {"ratings": [{"date": "2026-12-04", "category": "rapid", "rating": 1085}]}
+    assert [p["rating"] for p in rating_points(cfg, games, "rapid")] == [1060, 1085]
+    assert [p["rating"] for p in rating_points({}, games, "blitz")] == [900, 950]
+
+    assert cli.main(["config", "--goal-category", "blitz", "--rating", "1010"]) == 0
+    cfg = load_config()
+    assert cfg["goal_category"] == "blitz"
+    assert cfg["ratings"][-1]["rating"] == 1010 and cfg["ratings"][-1]["category"] == "blitz"

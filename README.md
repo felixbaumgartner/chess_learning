@@ -5,8 +5,9 @@ A personal chess improvement tool. You play a game, share the PGN, and get:
 - an engine review that says **what kind** of mistake each error was (left a piece hanging, walked into a fork,
   missed a free piece, allowed mate, and so on), not just that the evaluation dropped;
 - a running **weakness profile** across all your games, with the two or three things most worth training now;
-- a **trainer** that puts you back in the positions where you went wrong and asks for the better move, on a
-  spaced-repetition schedule;
+- a **trainer** built from your own games, on a spaced-repetition schedule: positions where you went wrong
+  (find the better move, sometimes two or three moves deep) and positions where your opponent made a threat
+  (spot it);
 - a **six-month plan** from 1050 to 1500 that the profile keeps adjusting.
 
 ## How to use it
@@ -19,6 +20,9 @@ has no names, it asks.
 
 The game is analysed on your own device in a few seconds. You land on the review, and the Progress, Trainer and
 Plan tabs update.
+
+The goal bar follows one time control (rapid unless you change it under "Your details"). It reads your rating
+from rated games of that type; for unrated games, type your current rating in the same place.
 
 - As a Claude artifact: the link is in `coach.json` (`dashboard_url`). Games are saved to that page in your
   Claude account, and the review page can ask Claude to write a coach review.

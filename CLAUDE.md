@@ -91,6 +91,14 @@ disk the engine cannot start.
   tables (themes, plan) and any games analysed in this repo.
 - `docs/app/core.js` is the browser twin of the Python analysis: same rules, same output shape. **A change to
   the classifier goes into both `chesscoach/` and `docs/app/core.js`**, with a known-answer test in both suites.
+- Each analysed game carries `v` (`ANALYSIS_VERSION`, defined in both `docs/app/core.js` and
+  `chesscoach/analyze.py`). Bump both when the stored output changes: the app then re-analyses the player's
+  older games on its own the next time it is opened, keeping their coach notes.
+- The trainer has two kinds of drill, both built from the player's own games: `move` (find the better move at
+  one of their errors, continuing for up to three moves while one move is clearly best: `follow` on the error)
+  and `threat` (spot what the opponent's last move threatens: `threats` on the game).
+- The goal is tracked for one time control (`goal_category`, default rapid). Ratings come from rated games of
+  that type plus ones the player types in (`ratings` in the settings).
 - `docs/app/engine.js` runs the engine in a worker. `docs/engine/` holds the Stockfish.js builds (GPLv3).
 - Games uploaded in the app are stored in the artifact's database (collection `games`, one document per game,
   same shape as `data/games/*.json`; settings in `state/settings`, trainer progress in `state/srs`) and in the

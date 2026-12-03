@@ -109,6 +109,40 @@ const first = a => { assert(a.errors.length, "expected an error to be flagged");
     const e = first(await run("4r1k1/5ppp/8/8/8/8/3R1PPP/6K1 b - - 0 1", "1... h6 2. Kf1 Kh7", "b"));
     assert.strictEqual(e.theme, "missed_mate"); assert.strictEqual(e.best_san, "Re1#");
   });
+  await test("threat drill: a new attack on a piece, and a mate threat", async () => {
+    let [pg] = Core.readGames("1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. a3 axb5 *");
+    let a = await Core.analyseGame(pg, "w", engine, { depth: DEPTH, themes: S.themes });
+    let t = a.threats.find(x => x.ply === 7);
+    assert(t, "3...a6 attacks the bishop: " + JSON.stringify(a.threats));
+    assert.deepStrictEqual(t.accept, ["a6b5"]); assert.strictEqual(t.handled, false); assert.strictEqual(t.outcome, "missed"); assert(t.text.includes("wins the bishop on b5")); assert.strictEqual(t.last_label, "3...a6");
+    [pg] = Core.readGames('[White "Opp"]\n[Black "Me"]\n[Result "1-0"]\n\n1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# 1-0');
+    a = await Core.analyseGame(pg, "b", engine, { depth: DEPTH, themes: S.themes });
+    t = a.threats.find(x => x.ply === 6);
+    assert(t && t.mate, "3.Bc4 threatens mate: " + JSON.stringify(a.threats));
+    assert.deepStrictEqual(t.accept, ["h5f7"]); assert.strictEqual(t.handled, false);
+    assert(!a.threats.some(x => x.ply === 4), "2.Qh5 only attacks a pawn: not a drill");
+    const view = Core.buildView([a], CFG, S, new Date("2026-12-10T00:00:00Z"));
+    const d = view.puzzles.find(p => p.kind === "threat");
+    assert(d && d.move_side === "w" && d.side === "b" && d.legal.includes("h5f7") && d.prompt.includes("3.Bc4"));
+    assert.strictEqual(a.v, Core.ANALYSIS_VERSION);
+  });
+  await test("multi-move drill: the follow-up after the first correct move", async () => {
+    const a = await run("6k1/pp3ppp/8/4n3/8/6P1/PP1Q1P1P/6K1 b - - 0 1", "1... h6 2. Kg2 Kh7", "b");
+    const e = first(a);
+    assert.strictEqual(e.best_san, "Nf3+");
+    assert(e.follow.length >= 1, "expected a second move to find");
+    assert(e.follow[0].accept.includes("f3d2"), JSON.stringify(e.follow[0]));
+    const pz = Core.buildPuzzles([a], S)[0];
+    assert(pz.follow[0].legal.includes("f3d2") && pz.follow[0].reply.length === 4);
+  });
+  await test("goal rating follows the chosen time control and typed-in ratings", async () => {
+    const g = (cat, rating, date) => ({ player_rating: rating, date, time_control: { category: cat } });
+    const games = [g("blitz", 900, "2026-12-01"), g("rapid", 1060, "2026-12-02"), g("blitz", 950, "2026-12-05")];
+    const pts = Core._.ratingPoints({ ratings: [{ date: "2026-12-04", category: "rapid", rating: 1085 }] }, games, "rapid");
+    assert.deepStrictEqual(pts.map(p => p.rating), [1060, 1085]);
+    assert.deepStrictEqual(Core._.ratingPoints({}, games, "blitz").map(p => p.rating), [900, 950]);
+  });
+
   await test("real game: desperado capture, clocks, opening review", async () => {
     const pgn = fs.readFileSync(path.join(__dirname, "../fixtures/lichess_blitz.pgn"), "utf8");
     const [pg] = Core.readGames(pgn);

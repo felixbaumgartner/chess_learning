@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import profile as profile_mod
 from . import report, store
-from .config import load_config, path, save_config
+from .config import load_config, path, save_config, today
 from .engine import Engine, EngineNotFound
 from .plan import render_markdown
 from .pgnio import GENERIC_NAMES, game_date, game_id, looks_like_fen, read_games, resolve_side
@@ -187,7 +187,13 @@ def cmd_config(args) -> int:
         if v is not None:
             cfg[key] = v
             changed = True
-    for key in ("start_date", "target_date", "dashboard_url"):
+    if args.rating is not None:
+        day = today().isoformat()
+        cat = args.goal_category or cfg["goal_category"]
+        cfg["ratings"] = [r for r in cfg["ratings"] if not (r["date"] == day and r["category"] == cat)]
+        cfg["ratings"].append({"date": day, "category": cat, "rating": args.rating})
+        changed = True
+    for key in ("start_date", "target_date", "dashboard_url", "goal_category"):
         v = getattr(args, key)
         if v is not None:
             cfg[key] = v
@@ -249,6 +255,8 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--target-date", dest="target_date")
     c.add_argument("--depth", type=int)
     c.add_argument("--dashboard-url", dest="dashboard_url")
+    c.add_argument("--goal-category", dest="goal_category", choices=["bullet", "blitz", "rapid", "classical", "daily"], help="Which rating the goal is about")
+    c.add_argument("--rating", type=int, help="Record your rating today (in the goal's time control)")
     c.set_defaults(func=cmd_config)
     return p
 

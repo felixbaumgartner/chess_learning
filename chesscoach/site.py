@@ -31,7 +31,10 @@ def build_payload(games: list[dict], prof: dict, puzzles: list[dict], cfg: dict,
             "opening_issues": OPENING_ISSUES,
         },
         "plan": plan_data(cfg),
-        "cfg": {k: cfg[k] for k in ("usernames", "start_rating", "target_rating", "start_date", "target_date")},
+        "cfg": {
+            k: cfg[k]
+            for k in ("usernames", "start_rating", "target_rating", "start_date", "target_date", "goal_category", "ratings")
+        },
         "games_full": recent,
     }
 

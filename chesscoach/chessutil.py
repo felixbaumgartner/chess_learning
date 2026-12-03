@@ -162,6 +162,82 @@ def san_list(board: chess.Board, moves: list[chess.Move], max_plies: int = 8) ->
     return out
 
 
+# -------------------------------------------------------------------------- threats
+
+
+def find_threats(board: chess.Board, prev: chess.Board | None) -> list[dict]:
+    """Concrete threats against the side to move if it does nothing: mate in one, or a
+    capture that wins at least two points. Only threats that are new since the
+    opponent's last move (`prev` is the position before that move)."""
+    nb = pass_turn(board)
+    if nb is None:
+        return []
+
+    def existed_before(m: chess.Move, mate: bool) -> bool:
+        if prev is None or m not in prev.legal_moves:
+            return False
+        if mate:
+            prev.push(m)
+            was = prev.is_checkmate()
+            prev.pop()
+            return was
+        return prev.is_capture(m) and see(prev, m) >= 2
+
+    out = []
+    for m in list(nb.legal_moves):
+        nb.push(m)
+        mate = nb.is_checkmate()
+        nb.pop()
+        gain = see(nb, m) if (not mate and nb.is_capture(m)) else 0
+        if not mate and gain < 2:
+            continue
+        if existed_before(m, mate):
+            continue
+        out.append(
+            {
+                "uci": m.uci(),
+                "san": nb.san(m),
+                "mate": mate,
+                "wins": gain,
+                "victim": captured_piece_type(nb, m),
+                "piece": nb.piece_type_at(m.from_square),
+                "square": chess.square_name(m.to_square),
+            }
+        )
+    mates = [t for t in out if t["mate"]]
+    if mates:
+        return mates
+    if not out:
+        return out
+    top = max(t["wins"] for t in out)
+    return [t for t in out if t["wins"] == top]
+
+
+def threat_text(t: dict) -> str:
+    if t["mate"]:
+        return f"{t['san']} is checkmate"
+    victim, piece = t["victim"], t["piece"]
+    if t["wins"] >= VALUES[victim]:
+        return f"{t['san']} wins the {NAMES[victim]} on {t['square']}"
+    if t["wins"] == VALUES[victim] - VALUES[piece]:
+        return f"{t['san']} wins the {NAMES[victim]} on {t['square']} for a {NAMES[piece]}"
+    n = t["wins"]
+    return f"{t['san']} wins {'a pawn' if n == 1 else str(n) + ' points of material'} on {t['square']}"
+
+
+def threat_remains(after: chess.Board, t: dict) -> bool:
+    """Is the threat still on after the player's reply? `after` has the opponent to move."""
+    m = chess.Move.from_uci(t["uci"])
+    if m not in after.legal_moves:
+        return False
+    if t["mate"]:
+        after.push(m)
+        mate = after.is_checkmate()
+        after.pop()
+        return mate
+    return after.is_capture(m) and see(after, m) >= 2
+
+
 # --------------------------------------------------------------------------- motifs
 
 _ROOK_DIRS = [(1, 0), (-1, 0), (0, 1), (0, -1)]

@@ -16,6 +16,9 @@ DEFAULT_CONFIG = {
     "target_rating": 1500,
     "start_date": "2026-12-02",
     "target_date": "2027-06-02",
+    # Which rating the goal is about, and ratings typed in by hand: [{date, category, rating}].
+    "goal_category": "rapid",
+    "ratings": [],
     # Engine search depth per position. 16 is plenty for sub-1800 games.
     "depth": 16,
     # Link of the published dashboard, if any, so it can be updated in place.
