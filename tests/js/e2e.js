@@ -47,6 +47,8 @@ const sq = x => (8 - +x[1]) * 8 + (x.charCodeAt(0) - 97);
     if (/\/games\/archives$/.test(u)) return route.fulfill({ headers: cors, contentType: "application/json", body: JSON.stringify({ archives: ["https://api.chess.com/pub/player/tester/games/2026/12"] }) });
     return route.fulfill({ headers: cors, contentType: "application/json", body: JSON.stringify({ games: [{ url: "https://www.chess.com/game/live/987654321", pgn: IMPORT_PGN, end_time: 1796000000, rules: "chess", time_class: "rapid" }] }) });
   });
+  const LICHESS_PGN = '[Event "Rated Rapid game"]\n[Site "https://lichess.org/AbCd1234"]\n[Date "2026.12.06"]\n[White "Rival2"]\n[Black "Tester"]\n[Result "1-0"]\n[UTCDate "2026.12.06"]\n[UTCTime "18:00:00"]\n[WhiteElo "1500"]\n[BlackElo "1480"]\n[TimeControl "600+0"]\n[Termination "Normal"]\n\n1. e4 e5 2. Qh5 Ke7 3. Qxe5# 1-0\n';
+  await page.route("https://lichess.org/**", route => route.fulfill({ headers: { "access-control-allow-origin": "*" }, contentType: "application/x-chess-pgn", body: /\/user\/Tester\?/.test(route.request().url()) ? LICHESS_PGN : "" }));
 
   // ---- first open: the workout is there before any game is ----
   await page.goto(url);
@@ -319,6 +321,9 @@ const sq = x => (8 - +x[1]) * 8 + (x.charCodeAt(0) - 97);
   await page.click("#imp-go");
   await page.waitForFunction(() => /No new games/.test(document.querySelector("#imp-note").textContent), null, { timeout: 5000 });
   check(true, "importing again finds nothing new");
+  await page.selectOption("#imp-site", "lichess"); await page.click("#imp-go");
+  await page.waitForFunction(() => /Tester \(Black/.test((document.querySelector("#view-games h2") || {}).textContent || ""), null, { timeout: 120000 });
+  check(true, "and the same works for Lichess: " + await text("#view-games h2"));
 
   // Delete.
   await page.click("#tab-games"); await page.waitForSelector("tr.click", { timeout: 5000 });
