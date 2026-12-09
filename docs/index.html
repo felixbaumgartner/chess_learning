@@ -1228,13 +1228,15 @@ function renderPlay() {
   const status = me.status === "boot" ? "Starting the engine..." : me.status === "bot" ? "Your opponent is thinking..." : me.status === "judge" ? "Checking your move..." : me.status === "you" ? (ch.in_check() ? "You are in check. " : "") + "Your move." + (me.msg ? " " + me.msg : "") : me.status === "error" ? me.msg : "";
   let h = '<div class="block"><div class="run-head"><button class="linkish" id="play-back">&larr; All play modes</button><span class="muted">' + esc(playTitle(me)) + "</span></div></div>" +
     '<div class="split"><div><div class="board' + (canMove ? " play" : "") + '" id="pboard">' + boardHTML(pos, { flip: me.color === "b", last: last, sel: canMove ? me.sel : null, targets: targets, hint: hint }) + "</div></div>" +
-    '<div class="panel"><div class="card"><div class="label">' + esc(playTitle(me)) + "</div>" + playBrief(me) + "</div>";
+    '<div class="panel">';
+  // On a phone the panel sits under the board: what needs an answer comes first, the description of the game last.
   if (status) h += '<p class="feedback' + (me.status === "error" ? " c-bad" : "") + '" role="status" id="p-status">' + esc(status) + "</p>";
   if (me.promo) h += '<div class="card"><p>Promote to:</p><div class="btns">' + [["q", "Queen"], ["r", "Rook"], ["b", "Bishop"], ["n", "Knight"]].map(x => '<button class="btn" data-promo="' + x[0] + '">' + x[1] + "</button>").join("") + "</div></div>";
   if (me.status === "stop") h += stopCard(me);
   if (me.status === "over") h += overCard(me);
-  if (me.moves.length) h += '<p class="line muted" id="p-moves">' + esc(movesText(me)) + "</p>";
   if (me.status === "you" || me.status === "bot" || me.status === "judge") h += '<div class="btns"><button class="btn" id="p-hint"' + (me.status === "you" ? "" : " disabled") + '>Hint</button><button class="btn" id="p-resign">' + (me.mode === "endgame" || me.mode === "convert" ? "Give up" : "Resign") + "</button></div>";
+  if (me.status !== "stop" && me.status !== "over") h += '<div class="card"><div class="label">' + esc(playTitle(me)) + "</div>" + playBrief(me) + "</div>";
+  if (me.moves.length) h += '<p class="line muted" id="p-moves">' + esc(movesText(me)) + "</p>";
   el.innerHTML = h + "</div></div>";
 }
 function renderPlayHub(el) {
