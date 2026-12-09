@@ -1,33 +1,58 @@
 # Chess Coach
 
-A personal chess improvement tool. You play a game, share the PGN, and get:
+A personal chess training tool for getting from about 1100 to 1500. It works out which mistakes actually cost
+you games, and then makes you practise exactly those, every day, in about twenty minutes.
 
-- an engine review that says **what kind** of mistake each error was (left a piece hanging, walked into a fork,
-  missed a free piece, allowed mate, and so on), not just that the evaluation dropped;
-- a running **weakness profile** across all your games, with the two or three things most worth training now;
-- a **trainer** built from your own games, on a spaced-repetition schedule: positions where you went wrong
-  (find the better move, sometimes two or three moves deep) and positions where your opponent made a threat
-  (spot it);
-- a **six-month plan** from 1050 to 1500 that the profile keeps adjusting.
+- **Game review** that says **what kind** of mistake each error was (left a piece hanging, walked into a fork,
+  missed a free piece, allowed mate, and so on), not just that the evaluation dropped.
+- **A daily workout** (the Today tab) put together from your own weaknesses, with a streak, levels and a
+  trainer rating so you can see it adding up.
+- **Sparring with a safety net**: play the engine, and when you blunder the game stops before the reply. You
+  play the punishing move for your opponent, see why, take it back and carry on.
+- **Drills for the habit that decides games at this level**, the blunder check: "safe or blunder?", board
+  vision, your own mistakes on a spaced-repetition schedule, and your opponents' mistakes to punish.
+- **A built-in tactics pack** of engine-checked puzzles, picked to match the error types in your profile.
+- **An endgame gym**, **won positions from your own games to convert**, and **opening leaks** (positions where
+  you repeat the same slip).
+- A running **weakness profile** and a **six-month plan** that the profile keeps adjusting.
 
 ## How to use it
 
 ### The app
 
-Open the app, press **+ Add game**, and choose the PGN file of a game you played (or paste the text). The first
-time, type your chess.com or Lichess username under "Your details" so the app knows which side is you. If a game
-has no names, it asks.
+Open the app. The **Today** tab has a workout ready even before you add a game; it runs on the built-in puzzles
+until your own games are in.
 
-The game is analysed on your own device in a few seconds. You land on the review, and the Progress, Trainer and
-Plan tabs update.
+To add games, press **+ Add game** and either choose the PGN file of a game you played, paste the text, or (on
+the self-hosted version) type your chess.com or Lichess username and let the app fetch your latest games. The
+first time, type your username under "Your details" so the app knows which side is you. If a game has no names,
+it asks.
+
+Games are analysed on your own device, a few seconds each. Everything else then builds on them:
+
+| Tab | What it is for |
+|---|---|
+| **Today** | The day's workout, about twenty minutes: a one-minute board-vision warm-up, your own mistakes that are due, safe-or-blunder, a tactics set on the theme that costs you most, and one extra that changes with the weekday (sparring, an endgame, punishing your opponents' mistakes, converting a won game, or an opening leak). |
+| **Train** | Every drill on its own, whenever you want more. |
+| **Play** | Sparring against the engine at four levels, the endgame gym, and positions you were winning but did not win. All of them with the safety net: a blunder stops the game until you have understood it. |
+| **Games** | Your reviews. Any position in a review can be played on against the engine. |
+| **Progress** | Rating against pace, the error profile, what decided the games you did not win, whether you take what opponents give you, how you play right after a loss, and how the training is going. |
+| **Plan** | The six-month plan and the weekly routine. |
+
+How the drills fit together: at this level most games are lost to a move that could have been caught by looking
+at the board for five more seconds. The warm-up trains seeing what is undefended, safe-or-blunder trains the
+check itself, sparring makes you do it in a real game with something at stake, and the review shows whether it
+is working.
 
 The goal bar follows one time control (rapid unless you change it under "Your details"). It reads your rating
 from rated games of that type; for unrated games, type your current rating in the same place.
 
 - As a Claude artifact: the link is in `coach.json` (`dashboard_url`). Games are saved to that page in your
   Claude account, and the review page can ask Claude to write a coach review.
-- Self-hosted: turn on GitHub Pages for the `/docs` folder of this repo, or serve `docs/` with any web server
-  (`python3 -m http.server --directory docs`). Games are then saved in that browser only.
+- Self-hosted: turn on GitHub Pages for the `/docs` folder of this repo (Settings > Pages > Deploy from a
+  branch > `/docs`), or serve `docs/` with any web server (`python3 -m http.server --directory docs`). Games
+  and training progress are then saved in that browser only. Import by username works here; inside Claude the
+  page is not allowed to contact chess.com or Lichess, so there you upload or paste the PGN.
 
 Getting the PGN: on chess.com open the finished game, press Share, choose the PGN tab, and download it.
 
@@ -72,7 +97,8 @@ Try it on the bundled example: `./coach analyze examples/sample_game.pgn --as bl
 |---|---|
 | `reports/<game>.md` | The review of one game: scorecard, key moments, opening and time checks |
 | `PROGRESS.md` | Your numbers, error profile, current focus and game log |
-| `docs/` | The app: upload, review board, progress, trainer, plan |
+| `docs/` | The app: daily workout, drills, sparring, review board, progress, plan |
+| `docs/data/pack.json` | The built-in tactics pack (made by `tools/mine_pack.py`) |
 | `training/PLAN.md` | The six-month plan and the weekly routine |
 | `data/games/*.json` | Full analysis data per game |
 | `data/puzzles.json` | Your personal drill positions |
@@ -96,6 +122,18 @@ profile always ends in something to do.
 The labels are heuristics. The engine lines and material counts are exact; when a label looks odd next to the
 line, believe the line.
 
+## Where the built-in puzzles come from
+
+Nothing in the tactics pack is written by hand. `tools/mine_pack.py` lets a weakened engine play club-level
+games against itself, looks at each position for a move a club player might choose that loses to exactly one
+clear reply, and checks every candidate again at a higher depth before keeping it. So each puzzle starts from a
+realistic mistake, and the explanation comes from the same board facts the game review uses. The same run
+collects moves that look risky but are sound, which is what "safe or blunder?" mixes in so that the answer is
+not always "blunder".
+
+The trainer rating is this app's own scale. It only decides how hard your next puzzles are, and is not a
+prediction of your chess.com rating.
+
 ## Development
 
 ```bash
@@ -106,9 +144,20 @@ line, believe the line.
 node tests/js/test_core.js
 ```
 
+```bash
+node tests/js/test_gym.js
+```
+
+```bash
+node tests/js/e2e.js
+```
+
 The analysis exists twice with the same rules: in Python (`chesscoach/`, used by the command line) and in
 JavaScript (`docs/app/core.js`, used by the app). Both test suites contain small positions where the correct
-diagnosis is known. The code map is at the end of `CLAUDE.md`.
+diagnosis is known. The training logic (drills, daily plan, sparring bot, safety net, endgames) is in
+`docs/app/gym.js`, tested by `tests/js/test_gym.js`, which also re-checks a sample of the shipped pack against
+the engine. `tests/js/e2e.js` drives the whole app in headless Chromium (needs Playwright). The code map is at
+the end of `CLAUDE.md`.
 
 The engine in `docs/engine/` is Stockfish.js 17.1, distributed under the GPLv3 (see `docs/engine/README.md`).
 chess.js in `docs/app/` is BSD-licensed.

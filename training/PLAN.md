@@ -15,12 +15,13 @@ Gaining 450 points in six months is ambitious but realistic from this starting l
 
 | What | How much | How |
 |---|---|---|
-| Tactics, every day | 20-30 min | Your personal deck in the trainer first, then puzzles on your current focus themes. Accuracy over speed: aim for 85%+, no guessing. |
+| Daily workout | about 20 min | The Today tab in the app: a one-minute board-vision warm-up, your own mistakes, safe-or-blunder, a tactics set on your focus theme, then the day's extra. Accuracy over speed: aim for 85%+, no guessing. |
 | Rapid games | 3-5 per week | 15|10 or 10-minute games. No bullet. Stop for the day after two losses in a row. |
-| Review every game | 15 min each | First find your three worst moves on your own. Then share the PGN for the engine review and compare. |
-| Endgames | 30 min, once a week | One topic per week from the current phase. Play the position out against an engine until you win it three times in a row. |
-| Openings | 20 min, once a week | Only fix what your reviews showed: the line that went wrong, up to move 8. No memorising beyond that. |
-| Weekly check-in | 10 min, Sunday | Read PROGRESS.md. If the top error type changed, change what you drill. |
+| Review every game | 15 min each | First find your three worst moves on your own. Then add the game in the app (or share the PGN) for the engine review and compare. |
+| Sparring with the safety net | 2-3 games per week | A full game against the engine in the Play tab. It stops you when you blunder: work out why before you take the move back. |
+| Endgames | twice a week, in the workout | One ending from the endgame gym in the Play tab. Play it out against the engine until you win it three times in a row without a stop or a hint. |
+| Openings | 20 min, once a week | Only fix what your reviews showed: the Opening leaks drill has the positions, up to move 12. No memorising beyond that. |
+| Weekly check-in | 10 min, Sunday | Read the Progress tab (or PROGRESS.md). If the top error type changed, change what you drill. |
 
 ## Phases
 
