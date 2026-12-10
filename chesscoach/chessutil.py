@@ -213,6 +213,32 @@ def find_threats(board: chess.Board, prev: chess.Board | None) -> list[dict]:
     return [t for t in out if t["wins"] == top]
 
 
+def older_threat(board: chess.Board, prev: chess.Board | None) -> int:
+    """The biggest threat that was on the board before the opponent's last move and still is:
+    100 for a mate in one, otherwise what a capture wins (0: none). A threat drill asks what the
+    last move threatens; when something at least as big was hanging anyway, that question has no
+    clean answer and no drill is made."""
+    nb = pass_turn(board)
+    if nb is None or prev is None:
+        return 0
+    top = 0
+    for m in list(nb.legal_moves):
+        nb.push(m)
+        mate = nb.is_checkmate()
+        nb.pop()
+        gain = see(nb, m) if (not mate and nb.is_capture(m)) else 0
+        if (not mate and gain < 2) or m not in prev.legal_moves:
+            continue
+        if mate:
+            prev.push(m)
+            if prev.is_checkmate():
+                top = 100
+            prev.pop()
+        elif prev.is_capture(m) and see(prev, m) >= 2:
+            top = max(top, gain)
+    return top
+
+
 def threat_text(t: dict) -> str:
     if t["mate"]:
         return f"{t['san']} is checkmate"

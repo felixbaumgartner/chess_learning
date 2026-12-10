@@ -173,6 +173,17 @@ const first = a => { assert(a.errors.length, "expected an error to be flagged");
     assert(nc4 && nc4.theme === "hung_piece_moved");
   });
 
+  await test("threat drill: none when something bigger was already hanging", async () => {
+    // 1.Ra2 leaves the queen to the bishop on g7; 1...g4 then attacks the knight as well. "What does g4 threaten?" has no clean answer.
+    const cur = "5rk1/4qpbp/8/8/3Q2p1/5N2/R4PPP/6K1 w - - 0 2", prev = "5rk1/4qpbp/8/6p1/3Q4/5N2/R4PPP/6K1 b - - 1 1";
+    assert.strictEqual(Core._.olderThreat(cur, prev), 6, "the queen was already there to be taken");
+    assert.strictEqual(Core._.olderThreat("r1bqkbnr/1ppp1ppp/p1n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 4", "r1bqkbnr/pppp1ppp/2n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3"), 0, "3...a6 is the only threat");
+    const [pg] = Core.readGames('[SetUp "1"]\n[FEN "5rk1/4qpbp/8/6p1/3Q4/5N2/5PPP/R5K1 w - - 0 1"]\n\n1. Ra2 g4 2. Qd3 gxf3 *');
+    const a = await Core.analyseGame(pg, "w", engine, { depth: DEPTH, themes: S.themes });
+    const view = Core.buildView([a], CFG, S, new Date("2026-12-10T00:00:00Z"));
+    assert(!view.puzzles.some(p => p.kind === "threat" && p.fen === cur), "no drill asks what 1...g4 threatens: " + JSON.stringify(a.threats));
+  });
+
   engine.quit();
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

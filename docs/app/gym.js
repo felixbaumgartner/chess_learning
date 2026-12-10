@@ -94,13 +94,21 @@
   /* Difficulty steps of the pack on the trainer's own scale. A heuristic, not a chess.com rating. */
   var LEVEL_RATING = { 1: 700, 2: 950, 3: 1200, 4: 1450, 5: 1700 };
   var START_RATING = 900;
+  /* The pack file holds puzzles, sound moves (k: "s") and bad captures (k: "b"); see tools/mine_pack.py. */
   function splitPack(records) {
-    var puzzles = [], safe = [], themes = {};
+    var puzzles = [], safe = [], bad = [], themes = {};
     (records || []).forEach(function (r) {
       if (r.k === "s") safe.push(r);
-      else if (PACK_THEMES[r.t]) { puzzles.push(r); themes[r.t] = (themes[r.t] || 0) + 1; }
+      else if (r.k === "b") bad.push(r);
+      else if (!r.k && PACK_THEMES[r.t]) { puzzles.push(r); themes[r.t] = (themes[r.t] || 0) + 1; }
     });
-    return { puzzles: puzzles, safe: safe, themes: themes };
+    return { puzzles: puzzles, safe: safe, bad: bad, themes: themes };
+  }
+  /* Per theme: how many puzzles the player has not met yet or is due to meet again. */
+  function packLeft(pack, srs, today) {
+    var left = {};
+    pack.puzzles.forEach(function (r) { var e = (srs || {})[r.id]; if (!e || e.due <= today) left[r.t] = (left[r.t] || 0) + 1; });
+    return left;
   }
   function packRating(r) { return LEVEL_RATING[r.lv] + (hash32(r.id) % 181) - 90; }
   /* A pack record in the shape the trainer plays ("move" drill, possibly several moves deep). */
@@ -207,74 +215,108 @@
   function safeBase(id, fen, uci, src) {
     var ch = U.board(fen), m = ch && U.findMove(ch, uci);
     if (!m) return null;
-    return { id: id, kind: "safe", src: src, fen: fen, placement: fen.split(" ")[0], side: m.color, mv: uci, mv_san: m.san, label: U.moveLabel(fen, m.san), risky: looksRisky(ch, m) };
+    return { id: id, kind: "safe", src: src, fen: fen, placement: fen.split(" ")[0], side: m.color, mv: uci, mv_san: m.san, label: U.moveLabel(fen, m.san), cap: U.isCapture(m), risky: looksRisky(ch, m) };
   }
-  /* "Safe or blunder?" material from the games: both players' losing moves and their sound ones. */
-  function safeFromGames(games) {
+  /* "Safe or blunder?" material from the games: both players' losing moves and their sound ones.
+   * Finding the moves is cheap (stored numbers only). Checking one on the board is not, so that is done
+   * move by move and only for as many as a run needs: with a hundred games there are thousands of plies. */
+  function safeIsBad(p) { return p["class"] === "blunder" || (p["class"] === "mistake" && p.win_loss >= 14); }
+  function safeCandidates(games) {
     var bad = [], good = [];
     U.sortGames(games).forEach(function (g) {
-      var errAt = {};
-      g.errors.forEach(function (e) { errAt[e.ply] = e; });
       g.plies.forEach(function (p, i) {
         if (p.move_no < 6 || i === 0) return;
-        var prev = g.plies[i - 1], nxt = g.plies[i + 1], fen0 = prev.fen, mover = U.turnOf(fen0), before = mover === "w" ? prev.win : 100 - prev.win;
-        var isBad = p["class"] === "blunder" || (p["class"] === "mistake" && p.win_loss >= 14);
+        var prev = g.plies[i - 1], before = U.turnOf(prev.fen) === "w" ? prev.win : 100 - prev.win;
+        if (safeIsBad(p)) bad.push({ g: g, i: i });
         // "Sound" only means something while the game is open: in a lost position every move loses nothing more.
-        var isGood = !p["class"] && p.win_loss <= 1.5 && before >= 25 && before <= 80 && !isMateEval(prev) && !isMateEval(p);
-        if (!isBad && !isGood) return;
-        var it = safeBase("sf-" + g.id + "-" + p.ply, fen0, p.uci, "game");
-        if (!it) return;
-        it.who = p.is_player ? "you" : "opp"; it.game = g.id; it.opponent = g.opponent_name; it.date = g.date;
-        var reply = nxt && nxt.best_uci ? [p.uci, nxt.best_uci] : null;
-        if (isGood) {
-          // Not a forced move, and not one the engine's reply wins material against (a sound sacrifice is no example of a safe move).
-          if (legalUcis(fen0).length < 2 || (reply && U.lineMaterial(fen0, reply, mover) < 0)) return;
-          it.answer = "safe"; it.refutation = [];
-          it.explanation = p.label + " was sound: it gave away no winning chances." + (p.best_uci === p.uci ? " It was the engine's first choice." : "");
-          return good.push(it);
-        }
-        if (p.is_player) {
-          var e = errAt[p.ply];
-          if (!e || !UNSAFE[e.theme]) return;
-          it.refutation = parseLine(p.fen, e.refutation).slice(0, 5); it.explanation = e.explanation;
-        } else {
-          // Keep to losses the board itself shows: the engine's reply mates, or it takes something and the mover ends up material down.
-          var f = reply && strongFacts(p.fen, nxt.best_uci);
-          if (!f || !(f.mate || (f.takes && U.lineMaterial(fen0, reply, mover) <= -1))) return;
-          it.refutation = [nxt.best_uci];
-          it.explanation = p.label + " loses ground: the engine answers " + U.moveLabel(p.fen, nxt.best_san) + ", and it " + (f.mate ? "is checkmate" : "takes " + f.takes) + ".";
-        }
-        if (!it.refutation.length) return;
-        it.answer = "blunder";
-        bad.push(it);
+        else if (!p["class"] && p.win_loss <= 1.5 && before >= 25 && before <= 80 && !isMateEval(prev) && !isMateEval(p)) good.push({ g: g, i: i });
       });
     });
     return { bad: bad, good: good };
   }
+  function safeCount(games) { var c = safeCandidates(games); return c.bad.length + c.good.length; }
+  /* One candidate checked on the board: the drill item, or null when the board does not bear the verdict out. */
+  function safeFromPly(g, i) {
+    var p = g.plies[i], prev = g.plies[i - 1], nxt = g.plies[i + 1], fen0 = prev.fen, mover = U.turnOf(fen0);
+    var it = safeBase("sf-" + g.id + "-" + p.ply, fen0, p.uci, "game");
+    if (!it) return null;
+    it.who = p.is_player ? "you" : "opp"; it.game = g.id; it.opponent = g.opponent_name; it.date = g.date;
+    var reply = nxt && nxt.best_uci ? [p.uci, nxt.best_uci] : null;
+    if (!safeIsBad(p)) {
+      // Not a forced move, and not one the engine's reply wins material against (a sound sacrifice is no example of a safe move).
+      if (legalUcis(fen0).length < 2 || (reply && U.lineMaterial(fen0, reply, mover) < 0)) return null;
+      it.answer = "safe"; it.refutation = [];
+      it.explanation = p.label + " was sound: it gave away no winning chances." + (p.best_uci === p.uci ? " It was the engine's first choice." : "");
+      return it;
+    }
+    if (p.is_player) {
+      var e = null;
+      g.errors.forEach(function (x) { if (x.ply === p.ply) e = x; });
+      if (!e || !UNSAFE[e.theme]) return null;
+      it.refutation = parseLine(p.fen, e.refutation).slice(0, 5); it.explanation = e.explanation;
+    } else {
+      // Keep to losses the board itself shows: the engine's reply mates, or it takes something and the mover ends up material down.
+      var f = reply && strongFacts(p.fen, nxt.best_uci);
+      if (!f || !(f.mate || (f.takes && U.lineMaterial(fen0, reply, mover) <= -1))) return null;
+      it.refutation = [nxt.best_uci];
+      it.explanation = p.label + " loses ground: the engine answers " + U.moveLabel(p.fen, nxt.best_san) + ", and it " + (f.mate ? "is checkmate" : "takes " + f.takes) + ".";
+    }
+    if (!it.refutation.length) return null;
+    it.answer = "blunder";
+    return it;
+  }
+  /* Every item the games hold (slow with many games: the drill itself uses safeItems, which stops when it has enough). */
+  function safeFromGames(games) {
+    var c = safeCandidates(games);
+    function all(list) { return list.map(function (x) { return safeFromPly(x.g, x.i); }).filter(Boolean); }
+    return { bad: all(c.bad), good: all(c.good) };
+  }
   function safeFromPack(pack) {
     return {
-      bad: pack.puzzles.map(function (r) { return { rec: r, answer: "blunder" }; }),
-      good: pack.safe.map(function (r) { return { rec: r, answer: "safe" }; })
+      bad: pack.puzzles.map(function (r) { return { rec: r, answer: "blunder", cap: !!r.lc }; })
+        .concat((pack.bad || []).map(function (r) { return { rec: r, answer: "blunder", cap: true }; })),
+      good: pack.safe.map(function (r) { return { rec: r, answer: "safe", cap: !!r.c }; })
     };
   }
   function hydrateSafe(x) {
     if (!x.rec) return x;
-    var r = x.rec, it = safeBase("sf-" + r.id, r.pre, x.answer === "blunder" ? r.last : r.mv, "pack");
+    var r = x.rec, own = r.k === "s" || r.k === "b", it = safeBase("sf-" + r.id, r.pre, own ? r.mv : r.last, "pack");
     if (!it) return null;
     it.answer = x.answer;
-    if (x.answer === "blunder") { it.refutation = r.sol.slice(0, 5); it.explanation = it.label + " is a blunder. " + r.x; }
-    else { it.refutation = []; it.explanation = r.x; }
+    // A sound move and a bad capture carry the engine's reply line; a puzzle's losing move is answered by its solution.
+    it.refutation = (own ? r.re || [] : r.sol).slice(0, 6);
+    it.explanation = x.answer === "blunder" ? it.label + " is a blunder. " + r.x : r.x;
     return it;
   }
-  /* n items, half sound and half losing, the player's own games first. */
+  /* n items, half sound and half losing, the player's own games first. On each side half the moves are captures
+   * (as far as the material goes), so that "a capture is safe" or "a capture is a blunder" is no shortcut:
+   * the only way to be right is to look at the reply. */
   function safeItems(games, pack, n, seed) {
-    var rand = rng(seed), own = safeFromGames(games), pk = safeFromPack(pack || { puzzles: [], safe: [] });
+    var rand = rng(seed), own = safeCandidates(games), pk = safeFromPack(pack || { puzzles: [], safe: [], bad: [] });
     var nBad = Math.floor(n / 2) + (rand() < 0.5 ? 0 : n % 2), nGood = n - nBad;
-    function take(mine, theirs, k, preferRisky) {
-      mine = shuffle(mine, rand);
-      if (preferRisky) mine.sort(function (a, b) { return (b.risky ? 1 : 0) - (a.risky ? 1 : 0); });
-      var a = mine.slice(0, Math.ceil(k * 0.75)), b = shuffle(theirs, rand).slice(0, k - a.length);
-      return a.concat(b).concat(mine.slice(a.length, a.length + Math.max(0, k - a.length - b.length)));
+    function take(cands, theirs, k, preferRisky) {
+      var kc = Math.floor(k / 2) + (k % 2 && rand() < 0.5 ? 1 : 0), want = { cap: kc, quiet: k - kc }, mine = { cap: [], quiet: [] };
+      // The player's own moves, checked on the board one at a time until there are enough of each kind.
+      var pool = shuffle(cands, rand), tried = 0;
+      for (var i = 0; i < pool.length && tried < 12 * k && (mine.cap.length < want.cap || mine.quiet.length < want.quiet * (preferRisky ? 3 : 1)); i++) {
+        var it = safeFromPly(pool[i].g, pool[i].i);
+        tried++;
+        if (it) mine[it.cap ? "cap" : "quiet"].push(it);
+      }
+      if (preferRisky) mine.quiet.sort(function (a, b) { return (b.risky ? 1 : 0) - (a.risky ? 1 : 0); });
+      theirs = shuffle(theirs, rand);
+      var their = { cap: theirs.filter(function (x) { return x.cap; }), quiet: theirs.filter(function (x) { return !x.cap; }) };
+      function part(kind, m) {
+        var a = mine[kind].slice(0, Math.ceil(m * 0.75)), b = their[kind].slice(0, m - a.length);
+        return a.concat(b).concat(mine[kind].slice(a.length, a.length + Math.max(0, m - a.length - b.length)));
+      }
+      var caps = part("cap", want.cap), out = caps.concat(part("quiet", k - caps.length));
+      if (out.length < k) { // not enough quiet moves: more captures, if there are any
+        var have = {};
+        out.forEach(function (x) { have[x.id || x.rec.id] = 1; });
+        out = out.concat(mine.cap.concat(their.cap).filter(function (x) { return !have[x.id || x.rec.id]; }).slice(0, k - out.length));
+      }
+      return out;
     }
     var items = take(own.bad, pk.bad, nBad, false).concat(take(own.good, pk.good, nGood, true)).map(hydrateSafe).filter(Boolean);
     return shuffle(items, rand);
@@ -510,11 +552,12 @@
   function dayOf(G, key) { return G.days[key] || (G.days[key] = { xp: 0, n: 0, ok: 0, sec: 0, blocks: {} }); }
   function addXp(G, key, xp) { dayOf(G, key).xp += xp; G.xp += xp; return xp; }
   /* One drill answer: counts towards the day, the skill's accuracy and the xp total. */
-  function logAttempt(G, key, skill, ok, xp) {
+  function logAttempt(G, key, skill, ok, xp, practice) {
     var d = dayOf(G, key), s = G.skills[skill] || (G.skills[skill] = { n: 0, ok: 0, recent: "" });
-    d.n++; s.n++;
-    if (ok) { d.ok++; s.ok++; }
-    s.recent = (s.recent + (ok ? "1" : "0")).slice(-30);
+    d.n++;
+    if (ok) d.ok++;
+    // A position repeated before it was due says nothing new about the skill.
+    if (!practice) { s.n++; if (ok) s.ok++; s.recent = (s.recent + (ok ? "1" : "0")).slice(-30); }
     return addXp(G, key, xp == null ? (ok ? 10 : 3) : xp);
   }
   function completeBlock(G, key, block, xp) {
@@ -598,7 +641,7 @@
   }
 
   /* --------------------------------------------------------- the daily workout */
-  var MIN_THEME = 8;
+  var MIN_THEME = 20;
   var PACK_ROTATION = ["hanging", "mate1", "fork", "pin", "mate2", "skewer", "discovered", "combo"];
   /* The block that changes with the weekday. Only one of these is on the list on any day. */
   var EXTRA = ["endgame", "punish", "convert", "leaks", "spar"];
@@ -616,12 +659,16 @@
     var G = ctx.G, done = (G.days[ctx.day] || {}).blocks || {}, wd = weekday(ctx.day), blocks = [], counts = ctx.counts || {};
     var have = ctx.packThemes || {}, want = [];
     // A theme needs enough puzzles to fill a run of its own; the rest only appear in mixed runs.
-    function enough(t) { return have[t] >= MIN_THEME; }
+    // And it needs something left to ask today: puzzles not met yet, or ones that are due again.
+    var left = ctx.packLeft || null;
+    function enough(t) { return have[t] >= MIN_THEME && (!left || (left[t] || 0) >= 4); }
     (ctx.focus || []).forEach(function (f) { (FOCUS_PACK[f] || []).forEach(function (t) { if (enough(t) && want.indexOf(t) < 0) want.push(t); }); });
     var fromFocus = want.length > 0;
     if (!want.length) want = PACK_ROTATION.filter(enough);
     // The theme moves on each day the tactics block is finished, so it never locks onto a weekday.
     var theme = want.length ? want[blockDays(G, "pack", ctx.day) % want.length] : null;
+    // No theme has enough left, but the pack as a whole does: a mixed set.
+    var mixed = !theme && left && Object.keys(left).reduce(function (a, t) { return a + left[t]; }, 0) >= 4;
 
     // A block that was finished today stays on the list, ticked, whatever has changed since: nothing left
     // to review, games added, the last won position won. A block with nothing to run is left out.
@@ -629,7 +676,7 @@
     if (ctx.due > 0 || done.deck) blocks.push({ key: "deck", title: "Your own mistakes", detail: ctx.due > 0 ? ctx.due + (ctx.due === 1 ? " position" : " positions") + " from your games " + (ctx.due === 1 ? "is" : "are") + " due for review." : "Nothing else from your games is due today.", count: Math.min(ctx.due || 8, 8), minutes: 4, xp: 30 });
     if (counts.safe !== 0 || done.safe) blocks.push({ key: "safe", title: "Safe or blunder?", detail: "Eight moves" + (ctx.hasGames ? ", yours and your opponents'" : "") + ". Decide whether each one drops something before you see the answer.", count: 8, minutes: 3, xp: 30 });
     if (theme) blocks.push({ key: "pack", theme: theme, title: "Tactics: " + PACK_THEMES[theme].label.toLowerCase(), detail: fromFocus ? "Chosen because of the errors that cost you most in your games." : "Eight puzzles at your level.", count: 8, minutes: 5, xp: 40 });
-    else if (done.pack) blocks.push({ key: "pack", title: "Tactics", detail: "Eight puzzles at your level.", count: 8, minutes: 5, xp: 40 });
+    else if (done.pack || mixed) blocks.push({ key: "pack", title: "Tactics: mixed", detail: "Eight puzzles at your level, without knowing the theme.", count: 8, minutes: 5, xp: 40 });
 
     var sched = wd === 1 || wd === 4 ? (ctx.endgame ? "endgame" : null) : wd === 2 || wd === 5 ? (counts.punish >= 4 ? "punish" : null)
       : wd === 0 ? (counts.convert ? "convert" : counts.leaks >= 3 ? "leaks" : null) : null;
@@ -779,7 +826,7 @@
   return {
     init: init, rng: rng, shuffle: shuffle, dayKey: dayKey, dayNum: dayNum, addDays: addDays, weekday: weekday, hash32: hash32,
     PACK_THEMES: PACK_THEMES, FOCUS_PACK: FOCUS_PACK, LEVEL_RATING: LEVEL_RATING, START_RATING: START_RATING, splitPack: splitPack, packPuzzle: packPuzzle, packRating: packRating, pickPack: pickPack, rateUpdate: rateUpdate,
-    punishPuzzles: punishPuzzles, safeItems: safeItems, safeFromGames: safeFromGames, hydrateSafe: hydrateSafe, visionPositions: visionPositions, visionItems: visionItems, visionItem: visionItem, VISION_TASKS: VISION_TASKS,
+    punishPuzzles: punishPuzzles, safeItems: safeItems, safeFromGames: safeFromGames, safeCount: safeCount, packLeft: packLeft, hydrateSafe: hydrateSafe, visionPositions: visionPositions, visionItems: visionItems, visionItem: visionItem, VISION_TASKS: VISION_TASKS,
     leaks: leaks, leakPuzzles: leakPuzzles, convertSpots: convertSpots,
     decisive: decisive, punishRate: punishRate, threatStats: threatStats, sessions: sessions, gameStart: gameStart,
     newState: newState, normalise: normalise, addXp: addXp, logAttempt: logAttempt, completeBlock: completeBlock, skillAcc: skillAcc, streak: streak, lastDays: lastDays, level: level, prune: prune,

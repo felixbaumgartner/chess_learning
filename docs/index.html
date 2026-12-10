@@ -211,6 +211,8 @@ textarea { font-family: var(--font-mono); font-size: .82rem; min-height: 120px; 
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 12px; }
 .cards .card { display: flex; flex-direction: column; gap: 6px; } .cards .card .btns { margin-top: auto; padding-top: 6px; }
 .choice { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+/* Just after a new position appears its buttons are not live yet: a double tap on "Next" must not answer it. */
+#view-trainer.fresh button:not(#run-back) { pointer-events: none; }
 .choice .btn { padding: 16px 8px; font: 600 1.05rem var(--font-display); }
 .nums { display: flex; flex-wrap: wrap; gap: 8px; } .nums .btn { min-width: 3.1rem; padding: 10px 0; font: 500 1.05rem var(--font-mono); }
 .strip { display: grid; grid-template-columns: repeat(14, 1fr); gap: 4px; max-width: 420px; }
@@ -606,14 +608,14 @@ function refreshGym() {
 function drillStock() {
   if (X.visionN == null) X.visionN = safely(() => Gym.visionPositions(X.games, PACK).length, 0);
   const pack = PACK.puzzles.length + PACK.safe.length;
-  if (!pack && X.safeN == null) X.safeN = safely(() => { const o = Gym.safeFromGames(X.games); return o.bad.length + o.good.length; }, 0);
+  if (!pack && X.safeN == null) X.safeN = safely(() => Gym.safeCount(X.games), 0);
   return { vision: X.visionN, safe: pack || X.safeN || 0 };
 }
 function todayPlan() {
   const stock = drillStock();
   return Gym.dailyPlan({ day: dayNow(), hasGames: X.games.length > 0, due: D.puzzles.filter(isDue).length,
     counts: { punish: X.punish.length, leaks: X.leaks.length, convert: X.convert.filter(s => !(G.convert[s.id] || {}).won).length, vision: stock.vision, safe: stock.safe },
-    focus: P.focus.map(f => f.key), packThemes: PACK.themes, G: G, endgame: Gym.nextEndgame(G, dayNow()) });
+    focus: P.focus.map(f => f.key), packThemes: PACK.themes, packLeft: PACK.puzzles.length ? Gym.packLeft(PACK, srs, today()) : null, G: G, endgame: Gym.nextEndgame(G, dayNow()) });
 }
 /* A finished run or game ticks off today's workout block of the same kind, wherever it was started from.
  * The block is looked up when the run or game starts (openBlock) and ticked when it ends (blockDone):
@@ -649,7 +651,7 @@ const RUN_TITLE = { deck: "Your mistakes", pack: "Tactics", safe: "Safe or blund
 const PACK_BLURB = {
   hanging: "A piece or pawn is simply there to be taken. Take it.", mate1: "One move ends the game.", fork: "One piece attacks two things at once.",
   pin: "A piece cannot move, or should not, because of what stands behind it.", skewer: "Attack the valuable piece first and win the one behind it.", mate2: "Two moves, forced.",
-  discovered: "Move one piece out of the way and another one attacks.", combo: "Two or three forcing moves that win material.", mate3: "Three moves, forced."
+  discovered: "Move one piece out of the way and another one attacks.", combo: "A forcing move, or two or three in a row, that wins material.", mate3: "Three moves, forced."
 };
 const VISION_TITLE = { loose: "Undefended pieces", hanging: "What can be taken?", checks: "Count the checks" };
 const skillOf = p => p.kind === "safe" || p.kind === "vision" || p.kind === "threat" ? p.kind : p.src || "deck";
@@ -686,10 +688,16 @@ function startRun(key, o) {
   if (items.length) G.runs++;
   loadItem();
 }
+function freshen() {
+  const v = $("#view-trainer");
+  v.classList.add("fresh"); clearTimeout(freshen.t);
+  freshen.t = setTimeout(() => v.classList.remove("fresh"), 450);
+}
 function loadItem() {
   const p = R.queue[0];
+  freshen();
   if (!p) { R.cur = null; return finishRun(); }
-  R.cur = { p: p, pos: parsePlacement(p.placement), sel: null, failed: false, solved: false, stage: 0, busy: false, step: 0, msg: "", tone: "", hint: null,
+  R.cur = { p: p, pos: parsePlacement(p.placement), sel: null, failed: false, solved: false, stage: 0, busy: false, step: 0, msg: "", tone: "", hint: null, promo: null,
     last: p.kind === "move" || p.kind === "threat" ? uciSquares(p.last_move) : null, picked: new Set(), ok: false, checked: {} };
 }
 function finishRun() {
@@ -700,23 +708,30 @@ function finishRun() {
   R.bonus = blockDone(R.block);
   saveGym();
 }
-/* The first answer to an item counts: xp, the skill's accuracy, and for pack puzzles the trainer rating. */
-function record(p, ok) {
+/* The first answer to an item counts: xp, the skill's accuracy, and for pack puzzles the trainer rating.
+ * `practice`: the position was not due (it is being repeated early), so it earns little and proves little.
+ * `firstEver`: only the first meeting with a pack puzzle says something about the player's level. */
+function record(p, ok, practice, firstEver) {
   if (ok) R.first++;
-  R.xp += Gym.logAttempt(G, dayNow(), skillOf(p), ok);
-  if (p.src === "pack" && p.kind === "move") { G.rating = Gym.rateUpdate(G.rating, G.rated, p.rating, ok); G.rated++; }
+  R.xp += Gym.logAttempt(G, dayNow(), skillOf(p), ok, practice ? (ok ? 2 : 1) : null, practice);
+  if (p.src === "pack" && p.kind === "move" && firstEver) { G.rating = Gym.rateUpdate(G.rating, G.rated, p.rating, ok); G.rated++; }
   saveGym();
 }
+/* The run is over with its last answer, not with the press on "Finish": leaving before that must not lose the block. */
+function answered() { R.queue.shift(); if (!R.queue.length) finishRun(); }
 function finish(ok) {
-  const c = R.cur, p = c.p, s = srs[p.id] || { box: 0 }, again = R.retried[p.id];
-  if (ok) { s.box = Math.min(5, (s.box || 0) + 1); s.due = today() + GAPS[s.box]; }
-  else { s.box = 0; s.due = today(); }
+  const c = R.cur, p = c.p, old = srs[p.id], s = old || { box: 0 }, again = R.retried[p.id];
+  const wasDue = !old || old.due <= today();
+  if (again) { s.box = 0; s.due = today() + 1; }         // missed earlier in this run: it is back tomorrow, however the second try went
+  else if (!ok) { s.box = 0; s.due = today(); }
+  else if (wasDue) { s.box = Math.min(5, (s.box || 0) + 1); s.due = today() + GAPS[s.box]; }
+  // A right answer to a position that was not due leaves its schedule alone.
   s.seen = (s.seen || 0) + 1;
   srs[p.id] = s; saveSrs(); updateDueCount();
-  if (!again) record(p, ok);
-  R.queue.shift();
+  if (!again) record(p, ok, !wasDue, s.seen === 1);
   // A missed position comes back once more at the end of the run.
   if (!ok && !again) { R.retried[p.id] = 1; R.queue.push(p); R.steps++; }
+  answered();
 }
 
 function hubCard(o) {
@@ -764,7 +779,9 @@ function renderTrainer() {
 function renderRunEnd(el) {
   if (!R.total) {
     el.innerHTML = '<div class="block"><div><button class="linkish" id="run-back">&larr; All drills</button></div>' + (R.key === "deck"
-      ? deckChips() + '<div class="empty"><h2>Nothing due right now</h2><p>You are up to date. New positions arrive with every game you analyse, and solved ones return on schedule.</p><div class="btns"><button class="btn" id="redo">Practise all again anyway</button></div></div>'
+      ? deckChips() + (T.theme !== "all" && D.puzzles.some(isDue)
+        ? '<div class="empty"><h2>Nothing due in this theme</h2><p>' + nPos(D.puzzles.filter(isDue).length) + ' from your other themes ' + (D.puzzles.filter(isDue).length === 1 ? "is" : "are") + ' due. Choose "All" above to get to them.</p></div>'
+        : '<div class="empty"><h2>Nothing due right now</h2><p>You are up to date. New positions arrive with every game you analyse, and solved ones return on schedule.</p><div class="btns"><button class="btn" id="redo">Practise all again anyway</button></div></div>')
       : !PACK.puzzles.length && (R.key === "pack" || R.key === "safe" || R.key === "vision")
       ? '<div class="empty"><h2>The built-in puzzles did not load</h2><p>This drill runs on the puzzle file that comes with the app, and that file did not arrive. Check the connection, then try again.</p><div class="btns"><button class="btn primary" id="pack-retry">Try again</button></div></div>'
       : '<div class="empty"><h2>Nothing to drill here yet</h2><p>This drill is built from your analysed games. Add a few and it fills up.</p><div class="btns"><button class="btn primary" data-goto="add">Add a game</button></div></div>') + "</div>";
@@ -798,6 +815,7 @@ function moveHTML(c) {
   } else if (c.solved) {
     h += '<div class="card good"><p><strong>Best:</strong> <span class="mono">' + esc(p.best_san) + "</span>" + (p.solutions_san.length > 1 ? ' <span class="muted">(also good: ' + esc(p.solutions_san.filter(x => x !== p.best_san).join(", ")) + ")</span>" : "") + "</p><p>" + esc(p.explanation) + '</p><p class="line muted">' + esc(p.line_san.join(" ")) + "</p></div>" + nextBtn();
   } else {
+    if (c.promo) h += '<div class="card"><p>Promote to:</p><div class="btns">' + [["q", "Queen"], ["r", "Rook"], ["b", "Bishop"], ["n", "Knight"]].map(x => '<button class="btn" data-tpromo="' + x[0] + '">' + x[1] + "</button>").join("") + '<button class="btn" id="t-promo-x">Cancel</button></div></div>';
     h += '<div class="btns"><button class="btn" id="hint"' + (c.busy ? " disabled" : "") + '>Show which piece</button><button class="btn" id="giveup"' + (c.busy ? " disabled" : "") + ">Show the answer</button></div>";
   }
   return h + "</div></div>";
@@ -836,21 +854,30 @@ function visionHTML(c) {
   return h + '<p class="feedback c-' + c.tone + '" role="status">' + esc(c.msg) + '</p><div class="card ' + (c.ok ? "good" : "warn") + '"><p>' + esc(fact) + "</p>" +
     (count ? "" : '<p class="muted" style="font-size:.85rem">Filled green: found. Green outline: missed. Red: not one of them.</p>') + "</div>" + nextBtn() + "</div></div>";
 }
-function tryMove(from, to) {
+/* Which drills ask the engine about a move that is not a stored answer: the ones from the player's own games
+ * (several moves can be as good as the stored ones) and mate puzzles (another move may mate too, only slower).
+ * The other pack puzzles have one answer by construction: the miner keeps a puzzle only when nothing else comes close. */
+const SLOWER_MATE = "That also forces mate, but there is a quicker one. Look again.";
+const engineChecks = p => p.kind === "move" && (p.verify || !p.src || (p.src === "pack" && p.theme.indexOf("pk_mate") === 0));
+function tryMove(from, to, piece) {
   const c = R.cur, p = c.p, st = stageOf(c), base = sqName(from) + sqName(to);
   const cands = st.legal.filter(u => u.slice(0, 4) === base);
   if (!cands.length) { c.sel = null; return renderTrainer(); }
-  const uci = cands.find(u => st.accept.indexOf(u) >= 0) || cands.find(u => u.length === 4 || u[4] === "q") || cands[0];
-  c.sel = null; c.hint = null;
+  // A pawn reaching the last rank: the player says which piece, as in a game.
+  if (cands.length > 1 && !piece) { c.promo = base; c.sel = null; c.hint = null; return renderTrainer(); }
+  const uci = cands.length > 1 ? base + piece : cands[0], key = c.stage + ":" + uci;
+  c.sel = null; c.hint = null; c.promo = null;
   if (st.accept.indexOf(uci) >= 0) return acceptMove(c, uci, false);
-  // Drills with one stored answer: a different move that the engine rates just as highly is right too.
-  if (p.verify && c.stage === 0 && !c.checked[uci]) return verifyMove(c, uci);
+  // The move from the game is what the drill is there to replace: it is never "also good".
+  if (c.stage === 0 && uci === p.played_uci) return rejectMove(c, uci);
+  if (c.checked[key] === "slower") { c.tone = "mild"; c.msg = SLOWER_MATE; return renderTrainer(); }
+  if (engineChecks(p) && !c.checked[key]) return verifyMove(c, uci);
   rejectMove(c, uci);
 }
 function rejectMove(c, uci) {
   const p = c.p;
   c.failed = true; c.tone = "bad";
-  c.msg = p.kind === "threat" ? "That is not the main threat. Look at what " + p.last_san + " attacks or opens up."
+  c.msg = p.kind === "threat" ? "That is not what " + p.last_san + " threatens. Look at what it attacks or opens up."
     : c.stage === 0 && uci === p.played_uci ? "That is the move you played in the game. Look for something better." : "Not the best move here. Try again.";
   renderTrainer();
 }
@@ -872,31 +899,42 @@ function acceptMove(c, uci, alt) {
   }
   c.solved = true; c.step = onLine ? c.stage * 2 + 1 : c.stage * 2;
   c.tone = "good";
-  c.msg = alt ? "Also strong: the engine rates your move as highly as its own first choice." : c.failed ? "Correct. It comes back once more so it sticks." : p.kind === "threat" ? "Yes, that is the threat." : "Correct, first try.";
+  c.msg = alt ? "Also strong: the engine rates your move about as highly as its own first choice." : R.retried[p.id] ? (c.failed ? "Correct. It is back tomorrow." : "Correct this time. It is back tomorrow.")
+    : c.failed ? "Correct. It comes back once more so it sticks." : p.kind === "threat" ? "Yes, that is the threat." : "Correct, first try.";
   finish(!c.failed);
   renderTrainer();
 }
 async function verifyMove(c, uci) {
-  const p = c.p;
+  const p = c.p, stage = c.stage, key = stage + ":" + uci;
   c.busy = true; c.tone = ""; c.msg = "Checking your move with the engine..."; renderTrainer();
-  let ok = false, problem = "";
+  let ok = false, slower = false, problem = "";
   try {
     const ch = U.board(p.fen);
+    for (let i = 0; i < stage * 2; i++) U.push(ch, U.findMove(ch, p.line_uci[i]));
+    const fen = ch.fen();
     U.push(ch, U.findMove(ch, uci));
     if (ch.in_checkmate()) ok = true;
     else if (!ch.game_over()) {
       const eng = await withTimeout(liveEngine(), 12000), depth = eng.kind === "asm" ? 8 : 12;
-      const best = (await eng.analyse(p.fen, depth, 1))[0], mine = (await eng.analyse(ch.fen(), depth, 1))[0];
+      const best = (await eng.analyse(fen, depth, 1))[0], mine = (await eng.analyse(ch.fen(), depth, 1))[0];
       if (!best || !mine) throw new Error("no answer");
       ok = U.winFor(best, p.side) - U.winFor(mine, p.side) <= 4;
+      if (p.src === "pack") {
+        // A mate puzzle asks for the quickest mate. Moves to mate for the solver: before the move, and after it.
+        const mateIn = e => e.mate != null && (e.mate > 0) === (p.side === "w") ? Math.abs(e.mate) : 0, was = mateIn(best), now = mateIn(mine);
+        ok = was > 0 && now > 0 && now + 1 <= was;
+        slower = !ok && now > 0;
+      }
     }
   } catch (e) { problem = e && e.message === "timeout" ? "The engine is still loading, so that move could not be checked yet. Try it again in a moment." : "The engine could not check that move here. The answer this drill is looking for is the engine's first choice."; }
-  if (!R || R.cur !== c) return;
+  if (!R || R.cur !== c || c.stage !== stage) return;
   c.busy = false;
   // "Could not check" is not "wrong": nothing is counted and the move can be tried again.
   if (problem) { c.tone = "mild"; c.msg = problem; return renderTrainer(); }
-  c.checked[uci] = 1;
+  c.checked[key] = slower ? "slower" : 1;
   if (ok) return acceptMove(c, uci, true);
+  // A slower forced mate still wins the game: it is not the answer, and it is not a miss either.
+  if (slower) { c.tone = "mild"; c.msg = SLOWER_MATE; return renderTrainer(); }
   rejectMove(c, uci);
 }
 function showAnswer() {
@@ -927,7 +965,7 @@ function answerSafe(choice) {
   c.solved = true; c.ok = ok; c.step = 1; c.tone = ok ? "good" : "bad";
   c.pos = applyMove(parsePlacement(p.placement), p.mv); c.last = uciSquares(p.mv);
   c.msg = (ok ? "Right. " : "No. ") + (p.answer === "blunder" ? "This move is a blunder." : "This move is sound.");
-  record(p, ok); R.queue.shift();
+  record(p, ok); answered();
   renderTrainer();
 }
 function answerVision(count) {
@@ -937,7 +975,7 @@ function answerVision(count) {
   else ok = p.answer.length === c.picked.size && p.answer.every(i => c.picked.has(i));
   c.solved = true; c.ok = ok; c.tone = ok ? "good" : "bad";
   c.msg = ok ? "Correct." : p.task === "checks" ? "Not quite: there " + (p.count === 1 ? "is 1." : "are " + p.count + ".") : "Not quite.";
-  record(p, ok); R.queue.shift();
+  record(p, ok); answered();
   renderTrainer();
 }
 
@@ -977,6 +1015,7 @@ function startBlock(key) {
   if (key === "endgame") return startEndgame(b.id);
   if (key === "convert") { const spot = X.convert.find(s => !(G.convert[s.id] || {}).won) || X.convert[0]; if (spot) return startConvert(spot); }
   if (key === "spar" || key === "convert") { if (Play && Play.status === "over") Play = null; return go("play"); }
+  T.theme = "all";
   startRun(key, { pack: b.theme || null, count: b.count || null });
   go("trainer");
 }
@@ -1433,7 +1472,8 @@ document.addEventListener("keydown", e => {
 function boardIntoView(id) { const b = $(id); if (b && b.getBoundingClientRect().top < 0) window.scrollBy(0, b.getBoundingClientRect().top - 12); }
 $("#view-trainer").addEventListener("click", e => {
   const t = e.target;
-  const run = t.closest("[data-run]"); if (run) { startRun(run.dataset.run, { pack: run.dataset.pack || null, all: !!run.dataset.all }); renderTrainer(); return window.scrollTo(0, 0); }
+  // Started from its card, the deck shows everything that is due: a theme picked in an earlier run does not carry over.
+  const run = t.closest("[data-run]"); if (run) { T.theme = "all"; startRun(run.dataset.run, { pack: run.dataset.pack || null, all: !!run.dataset.all }); renderTrainer(); return window.scrollTo(0, 0); }
   if (!R) return;
   if (t.closest("#run-back")) { R = null; return renderTrainer(); }
   if (t.closest("#run-again")) { startRun(R.key, R.o); return renderTrainer(); }
@@ -1449,6 +1489,8 @@ $("#view-trainer").addEventListener("click", e => {
   if (t.closest("#giveup")) return showAnswer();
   const st = t.closest("[data-step]"); if (st) return stepLine(+st.dataset.step);
   if (c.solved) return;
+  if (t.closest("#t-promo-x")) { c.promo = null; return renderTrainer(); }
+  const tp = t.closest("[data-tpromo]"); if (tp && c.promo) return tryMove(sqIndex(c.promo.slice(0, 2)), sqIndex(c.promo.slice(2, 4)), tp.dataset.tpromo);
   const sf = t.closest("[data-safe]"); if (sf) return answerSafe(sf.dataset.safe);
   const cn = t.closest("[data-count]"); if (cn) return answerVision(+cn.dataset.count);
   if (t.closest("#vision-go")) return answerVision(null);
@@ -1461,6 +1503,7 @@ $("#view-trainer").addEventListener("click", e => {
     return renderTrainer();
   }
   const mine = piece && (piece === piece.toUpperCase()) === (c.p.move_side === "w");
+  c.promo = null; // a click on the board withdraws an open promotion choice
   if (c.sel != null && c.sel !== i && !mine) return tryMove(c.sel, i);
   c.sel = mine && c.sel !== i ? i : null;
   renderTrainer();

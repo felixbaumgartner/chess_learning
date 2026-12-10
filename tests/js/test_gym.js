@@ -183,6 +183,34 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
     assert.strictEqual(Gym.blockDays(G, "endgame", "2026-12-14"), 1); assert.strictEqual(Gym.blockDays(G, "endgame", "2026-12-07"), 0);
   });
 
+  await test("daily workout: a theme with nothing left to ask gives way to another, then to a mixed set", async () => {
+    const recs = [];
+    for (let i = 0; i < 24; i++) recs.push({ ...FORK, id: "f" + i }, { ...MATE, id: "m" + i });
+    const pack = Gym.splitPack(recs.concat([{ id: "b1", k: "b", pre: SOUND.pre, mv: "e1e5", x: "x" }])), today = 100;
+    assert.strictEqual(pack.bad.length, 1, "a bad capture is its own kind of record, not a puzzle");
+    assert.deepStrictEqual(Gym.packLeft(pack, {}, today), { fork: 24, mate1: 24 });
+    const srs = {};
+    for (let i = 0; i < 22; i++) srs["f" + i] = { box: 2, due: today + 5, seen: 1 };
+    srs.f23 = { box: 0, due: today, seen: 1 };   // missed yesterday: due again, so it still counts
+    assert.deepStrictEqual(Gym.packLeft(pack, srs, today), { fork: 2, mate1: 24 });
+    const G = Gym.newState(), ctx = left => ({ day: "2026-12-09", hasGames: false, due: 0, counts: {}, focus: [], packThemes: pack.themes, packLeft: left, G, endgame: null });
+    const block = left => Gym.dailyPlan(ctx(left)).blocks.find(b => b.key === "pack");
+    assert.strictEqual(block(Gym.packLeft(pack, {}, today)).theme, "mate1", "the rotation starts with the first theme that has enough");
+    assert.strictEqual(block(Gym.packLeft(pack, srs, today)).theme, "mate1");
+    for (let i = 0; i < 22; i++) srs["m" + i] = { box: 2, due: today + 5, seen: 1 };
+    const mixed = block(Gym.packLeft(pack, srs, today));
+    assert(mixed && !mixed.theme && mixed.title === "Tactics: mixed", "two forks and two mates left: one mixed run, not a theme run of repeats");
+    for (let i = 22; i < 24; i++) { srs["m" + i] = { box: 2, due: today + 5, seen: 1 }; srs["f" + i] = { box: 2, due: today + 5, seen: 1 }; }
+    assert.strictEqual(block(Gym.packLeft(pack, srs, today)), undefined, "nothing left to ask today: no tactics block");
+    assert.strictEqual(block(undefined).theme, "mate1", "without the counts the plan is what it was");
+    // A position repeated before it was due earns a little xp and says nothing about the skill.
+    Gym.logAttempt(G, "2026-12-09", "pack", true);
+    Gym.logAttempt(G, "2026-12-09", "pack", false, 1, true);
+    Gym.logAttempt(G, "2026-12-09", "pack", true, 2, true);
+    assert.deepStrictEqual(Gym.skillAcc(G, "pack"), { n: 1, recent: 1, pct: 100 });
+    assert.strictEqual(G.days["2026-12-09"].n, 3); assert.strictEqual(G.xp, 13);
+  });
+
   await test("two copies of the training state merge without losing what either recorded", async () => {
     // Monday on the laptop; Tuesday morning on the phone; Tuesday evening in the laptop tab that never reloaded.
     const mon = Gym.newState();
