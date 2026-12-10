@@ -1,7 +1,7 @@
 # Chess coach: how to work in this repo
 
-This repo is a chess improvement tool for one player. Starting point: about 1050 on chess.com (December 2026).
-Goal: 1500 by 2 June 2027. The player shares a game after playing it; you review it with the tool and coach them.
+This repo is a chess improvement tool for one player. Starting point: about 1050 on chess.com (early December
+2026; about 1100 a week later). Goal: 1500 by 2 June 2027. The player shares a game after playing it; you review it with the tool and coach them.
 
 The tool does the chess. Stockfish finds the errors and `chesscoach` turns them into verified facts (what was hung,
 what line punishes it, how much it cost). Your job is to turn those facts into a short, useful coaching message.
@@ -81,9 +81,9 @@ tool. Do not edit them by hand; change the code or the data instead.
 
 ## The app
 
-`docs/` is a web app the player uses on their own: they upload or paste a PGN, the game is analysed on their
-device by a WebAssembly build of Stockfish, and the page shows the review, their progress, a trainer built from
-their mistakes, and the plan. It is published as a Claude artifact (link in `coach.json` under `dashboard_url`)
+`docs/` is a web app the player uses on their own: they upload or paste a PGN (or import by username when
+self-hosted), the game is analysed on their device by a WebAssembly build of Stockfish, and the page shows a
+daily workout, drills, sparring against the engine, the review, their progress, and the plan. It is published as a Claude artifact (link in `coach.json` under `dashboard_url`)
 and also works from GitHub Pages or any static host serving `/docs`. It needs a web server: opened straight from
 disk the engine cannot start.
 
@@ -94,20 +94,42 @@ disk the engine cannot start.
 - Each analysed game carries `v` (`ANALYSIS_VERSION`, defined in both `docs/app/core.js` and
   `chesscoach/analyze.py`). Bump both when the stored output changes: the app then re-analyses the player's
   older games on its own the next time it is opened, keeping their coach notes.
-- The trainer has two kinds of drill, both built from the player's own games: `move` (find the better move at
+- The trainer has two kinds of drill built from the player's own games: `move` (find the better move at
   one of their errors, continuing for up to three moves while one move is clearly best: `follow` on the error)
   and `threat` (spot what the opponent's last move threatens: `threats` on the game).
+- `docs/app/gym.js` (`window.CoachGym`) is everything about training that is not game analysis: the daily
+  workout (`dailyPlan`), XP, streak and trainer rating, the other drills (`safe`: safe or blunder, `vision`:
+  board vision, "punish it", opening leaks, the tactics pack), the sparring bot (`LEVELS`, `botMove`), the
+  safety net (`judge`, `explain`) and the endgame gym (`ENDGAMES`). It only reads analysed games; it never
+  changes them, so it has no Python twin and does not touch `ANALYSIS_VERSION`.
+- The tabs are Today (the workout), Train (drills), Play (sparring, endgames, won positions), Games, Progress,
+  Plan and Add game.
+- `docs/data/pack.json` is the built-in tactics pack: puzzles and sound-but-risky-looking moves mined from
+  engine self-play by `tools/mine_pack.py` and re-checked at depth. One JSON record per line. Do not edit it
+  by hand; re-run the miner. `tests/js/test_gym.js` re-checks a sample against the engine. A record's id is a
+  hash of its position and answer (`record_id`), because the trainer's review history is keyed by it: keep
+  that when changing the miner (`--reid` rewrites the ids of an existing file without re-mining).
+- The safety net must never give a wrong explanation: a stop is only shown after a second, deeper search agrees,
+  and its wording comes from `Gym.explain` (the same board facts as the review) or from plain engine facts.
+  The same goes for every drill: a move that differs from the stored answer is checked by the engine before it
+  is called wrong, "could not check" is never shown as "wrong", and a strong move is described by what it does
+  on the board (`strongFacts`: mate, the piece it takes, the motif), never by a guess at what it wins.
+- Training state is merged, never overwritten: `Gym.merge` joins two copies of `state/gym` day by day (another
+  tab, another device, a stale page), and the page reads the stored copy again before each save.
+- Import by username (chess.com and Lichess public APIs) works only outside Claude: the artifact page may not
+  contact other hosts, so the Add view explains that instead.
 - The goal is tracked for one time control (`goal_category`, default rapid). Ratings come from rated games of
   that type plus ones the player types in (`ratings` in the settings).
 - `docs/app/engine.js` runs the engine in a worker. `docs/engine/` holds the Stockfish.js builds (GPLv3).
 - Games uploaded in the app are stored in the artifact's database (collection `games`, one document per game,
-  same shape as `data/games/*.json`; settings in `state/settings`, trainer progress in `state/srs`) and in the
-  browser's local storage. Outside the artifact only local storage is used.
+  same shape as `data/games/*.json`; settings in `state/settings`, trainer progress in `state/srs`, workout
+  progress, XP, trainer rating and endgame results in `state/gym`) and in the browser's local storage. Outside
+  the artifact only local storage is used.
 
 To publish after changing the app: `./coach site --artifact`, then publish `docs/dashboard.artifact.html` to the
 `dashboard_url` with the Artifact tool, passing any changed files in `files` (`app/chess.js`, `app/core.js`,
-`app/engine.js`, `engine/stockfish-lite.js`, `engine/stockfish-lite.wasm` with content type `application/wasm`,
-`engine/stockfish-asm.js`). Files you leave out are kept, and the declared capabilities (`db`, `user`, `sample`)
+`app/engine.js`, `app/gym.js`, `data/pack.json`, `engine/stockfish-lite.js`, `engine/stockfish-lite.wasm` with
+content type `application/wasm`, `engine/stockfish-asm.js`). Files you leave out are kept, and the declared capabilities (`db`, `user`, `sample`)
 carry forward when you omit them.
 
 ### Coaching from the app's data
@@ -127,7 +149,11 @@ capability), using the facts from `coachBrief` in `core.js`.
 - `chesscoach/plan.py`: the six-month plan as data.
 - `chesscoach/site.py` and `site_template.html`: the app's page (UI, storage, upload flow).
 - `docs/app/core.js`, `docs/app/engine.js`: the in-browser analysis and engine wrapper.
-- Tests: `.venv/bin/python -m pytest -q` (Python), `node tests/js/test_core.js` (browser core, under Node with
-  the native engine) and `node tests/js/e2e.js` (the upload flow in headless Chromium; needs Playwright).
+- `docs/app/gym.js`: training logic (workout, drills, sparring bot, safety net, endgames, import parsing).
+- `tools/mine_pack.py`: builds `docs/data/pack.json` from engine self-play (slow: about 8 s a game).
+- Tests: `.venv/bin/python -m pytest -q` (Python), `node tests/js/test_core.js` and `node tests/js/test_gym.js`
+  (browser core and training logic, under Node with the native engine), `node tests/js/e2e.js` (the whole
+  app in headless Chromium; needs Playwright) and `node tests/js/e2e_play.js` (the safety net, abandoned
+  games, workout bookkeeping and two devices on one account, also in Chromium).
   `tests/test_analyze.py` and `tests/js/test_core.js` hold positions with known diagnoses; add one to both
   whenever a real game shows a misclassified error.

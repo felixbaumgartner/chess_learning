@@ -7,7 +7,10 @@ import json
 from collections import Counter, defaultdict
 from statistics import mean
 
+import chess
+
 from .analyze import OPENING_ISSUES
+from .chessutil import older_threat
 from .config import path, today
 from .themes import FLAGS, GROUPS, THEMES
 
@@ -373,7 +376,13 @@ def build_puzzles(games: list[dict]) -> list[dict]:
                 }
             )
         # "What is the threat?" positions: the answer is the move the opponent wants to play next.
-        ranked = sorted(g.get("threats", []), key=lambda t: (-(100 if t["mate"] else t["wins"]), t["handled"]))
+        fen_after = {p["ply"]: p["fen"] for p in g["plies"]}
+
+        def clean(t: dict) -> bool:
+            prev = chess.Board(fen_after.get(t["ply"] - 2, g["start_fen"]))
+            return older_threat(chess.Board(t["fen"]), prev) < (100 if t["mate"] else t["wins"])
+
+        ranked = sorted((t for t in g.get("threats", []) if clean(t)), key=lambda t: (-(100 if t["mate"] else t["wins"]), t["handled"]))
         for t in ranked[:6]:
             tail = {
                 "dealt": ", which dealt with it.",

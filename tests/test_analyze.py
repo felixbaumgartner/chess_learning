@@ -4,7 +4,9 @@ import chess
 import pytest
 
 from chesscoach.analyze import analyse_game, classify
+from chesscoach.chessutil import older_threat
 from chesscoach.pgnio import read_games
+from chesscoach.profile import build_puzzles
 
 DEPTH = 12
 
@@ -187,6 +189,18 @@ def test_threat_positions(engine):
     assert t["mate"] and t["accept"] == ["h5f7"] and t["outcome"] == "missed"
     assert not any(x["ply"] == 4 for x in a["threats"])  # 2.Qh5 only attacks a pawn
     assert a["v"] == 2
+
+
+def test_no_threat_drill_when_something_bigger_was_hanging(engine):
+    # 1.Ra2 leaves the queen to the bishop on g7; 1...g4 then attacks the knight as well.
+    cur = "5rk1/4qpbp/8/8/3Q2p1/5N2/R4PPP/6K1 w - - 0 2"
+    prev = "5rk1/4qpbp/8/6p1/3Q4/5N2/R4PPP/6K1 b - - 1 1"
+    assert older_threat(chess.Board(cur), chess.Board(prev)) == 6
+    ruy = chess.Board("r1bqkbnr/1ppp1ppp/p1n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 4")
+    assert older_threat(ruy, chess.Board("r1bqkbnr/pppp1ppp/2n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3")) == 0
+    a = run(engine, "5rk1/4qpbp/8/6p1/3Q4/5N2/5PPP/R5K1 w - - 0 1", "1. Ra2 g4 2. Qd3 gxf3", chess.WHITE)
+    a.setdefault("opponent_name", "x")
+    assert not any(p["kind"] == "threat" and p["fen"] == cur for p in build_puzzles([a]))
 
 
 def test_follow_up_moves(engine):

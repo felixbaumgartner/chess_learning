@@ -4,6 +4,14 @@
   "target_rating": 1500,
   "start_date": "2026-12-02",
   "target_date": "2027-06-02",
+  "goal_category": "rapid",
+  "ratings": [
+    {
+      "date": "2026-12-09",
+      "category": "rapid",
+      "rating": 1100
+    }
+  ],
   "depth": 16,
   "dashboard_url": "https://claude.ai/artifact/Awx1nwN4Wu3SHipRmg1iL7"
 }

@@ -513,6 +513,25 @@
     var top = Math.max.apply(null, out.map(function (t) { return t.wins; }));
     return out.filter(function (t) { return t.wins === top; });
   }
+  /* The biggest threat that was on the board before the opponent's last move and still is: 100 for a mate in
+   * one, otherwise what a capture wins (0: none). A threat drill asks what the last move threatens; when
+   * something at least as big was hanging anyway, that question has no clean answer and no drill is made. */
+  function olderThreat(fen, prevFen) {
+    var b = board(fen), nb = b && passTurn(b), prev = prevFen ? board(prevFen) : null, top = 0;
+    if (!nb || !prev) return 0;
+    legal(nb).forEach(function (m) {
+      push(nb, m);
+      var mate = nb.in_checkmate();
+      nb.undo();
+      var gain = !mate && isCapture(m) ? see(nb, m) : 0;
+      if (!mate && gain < 2) return;
+      var pm = findMove(prev, uciOf(m));
+      if (!pm) return;
+      if (mate) { push(prev, pm); if (prev.in_checkmate()) top = 100; prev.undo(); }
+      else if (isCapture(pm) && see(prev, pm) >= 2) top = Math.max(top, gain);
+    });
+    return top;
+  }
   function threatText(t) {
     if (t.mate) return t.san + " is checkmate";
     if (t.wins >= VAL[t.victim]) return t.san + " wins the " + NAME[t.victim] + " on " + t.square;
@@ -889,7 +908,11 @@
           follow: (e.follow || []).map(function (st) { return { reply: st.reply, accept: st.accept, accept_san: st.accept_san, legal: legalUcis(st.fen) }; }) });
       });
       /* "What is the threat?": the player clicks the move the opponent wants to play next. */
-      (g.threats || []).slice().sort(function (a, b) { return (b.mate ? 100 : b.wins) - (a.mate ? 100 : a.wins) || (a.handled ? 1 : 0) - (b.handled ? 1 : 0); }).slice(0, 6).forEach(function (t) {
+      (g.threats || []).filter(function (t) {
+        var prevFen = g.start_fen;
+        g.plies.forEach(function (p) { if (p.ply === t.ply - 2) prevFen = p.fen; });
+        return olderThreat(t.fen, prevFen) < (t.mate ? 100 : t.wins);
+      }).sort(function (a, b) { return (b.mate ? 100 : b.wins) - (a.mate ? 100 : a.wins) || (a.handled ? 1 : 0) - (b.handled ? 1 : 0); }).slice(0, 6).forEach(function (t) {
         var ch = board(t.fen), flipped = ch && passTurn(ch);
         if (!flipped) return;
         var me = turnOf(t.fen), opp = me === "w" ? "b" : "w";
@@ -927,6 +950,8 @@
     init: init, ANALYSIS_VERSION: ANALYSIS_VERSION, readGames: readGames, looksLikeFen: looksLikeFen, resolveSide: resolveSide, gameId: gameId, analyseGame: analyseGame,
     buildView: buildView, buildProfile: buildProfile, buildPuzzles: buildPuzzles, slimGame: slimGame, gameLessons: gameLessons, headline: headline, coachBrief: coachBrief,
     // exposed for tests
-    _: { findThreats: findThreats, ratingPoints: ratingPoints, see: see, lineMaterial: lineMaterial, detectMotif: detectMotif, hangingPieces: hangingPieces, board: board, findMove: findMove, variationSan: variationSan, winPct: winPct, parseTimeControl: parseTimeControl, termination: termination, openingName: openingName, openingFamily: openingFamily, passTurn: passTurn, GENERIC_NAMES: GENERIC_NAMES }
+    _: { findThreats: findThreats, olderThreat: olderThreat, ratingPoints: ratingPoints, see: see, lineMaterial: lineMaterial, detectMotif: detectMotif, hangingPieces: hangingPieces, board: board, findMove: findMove, variationSan: variationSan, winPct: winPct, parseTimeControl: parseTimeControl, termination: termination, openingName: openingName, openingFamily: openingFamily, passTurn: passTurn, GENERIC_NAMES: GENERIC_NAMES,
+      // used by gym.js (drills, sparring): board facts only, no change to the analysis itself
+      describe: describe, attackers: attackers, grid: grid, legal: legal, uciOf: uciOf, isCapture: isCapture, push: push, moveLabel: moveLabel, sanList: sanList, winFor: winFor, mateFor: mateFor, cpFor: cpFor, sqIdx: sqIdx, sqName: sqName, turnOf: turnOf, balance: balance, sortGames: sortGames, NAME: NAME, VAL: VAL, MOTIF_LABELS: MOTIF_LABELS, points: points }
   };
 });
