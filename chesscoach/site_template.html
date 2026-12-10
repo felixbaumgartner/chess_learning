@@ -278,6 +278,7 @@ const LS = { games: "chess-coach-games-v1", settings: "chess-coach-settings-v1",
 const lsGet = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } };
 const plain = o => JSON.parse(JSON.stringify(o));
+const lsRaw = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
 
 /* ---------- board helpers ---------- */
 const sqIndex = s => (8 - +s[1]) * 8 + (s.charCodeAt(0) - 97);
@@ -499,6 +500,11 @@ function evalChartSVG(g, ply) {
   g.errors.forEach(e => { if (e["class"] === "inaccuracy") return; const p = g.plies[e.ply - 1]; s += '<circle cx="' + x(e.ply) + '" cy="' + yv(p[2]) + '" r="3.5" fill="' + cssVar(e["class"] === "blunder" ? "--bad" : "--warn") + '"/>'; });
   return s + '<line x1="' + x(ply) + '" x2="' + x(ply) + '" y1="0" y2="' + H + '" stroke="' + cssVar("--ink") + '" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>';
 }
+/* "Play on from here" needs a position with a move left in it. */
+function playHere(id, ply) {
+  const full = App.games[id], fen = full ? (ply ? full.plies[ply - 1].fen : full.start_fen) : null, over = !fen || safely(() => U.board(fen).game_over(), true);
+  return '<button class="btn" id="play-here"' + (over ? " disabled" : "") + ">Play on from here against the engine</button>" + (over && fen ? '<span class="muted" style="font-size:.85rem">The game is over in this position. Step back a move to play on from there.</span>' : "");
+}
 function renderReview() {
   const g = review.g, ply = review.ply, el = $("#view-games"), cur = ply ? g.plies[ply - 1] : null;
   const err = g.errors.find(e => e.ply === ply);
@@ -526,7 +532,7 @@ function renderReview() {
   el.innerHTML = '<div class="block"><div><button class="linkish" id="back">&larr; All games</button></div><h2>' + esc(g.headline) + '</h2><p class="muted">' + [g.date, g.tc, g.opening, g.moves + " moves"].filter(Boolean).map(esc).join(" · ") +
     (g.link ? ' · <a href="' + esc(g.link) + '" target="_blank" rel="noopener">open on site</a>' : "") + "</p></div>" +
     '<div class="split"><div><div class="board" id="rboard">' + boardHTML(review.pos[ply], { flip: g.player === "black", last: cur ? uciSquares(cur[6]) : null }) + "</div>" +
-    '<div class="nav"><button class="btn" data-go="start" aria-label="First move">|&lt;</button><button class="btn" data-go="prev" aria-label="Previous move">&lt;</button><button class="btn" data-go="next" aria-label="Next move">&gt;</button><button class="btn" data-go="end" aria-label="Last move">&gt;|</button></div><div class="btns" style="margin-top:10px"><button class="btn" id="play-here">Play on from here against the engine</button></div></div>' +
+    '<div class="nav"><button class="btn" data-go="start" aria-label="First move">|&lt;</button><button class="btn" data-go="prev" aria-label="Previous move">&lt;</button><button class="btn" data-go="next" aria-label="Next move">&gt;</button><button class="btn" data-go="end" aria-label="Last move">&gt;|</button></div><div class="btns" style="margin-top:10px">' + playHere(g.id, ply) + '</div></div>' +
     '<div class="panel">' + detail + '<div class="chart" style="padding:0;overflow:hidden">' + evalChartSVG(g, ply) + '</div><div class="movelist" id="movelist">' + ml + "</div>" +
     (keyErrs.length ? '<div class="chips">' + keyErrs.map(e => '<button class="chip c-' + TONE[e["class"]] + '" data-ply="' + e.ply + '">' + esc(e.label) + (SYM[e["class"]] || "") + "</button>").join("") + "</div>" : "") + "</div></div>" +
     '<div class="two"><div class="block"><h3>Scorecard</h3><div class="tbl-wrap"><table><thead><tr><th></th><th class="num">You</th><th class="num">Opponent</th></tr></thead><tbody>' +
@@ -546,35 +552,82 @@ function reviewGo(to) {
 }
 
 /* ---------- training state: spaced repetition, xp, streak, trainer rating ---------- */
-const SRS_KEY = "chess-coach-srs-v1", GAPS = [0, 1, 3, 7, 16, 35], today = Math.floor(Date.now() / 864e5);
+const SRS_KEY = "chess-coach-srs-v1", GAPS = [0, 1, 3, 7, 16, 35];
+/* The day spaced repetition counts in: the player's local calendar day, read when it is needed, so a tab left open overnight moves on together with the workout. */
+const today = () => Gym.dayNum(Gym.dayKey());
 let srs = {};
 try { srs = JSON.parse(localStorage.getItem(SRS_KEY)) || {}; } catch (e) { srs = {}; }
+/* Pack puzzles were once numbered by their place in the file (pk0001...). Those numbers named different positions after every rebuild, so history kept under them is dropped. */
+const OLD_PACK_ID = /^pk\d{4}$/;
+Object.keys(srs).forEach(id => { if (OLD_PACK_ID.test(id)) delete srs[id]; });
 const saveSrs = () => { try { localStorage.setItem(SRS_KEY, JSON.stringify(srs)); } catch (e) { /* progress just is not remembered */ } Store.saveSrs(srs); };
-const isDue = p => !srs[p.id] || srs[p.id].due <= today;
+const isDue = p => !srs[p.id] || srs[p.id].due <= today();
+/* Spaced-repetition entries from another copy (the account, another device): the one that has been seen more often wins. */
+function mergeSrs(items) {
+  let changed = false;
+  Object.keys(items || {}).forEach(id => { if (!OLD_PACK_ID.test(id) && (!srs[id] || (items[id].seen || 0) > (srs[id].seen || 0))) { srs[id] = items[id]; changed = true; } });
+  return changed;
+}
 let G = Gym.normalise(lsGet(LS.gym, null)), PACK = Gym.splitPack([]);
+/* The stored training state as this tab last read or wrote it. Anything else in storage means another tab has saved since. */
+let gymSeen = lsRaw(LS.gym);
 /* Drill material derived from the player's games; rebuilt whenever the games change. */
-let X = { games: [], punish: [], leaks: [], leakRows: [], convert: [] };
+let X = { games: [], punish: [], leaks: [], leakRows: [], convert: [], visionN: null, safeN: null };
 const dayNow = () => Gym.dayKey();
 const safely = (fn, d) => { try { return fn(); } catch (e) { return d; } };
 const sideName = x => x === "w" ? "White" : "Black";
 const sqName = U.sqName;
-function saveGym() { G.updated = Date.now(); Gym.prune(G, dayNow()); lsSet(LS.gym, G); Store.saveGym(G); renderBadge(); }
+/* Fold another copy of the training state (another tab, another device) into this one: nothing either copy recorded is dropped. */
+function adoptGym(other) {
+  const was = JSON.stringify(G);
+  G = Gym.merge(G, other, dayNow());
+  return JSON.stringify(G) !== was;
+}
+function saveGym() {
+  G.updated = Date.now();
+  const raw = lsRaw(LS.gym);
+  if (raw && raw !== gymSeen) adoptGym(safely(() => JSON.parse(raw), null));
+  Gym.prune(G, dayNow());
+  lsSet(LS.gym, G); gymSeen = lsRaw(LS.gym);
+  Store.saveGym(); renderBadge();
+}
 function refreshGym() {
   const games = D.sample ? [] : Object.keys(App.games).map(id => App.games[id]);
-  X = { games: games, punish: safely(() => Gym.punishPuzzles(games), []), leakRows: safely(() => Gym.leaks(games), []), leaks: safely(() => Gym.leakPuzzles(games), []), convert: safely(() => Gym.convertSpots(games), []) };
+  X = { games: games, punish: safely(() => Gym.punishPuzzles(games), []), leakRows: safely(() => Gym.leaks(games), []), leaks: safely(() => Gym.leakPuzzles(games), []), convert: safely(() => Gym.convertSpots(games), []), visionN: null, safeN: null };
+}
+/* How much the two drills that also run without games have to work with. Counted once, and the games only when the pack is missing. */
+function drillStock() {
+  if (X.visionN == null) X.visionN = safely(() => Gym.visionPositions(X.games, PACK).length, 0);
+  const pack = PACK.puzzles.length + PACK.safe.length;
+  if (!pack && X.safeN == null) X.safeN = safely(() => { const o = Gym.safeFromGames(X.games); return o.bad.length + o.good.length; }, 0);
+  return { vision: X.visionN, safe: pack || X.safeN || 0 };
 }
 function todayPlan() {
+  const stock = drillStock();
   return Gym.dailyPlan({ day: dayNow(), hasGames: X.games.length > 0, due: D.puzzles.filter(isDue).length,
-    counts: { punish: X.punish.length, leaks: X.leaks.length, convert: X.convert.filter(s => !(G.convert[s.id] || {}).won).length },
-    focus: P.focus.map(f => f.key), packThemes: PACK.themes, G: G, endgame: Gym.nextEndgame(G) });
+    counts: { punish: X.punish.length, leaks: X.leaks.length, convert: X.convert.filter(s => !(G.convert[s.id] || {}).won).length, vision: stock.vision, safe: stock.safe },
+    focus: P.focus.map(f => f.key), packThemes: PACK.themes, G: G, endgame: Gym.nextEndgame(G, dayNow()) });
 }
-/* A finished run or game ticks off today's workout block of the same kind, wherever it was started from. */
-function blockDone(key) {
-  const day = dayNow(), b = todayPlan().blocks.find(x => x.key === key && !x.done);
+/* A finished run or game ticks off today's workout block of the same kind, wherever it was started from.
+ * The block is looked up when the run or game starts (openBlock) and ticked when it ends (blockDone):
+ * finishing can use up the very material the block was on the list for. */
+const openBlock = key => todayPlan().blocks.find(x => x.key === key && !x.done && !x.manual) || null;
+function blockDone(b) {
   if (!b) return 0;
-  let xp = Gym.completeBlock(G, day, key, b.xp);
+  const day = dayNow();
+  let xp = Gym.completeBlock(G, day, b.key, b.xp);
   if (todayPlan().complete) xp += Gym.completeBlock(G, day, "all", 50);
   return xp;
+}
+/* The built-in tactics pack is a file of its own. Everything else works without it; what needs it can ask again. */
+const Pack = { loading: null, failed: false };
+function loadPack() {
+  if (PACK.puzzles.length) return Promise.resolve(true);
+  if (!Pack.loading) Pack.loading = fetch("data/pack.json").then(r => r.ok ? r.json() : Promise.reject(new Error("status " + r.status))).then(recs => {
+    PACK = Gym.splitPack(recs); X.visionN = null; Pack.loading = null; Pack.failed = !PACK.puzzles.length;
+    return !Pack.failed;
+  }, () => { Pack.loading = null; Pack.failed = true; return false; });
+  return Pack.loading;
 }
 function renderBadge() {
   const st = Gym.streak(G, dayNow()), lv = Gym.level(G.xp);
@@ -611,7 +664,7 @@ function runItems(key, o) {
       .sort((a, b) => ((srs[a.id] || {}).box || 0) - ((srs[b.id] || {}).box || 0) || b.win_loss - a.win_loss);
     return o.count ? list.slice(0, o.count) : list;
   }
-  if (key === "pack") return Gym.pickPack(PACK, { themes: o.pack ? [o.pack] : null, rating: G.rating, n: o.count || 8, srs: srs, today: today, seed: seed });
+  if (key === "pack") return Gym.pickPack(PACK, { themes: o.pack ? [o.pack] : null, rating: G.rating, n: o.count || 8, srs: srs, today: today(), seed: seed });
   if (key === "punish") return pickDue(X.punish, o.count || 6, seed);
   if (key === "leaks") return pickDue(X.leaks, o.count || 6, seed);
   if (key === "safe") return Gym.safeItems(X.games, PACK, o.count || 8, seed);
@@ -622,7 +675,7 @@ function startRun(key, o) {
   o = o || {};
   const items = safely(() => runItems(key, o), []);
   R = { key: key, o: o, title: key === "pack" && o.pack ? "Tactics: " + Gym.PACK_THEMES[o.pack].label.toLowerCase() : RUN_TITLE[key], queue: items.slice(), total: items.length, steps: items.length,
-    first: 0, xp: 0, bonus: 0, retried: {}, rating0: G.rating, cur: null, finished: false, t0: Date.now() };
+    first: 0, xp: 0, bonus: 0, retried: {}, rating0: G.rating, cur: null, finished: false, t0: Date.now(), block: items.length ? openBlock(key) : null };
   if (items.length) G.runs++;
   loadItem();
 }
@@ -637,7 +690,7 @@ function finishRun() {
   R.finished = true;
   const d = G.days[dayNow()];
   if (d) d.sec += Math.min(1800, Math.round((Date.now() - R.t0) / 1000));
-  R.bonus = blockDone(R.key);
+  R.bonus = blockDone(R.block);
   saveGym();
 }
 /* The first answer to an item counts: xp, the skill's accuracy, and for pack puzzles the trainer rating. */
@@ -649,8 +702,8 @@ function record(p, ok) {
 }
 function finish(ok) {
   const c = R.cur, p = c.p, s = srs[p.id] || { box: 0 }, again = R.retried[p.id];
-  if (ok) { s.box = Math.min(5, (s.box || 0) + 1); s.due = today + GAPS[s.box]; }
-  else { s.box = 0; s.due = today; }
+  if (ok) { s.box = Math.min(5, (s.box || 0) + 1); s.due = today() + GAPS[s.box]; }
+  else { s.box = 0; s.due = today(); }
   s.seen = (s.seen || 0) + 1;
   srs[p.id] = s; saveSrs(); updateDueCount();
   if (!again) record(p, ok);
@@ -705,6 +758,8 @@ function renderRunEnd(el) {
   if (!R.total) {
     el.innerHTML = '<div class="block"><div><button class="linkish" id="run-back">&larr; All drills</button></div>' + (R.key === "deck"
       ? deckChips() + '<div class="empty"><h2>Nothing due right now</h2><p>You are up to date. New positions arrive with every game you analyse, and solved ones return on schedule.</p><div class="btns"><button class="btn" id="redo">Practise all again anyway</button></div></div>'
+      : !PACK.puzzles.length && (R.key === "pack" || R.key === "safe" || R.key === "vision")
+      ? '<div class="empty"><h2>The built-in puzzles did not load</h2><p>This drill runs on the puzzle file that comes with the app, and that file did not arrive. Check the connection, then try again.</p><div class="btns"><button class="btn primary" id="pack-retry">Try again</button></div></div>'
       : '<div class="empty"><h2>Nothing to drill here yet</h2><p>This drill is built from your analysed games. Add a few and it fills up.</p><div class="btns"><button class="btn primary" data-goto="add">Add a game</button></div></div>') + "</div>";
     return;
   }
@@ -769,7 +824,7 @@ function visionHTML(c) {
     fact = sans.length ? (sans.length === 1 ? "The one check: " : "The " + sans.length + " checks: ") + sans.join(", ") + "." : "There is no check in this position.";
   } else {
     const names = p.answer.map(i => PIECE_NAME[c.pos[i].toLowerCase()] + " on " + sqName(i));
-    fact = names.length ? (p.task === "loose" ? "Defended by nothing: " : "Can be taken at a profit: ") + names.join(", ") + "." : p.task === "loose" ? "Every piece is defended." : "Nothing can be taken at a profit.";
+    fact = names.length ? (p.task === "loose" ? "Defended by nothing: " : "Can be taken with a gain on that square: ") + names.join(", ") + "." : p.task === "loose" ? "Every piece is defended." : "Nothing can be taken with a gain: every capture loses material or only trades.";
   }
   return h + '<p class="feedback c-' + c.tone + '" role="status">' + esc(c.msg) + '</p><div class="card ' + (c.ok ? "good" : "warn") + '"><p>' + esc(fact) + "</p>" +
     (count ? "" : '<p class="muted" style="font-size:.85rem">Filled green: found. Green outline: missed. Red: not one of them.</p>') + "</div>" + nextBtn() + "</div></div>";
@@ -817,18 +872,23 @@ function acceptMove(c, uci, alt) {
 async function verifyMove(c, uci) {
   const p = c.p;
   c.busy = true; c.tone = ""; c.msg = "Checking your move with the engine..."; renderTrainer();
-  let ok = false;
+  let ok = false, problem = "";
   try {
-    const eng = await withTimeout(liveEngine(), 12000), ch = U.board(p.fen), depth = eng.kind === "asm" ? 8 : 12;
+    const ch = U.board(p.fen);
     U.push(ch, U.findMove(ch, uci));
     if (ch.in_checkmate()) ok = true;
     else if (!ch.game_over()) {
+      const eng = await withTimeout(liveEngine(), 12000), depth = eng.kind === "asm" ? 8 : 12;
       const best = (await eng.analyse(p.fen, depth, 1))[0], mine = (await eng.analyse(ch.fen(), depth, 1))[0];
-      ok = !!best && !!mine && U.winFor(best, p.side) - U.winFor(mine, p.side) <= 4;
+      if (!best || !mine) throw new Error("no answer");
+      ok = U.winFor(best, p.side) - U.winFor(mine, p.side) <= 4;
     }
-  } catch (e) { ok = false; }
+  } catch (e) { problem = e && e.message === "timeout" ? "The engine is still loading, so that move could not be checked yet. Try it again in a moment." : "The engine could not check that move here. The answer this drill is looking for is the engine's first choice."; }
   if (!R || R.cur !== c) return;
-  c.busy = false; c.checked[uci] = 1;
+  c.busy = false;
+  // "Could not check" is not "wrong": nothing is counted and the move can be tried again.
+  if (problem) { c.tone = "mild"; c.msg = problem; return renderTrainer(); }
+  c.checked[uci] = 1;
   if (ok) return acceptMove(c, uci, true);
   rejectMove(c, uci);
 }
@@ -859,7 +919,7 @@ function answerSafe(choice) {
   const c = R.cur, p = c.p, ok = choice === p.answer;
   c.solved = true; c.ok = ok; c.step = 1; c.tone = ok ? "good" : "bad";
   c.pos = applyMove(parsePlacement(p.placement), p.mv); c.last = uciSquares(p.mv);
-  c.msg = p.answer === "blunder" ? (ok ? "Right. This move loses." : "No. This move loses.") : (ok ? "Right. The move is sound." : "No. This move is sound.");
+  c.msg = (ok ? "Right. " : "No. ") + (p.answer === "blunder" ? "This move is a blunder." : "This move is sound.");
   record(p, ok); R.queue.shift();
   renderTrainer();
 }
@@ -877,6 +937,7 @@ function answerVision(count) {
 /* ---------- today: the daily workout ---------- */
 const DOW = ["S", "M", "T", "W", "T", "F", "S"];
 function renderToday() {
+  updateDueCount(); // a tab left open overnight: what is due is counted for the day it is looked at
   const el = $("#view-today"), day = dayNow(), pl = todayPlan(), st = Gym.streak(G, day), lv = Gym.level(G.xp), d = G.days[day] || { xp: 0, n: 0 };
   const left = pl.blocks.filter(b => !b.done && !b.manual).reduce((a, b) => a + b.minutes, 0);
   let first = true, n = 0;
@@ -885,6 +946,7 @@ function renderToday() {
     '<div class="stat"><span class="label">Level ' + lv.level + " · " + lv.title + '</span><span class="v">' + G.xp + '<small> XP</small></span><div class="progress"><i style="width:' + Math.round(100 * lv.into / lv.span) + '%"></i></div><span class="d">' + (lv.span - lv.into) + " XP to level " + (lv.level + 1) + "</span></div>" +
     '<div class="stat"><span class="label">Today</span><span class="v">' + d.xp + '<small> XP</small></span><span class="d">' + d.n + (d.n === 1 ? " answer" : " answers") + "</span></div>" +
     '<div class="stat"><span class="label">Last 7 days</span><div class="week">' + Gym.lastDays(G, day, 7).map(x => '<span><i class="' + (x.active ? "on" : "") + (x.today ? " now" : "") + '" title="' + x.key + ": " + x.xp + ' XP"></i>' + DOW[x.dow] + "</span>").join("") + "</div></div></div></div>";
+  if (Pack.failed && !PACK.puzzles.length) h += '<p class="notice err">The built-in puzzles did not load, so today\'s list is shorter than usual. <button class="linkish" id="pack-retry">Try again</button></p>';
   h += '<div class="block"><div class="head-row"><h2>Today\'s workout</h2><span class="muted">' + (pl.complete ? "Done for today" : pl.done + " of " + pl.total + " done · about " + left + " min left") + '</span></div><ol class="workout">' + pl.blocks.map(b => {
     const primary = !b.done && !b.manual && first;
     if (primary) first = false;
@@ -926,11 +988,26 @@ const other = c => c === "w" ? "b" : "w";
 const pause = ms => new Promise(r => setTimeout(r, ms));
 let Play = null;
 const Setup = { lv: 0, color: "w" };
+/* A game is live until it is over or replaced. Everything that waits for the engine checks this before it touches the game again. */
+const live = me => Play === me && me.status !== "over";
+/* Walking away from a game that is still running. An endgame try that was started counts as a try: otherwise
+ * "three clean ones in a row" could be reached by leaving the games that went wrong. */
+function playLeave() {
+  const me = Play;
+  Play = null;
+  if (!me || me.status === "over" || me.mode !== "endgame" || !(me.mine >= 1 || me.hints > 0)) return;
+  me.status = "over";
+  Gym.recordEndgame(G, me.eg.id, false, false, me.mine);
+  saveGym();
+}
 function playStart(o) {
   const lv = Gym.LEVELS[(o.lv || 1) - 1], ch = U.board(o.fen || START_FEN);
   if (!ch || ch.game_over()) return;
+  playLeave();
+  const mode = o.mode || "spar";
   const me = Play = Object.assign({ mode: "spar", color: "w" }, o, { lv: lv, ch: ch, start: ch.fen(), moves: [], sel: null, last: null, hint: null, status: "boot", msg: "", stop: null, promo: null, over: null,
-    stops: 0, found: 0, kept: 0, hints: 0, gifts: 0, punished: 0, gift: false, mine: 0, beforeP: null, mat0: U.balance(ch, o.color || "w"), cp0: null, depth: lv.depth, xp: 0, bonus: 0 });
+    stops: 0, found: 0, kept: 0, hints: 0, gifts: 0, punished: 0, gift: false, mine: 0, beforeP: null, mat0: U.balance(ch, o.color || "w"), cp0: null, depth: lv.depth, xp: 0, bonus: 0,
+    block: mode === "free" ? null : openBlock(mode) });
   if (currentView() === "play") { renderPlay(); window.scrollTo(0, 0); } else go("play");
   liveEngine().then(eng => {
     if (Play !== me) return;
@@ -969,7 +1046,7 @@ async function userMove(uci) {
     before = await me.beforeP;
     if (!end) after = await Live.engine.analyse(ch.fen(), me.depth, me.lv.lines);
   } catch (e) { after = []; }
-  if (Play !== me) return;
+  if (!live(me)) return;
   if (end) {
     // A draw the player walked into from a winning position is the costliest slip of all: stop for it too.
     if (end.type !== "checkmate" && before && U.winFor(before, me.color) >= 85) return playStop(me, { fen0: fen0, uci: uci, label: label, before: before, drawType: end.type });
@@ -984,7 +1061,7 @@ async function userMove(uci) {
         b2 = (await Live.engine.analyse(fen0, me.depth + 4, 1))[0] || before;
         a2 = (await Live.engine.analyse(ch.fen(), me.depth + 4, 1))[0] || after[0];
       } catch (e) { /* keep the first reading */ }
-      if (Play !== me) return;
+      if (!live(me)) return;
       j = Gym.judge(b2, a2, uci, me.color);
       if (j.stop) return playStop(me, { fen0: fen0, uci: uci, label: label, before: b2, after: a2, j: j });
     }
@@ -999,35 +1076,70 @@ function playStop(me, s) {
   s.x = s.drawType || eg ? null : safely(() => Gym.explain(s.fen0, s.uci, s.before, s.after, S, me.gift), null);
   // Two ways to learn from it: play the opponent's punishing reply yourself, or (when the slip was a missed chance) find the move that was there.
   s.phase = s.drawType || eg || !s.x ? "told" : s.x.missed ? "find" : "refute";
-  s.tries = 0; s.solved = false; s.shown = false; s.hint = null; s.reveal = null; s.msg = "";
+  s.tries = 0; s.solved = false; s.shown = false; s.hinted = false; s.asked = false; s.busy = false; s.hint = null; s.reveal = null; s.msg = "";
   if (s.phase === "find") undoReal(me);
   else s.undo = true;
   me.stop = s; me.status = "stop"; me.sel = null;
   renderPlay();
 }
-function stopTry(uci) {
-  const me = Play, s = me.stop, want = s.phase === "refute" ? s.after.pv[0] : s.before.pv[0];
-  let ok = uci === want;
-  if (!ok && s.phase === "refute") { const m = U.findMove(me.ch, uci); if (m) { U.push(me.ch, m); ok = me.ch.in_checkmate(); me.ch.undo(); } }
+async function stopTry(uci) {
+  const me = Play, s = me.stop, ch = me.ch, refute = s.phase === "refute", ref = refute ? s.after : s.before, want = ref.pv[0];
+  if (s.busy) return;
   me.sel = null;
+  let ok = uci === want, unsure = false;
+  if (!ok) {
+    // The engine's first choice is not the only right answer: any checkmate is, and so is a move the engine rates as highly.
+    const m = U.findMove(ch, uci);
+    if (!m) return renderPlay();
+    U.push(ch, m);
+    const mate = ch.in_checkmate(), ended = ch.game_over(), fen = ch.fen();
+    ch.undo();
+    if (mate) ok = true;
+    else if (!ended) {
+      s.busy = true; s.msg = "Checking that move..."; renderPlay();
+      try {
+        // Searched as deep as the reading it is compared with: a shallower look is too noisy to call a capture worse.
+        const side = ch.turn(), ev = (await Live.engine.analyse(fen, me.depth + 4, 1))[0];
+        // "As good" is measured against what the stopped move threw away: two captures of the same free queen
+        // can sit a few points apart from one search to the next, a move that lets it go sits far below both.
+        if (ev) ok = U.winFor(ref, side) - U.winFor(ev, side) <= Math.max(4, Math.min(8, s.j.loss / 4)); else unsure = true;
+      } catch (e) { unsure = true; }
+      if (!live(me) || me.stop !== s) return;
+      s.busy = false;
+    }
+  }
   if (!ok) {
     s.tries++;
-    s.msg = s.phase === "refute" ? "Not that one. Go through the checks and captures first." : "That is not it. Something here wins material or mates.";
-    if (s.tries >= 2) s.hint = sqIndex(want.slice(0, 2));
+    s.msg = unsure ? "The engine had a different move in mind. Try another one." : refute ? "Not that one. Go through the checks and captures first." : "That is not it. Something here wins material or mates.";
+    if (s.tries >= 2) { s.hint = sqIndex(want.slice(0, 2)); if (!refute) s.hinted = true; }
     return renderPlay();
   }
-  s.solved = true; s.hint = null; me.found++;
-  if (s.phase === "refute") { s.reveal = uci; s.msg = "That is the move you allowed."; return renderPlay(); }
+  s.solved = true; s.hint = null;
+  if (!s.asked) me.found++;
+  if (refute) {
+    s.reveal = uci;
+    s.msg = uci === want ? "That is the move you allowed." : "That punishes it just as well. The engine's first choice was " + U.sanList(ch.fen(), [want], 1)[0] + ".";
+    return renderPlay();
+  }
   // The better move is played for real and the game goes on.
   me.stop = null; me.status = "you"; me.beforeP = Promise.resolve(s.before); me.msg = "";
   userMove(uci);
 }
 function stopShow() {
   const me = Play, s = me.stop;
-  s.shown = true; s.hint = null; me.sel = null;
-  if (s.phase === "refute") s.reveal = s.after.pv[0];
-  else s.hint = sqIndex(s.before.pv[0].slice(0, 2));
+  if (s.busy) return;
+  s.asked = true; s.msg = ""; me.sel = null;
+  if (s.phase === "refute") { s.shown = true; s.hint = null; s.reveal = s.after.pv[0]; }
+  // Finding the better move: first only the piece, with the board still live; asked again, the move itself.
+  else if (!s.hinted) { s.hinted = true; s.hint = sqIndex(s.before.pv[0].slice(0, 2)); }
+  else { s.shown = true; s.hint = null; s.reveal = s.before.pv[0]; }
   renderPlay();
+}
+/* The better move was shown: play it for real and go on. */
+function stopPlayBest() {
+  const me = Play, s = me.stop;
+  me.stop = null; me.status = "you"; me.beforeP = Promise.resolve(s.before); me.msg = "";
+  userMove(s.before.pv[0]);
 }
 function playTakeBack() {
   const me = Play, s = me.stop;
@@ -1058,7 +1170,7 @@ async function botTurn(me, lines) {
   const ch = me.ch, bot = other(me.color);
   me.status = "bot"; me.msg = ""; renderPlay();
   try { if (!lines) lines = await Live.engine.analyse(ch.fen(), me.depth, me.lv.lines); } catch (e) { lines = []; }
-  if (Play !== me) return;
+  if (!live(me)) return;
   const goal = goalReached(me, lines);
   if (goal) return playOver(me, goal);
   let uci = Gym.botMove(lines, me.lv, Math.random, bot);
@@ -1068,7 +1180,7 @@ async function botTurn(me, lines) {
   me.gift = !!chosen && U.cpFor(lines[0], bot) - U.cpFor(chosen, bot) >= 200 && U.winFor(lines[0], bot) - U.winFor(chosen, bot) >= 15;
   if (me.gift) me.gifts++;
   await pause(350);
-  if (Play !== me) return;
+  if (!live(me)) return;
   applyReal(me, uci, false);
   const end = Gym.gameEnd(ch);
   if (end) return playOver(me, end);
@@ -1076,26 +1188,28 @@ async function botTurn(me, lines) {
   renderPlay();
 }
 function playOver(me, end) {
-  const day = dayNow(), eg = me.eg, clean = me.stops === 0 && me.hints === 0;
-  const won = end.type === "goal" || (end.type === "checkmate" && end.winner === me.color), draw = !won && end.type !== "checkmate" && end.type !== "resign";
-  me.status = "over"; me.over = end; me.sel = null; me.stop = null; me.won = won; me.draw = draw;
+  if (me.status === "over") return;
+  const day = dayNow(), eg = me.eg, clean = me.stops === 0 && me.hints === 0, quit = end.type === "resign";
+  const won = end.type === "goal" || (end.type === "checkmate" && end.winner === me.color), draw = !won && end.type !== "checkmate" && !quit;
+  me.status = "over"; me.over = end; me.sel = null; me.stop = null; me.promo = null; me.hint = null; me.won = won; me.draw = draw;
+  // Giving up is not finishing: it never ticks the workout block, it earns nothing before the third move,
+  // and a game given up before it began leaves no trace at all.
   if (me.mode === "endgame") {
     me.ok = eg.goal === "draw" ? won || draw : won;
-    Gym.recordEndgame(G, eg.id, me.ok, clean, me.mine);
-    me.xp = Gym.logAttempt(G, day, "endgame", me.ok, me.ok ? (clean ? 45 : 30) : 10);
-    me.bonus = blockDone("endgame");
+    if (!quit || me.mine >= 1 || me.hints > 0) Gym.recordEndgame(G, eg.id, me.ok, clean, me.mine);
+    if (!quit || me.mine >= 3) me.xp = Gym.logAttempt(G, day, "endgame", me.ok, me.ok ? (clean ? 45 : 30) : 10);
+    if (!quit) me.bonus = blockDone(me.block);
   } else if (me.mode === "convert") {
-    const rec = G.convert[me.spot.id] || (G.convert[me.spot.id] = { tries: 0, won: 0 });
-    rec.tries++; if (won) rec.won++;
     me.ok = won;
-    me.xp = Gym.logAttempt(G, day, "convert", won, won ? 50 : 10);
-    me.bonus = blockDone("convert");
-  } else if (me.mine >= 8 || end.type !== "resign") {
+    if (!quit || me.mine >= 1) { const rec = G.convert[me.spot.id] || (G.convert[me.spot.id] = { tries: 0, won: 0 }); rec.tries++; if (won) rec.won++; }
+    if (!quit || me.mine >= 3) me.xp = Gym.logAttempt(G, day, "convert", won, won ? 50 : 10);
+    if (!quit) me.bonus = blockDone(me.block);
+  } else if (me.mine >= 8 || !quit) {
     me.ok = won;
     me.xp = Gym.logAttempt(G, day, "spar", won, won ? 60 : draw ? 35 : 20);
     if (me.mode === "spar") {
-      G.spar.push({ d: day, lv: me.lv.id, c: me.color, r: won ? "win" : draw ? "draw" : "loss", n: me.mine, stops: me.stops, found: me.found });
-      me.bonus = blockDone("spar");
+      G.spar.push({ d: day, t: Date.now(), lv: me.lv.id, c: me.color, r: won ? "win" : draw ? "draw" : "loss", n: me.mine, stops: me.stops, found: me.found });
+      me.bonus = blockDone(me.block);
     }
   }
   saveGym();
@@ -1128,8 +1242,10 @@ async function playHint() {
 }
 function playClick(i) {
   const me = Play, s = me.stop, ch = me.ch;
-  const solving = me.status === "stop" && !s.solved && !s.shown && (s.phase === "refute" || s.phase === "find");
-  if (!(me.status === "you" && !me.promo) && !solving) return;
+  const solving = me.status === "stop" && !s.solved && !s.shown && !s.busy && (s.phase === "refute" || s.phase === "find");
+  if (me.status !== "you" && !solving) return;
+  // A click on the board while the promotion choice is open withdraws that move.
+  if (me.promo) me.promo = null;
   const piece = U.grid(ch)[i], mine = piece && piece.color === ch.turn();
   if (me.sel != null && me.sel !== i && !mine) {
     const base = sqName(me.sel) + sqName(i), cands = U.legal(ch).map(U.uciOf).filter(u => u.slice(0, 4) === base);
@@ -1183,13 +1299,16 @@ function stopCard(me) {
   if (s.phase === "refute") {
     h += open ? "<p>Before you take it back: your opponent has a strong reply. <strong>Play it for them on the board.</strong></p>"
       : "<p>" + esc(s.x.text) + '</p><p class="muted"><strong>Habit:</strong> ' + esc(s.x.habit) + "</p>";
+  } else if (s.shown) {
+    h += "<p>" + esc(s.x.text) + '</p><p class="muted"><strong>Habit:</strong> ' + esc(s.x.habit) + "</p>";
   } else {
-    h += "<p>You had a much stronger move. The position is back as it was: <strong>find it.</strong></p>" + (s.shown ? '<p class="muted">The highlighted piece is the one to move.</p>' : "");
+    h += "<p>You had a much stronger move. The position is back as it was: <strong>find it.</strong></p>" + (s.hinted ? '<p class="muted">The highlighted piece is the one to move.</p>' : "");
   }
-  if (s.msg) h += '<p class="feedback c-' + (s.solved ? "good" : "bad") + '" role="status">' + esc(s.msg) + "</p>";
+  if (s.msg) h += '<p class="feedback' + (s.busy ? "" : " c-" + (s.solved ? "good" : "bad")) + '" role="status">' + esc(s.msg) + "</p>";
   h += '<div class="btns">';
   if (s.phase === "refute" && !open) h += '<button class="btn primary" id="p-takeback">Take it back</button><button class="btn" id="p-playon">Play on anyway</button>';
-  else h += '<button class="btn" id="p-show"' + (s.shown ? " disabled" : "") + ">" + (s.phase === "refute" ? "Show me" : "Show which piece") + '</button><button class="btn" id="p-playon">' + (s.phase === "refute" ? "Skip: play on anyway" : "Keep my move") + "</button>";
+  else if (s.phase === "find" && s.shown) h += '<button class="btn primary" id="p-best">Play ' + esc(s.x.best_san || "it") + '</button><button class="btn" id="p-playon">Keep my move</button>';
+  else h += '<button class="btn" id="p-show"' + (s.busy ? " disabled" : "") + ">" + (s.phase === "refute" ? "Show me" : s.hinted ? "Show the move" : "Show which piece") + '</button><button class="btn" id="p-playon"' + (s.busy ? " disabled" : "") + ">" + (s.phase === "refute" ? "Skip: play on anyway" : "Keep my move") + "</button>";
   return h + "</div></div>";
 }
 function overCard(me) {
@@ -1212,9 +1331,9 @@ function renderPlay() {
   const el = $("#view-play");
   if (!Play) return renderPlayHub(el);
   const me = Play, ch = me.ch, s = me.stop;
-  let pos = parsePlacement(ch.fen().split(" ")[0]), last = me.last, hint = me.hint, canMove = me.status === "you" && !me.promo;
+  let pos = parsePlacement(ch.fen().split(" ")[0]), last = me.last, hint = me.hint, canMove = me.status === "you";
   if (s && s.reveal) { pos = applyMove(pos, s.reveal); last = uciSquares(s.reveal); }
-  if (me.status === "stop" && !s.solved && !s.shown && (s.phase === "refute" || s.phase === "find")) canMove = true;
+  if (me.status === "stop" && !s.solved && !s.shown && !s.busy && (s.phase === "refute" || s.phase === "find")) canMove = true;
   if (s && s.hint != null) hint = s.hint;
   let targets = null;
   if (canMove && me.sel != null) { const from = sqName(me.sel); targets = new Set(U.legal(ch).map(U.uciOf).filter(u => u.slice(0, 2) === from).map(u => sqIndex(u.slice(2, 4)))); }
@@ -1224,7 +1343,7 @@ function renderPlay() {
     '<div class="panel">';
   // On a phone the panel sits under the board: what needs an answer comes first, the description of the game last.
   if (status) h += '<p class="feedback' + (me.status === "error" ? " c-bad" : "") + '" role="status" id="p-status">' + esc(status) + "</p>";
-  if (me.promo) h += '<div class="card"><p>Promote to:</p><div class="btns">' + [["q", "Queen"], ["r", "Rook"], ["b", "Bishop"], ["n", "Knight"]].map(x => '<button class="btn" data-promo="' + x[0] + '">' + x[1] + "</button>").join("") + "</div></div>";
+  if (me.promo) h += '<div class="card"><p>Promote to:</p><div class="btns">' + [["q", "Queen"], ["r", "Rook"], ["b", "Bishop"], ["n", "Knight"]].map(x => '<button class="btn" data-promo="' + x[0] + '">' + x[1] + "</button>").join("") + '<button class="btn" id="p-promo-x">Cancel</button></div></div>';
   if (me.status === "stop") h += stopCard(me);
   if (me.status === "over") h += overCard(me);
   if (me.status === "you" || me.status === "bot" || me.status === "judge") h += '<div class="btns"><button class="btn" id="p-hint"' + (me.status === "you" ? "" : " disabled") + '>Hint</button><button class="btn" id="p-resign">' + (me.mode === "endgame" || me.mode === "convert" ? "Give up" : "Resign") + "</button></div>";
@@ -1314,6 +1433,7 @@ $("#view-trainer").addEventListener("click", e => {
   // Not "data-theme": the Claude viewer sets that attribute on the page root for dark mode.
   const th = t.closest(".chip[data-filter]"); if (th) { T.theme = th.dataset.filter; startRun("deck", { count: R.o.count }); return renderTrainer(); }
   if (t.closest("#redo")) { startRun("deck", { all: true }); return renderTrainer(); }
+  if (t.closest("#pack-retry")) return;
   const c = R.cur;
   if (!c) return;
   if (t.closest("#next")) { loadItem(); renderTrainer(); return boardIntoView("#tboard"); }
@@ -1347,19 +1467,22 @@ $("#view-play").addEventListener("click", e => {
   const spot = t.closest("[data-spot]"); if (spot) return startConvert(X.convert[+spot.dataset.spot]);
   const me = Play;
   if (!me) return;
-  if (t.closest("#play-back")) { Play = null; renderPlay(); return window.scrollTo(0, 0); }
+  if (t.closest("#play-back")) { playLeave(); renderPlay(); return window.scrollTo(0, 0); }
   if (t.closest("#p-again")) return playAgain();
   if (t.closest("#p-resign")) return playOver(me, { type: "resign" });
   if (t.closest("#p-hint")) return playHint();
   if (t.closest("#p-takeback")) return playTakeBack();
   if (t.closest("#p-playon")) return playOn();
   if (t.closest("#p-show")) return stopShow();
+  if (t.closest("#p-best")) return stopPlayBest();
+  if (t.closest("#p-promo-x")) { me.promo = null; return renderPlay(); }
   const pr = t.closest("[data-promo]"); if (pr && me.promo && me.status === "you") return userMove(me.promo + pr.dataset.promo);
   const sq = t.closest("#pboard .sq"); if (sq) return playClick(+sq.dataset.i);
 });
 document.addEventListener("click", e => {
   const t = e.target;
   const b = t.closest("[data-block]"); if (b) return startBlock(b.dataset.block);
+  if (t.closest("#pack-retry")) return loadPack().then(() => { if (R && !R.total) startRun(R.key, R.o); show(currentView()); });
   const rg = t.closest("[data-run-go]"); if (rg) { startRun(rg.dataset.runGo, {}); return go("trainer"); }
   const og = t.closest("[data-open-game]");
   if (og) { const i = D.games.findIndex(g => g.id === og.dataset.openGame); if (i >= 0) { review = null; location.hash = "games"; openGame(i); } return; }
@@ -1381,17 +1504,48 @@ const Store = {
     if (this.db) this.write(() => this.db.doc("games/" + id).delete());
   },
   saveSettings(c) { lsSet(LS.settings, c); if (this.db) this.write(() => this.db.doc("state/settings").set(plain(c))); },
-  saveSrs(v) {
+  // Both training documents are shared by every device on the account, and a tab can stay open for days:
+  // each write first folds in what the account holds now, so a stale tab cannot wipe newer progress.
+  saveSrs() {
     if (!this.db) return;
     clearTimeout(this.srsTimer);
-    this.srsTimer = setTimeout(() => this.write(() => this.db.doc("state/srs").set({ items: plain(v) })), 1500);
+    this.srsTimer = setTimeout(() => this.write(async () => {
+      try {
+        const cur = await this.db.doc("state/srs").get();
+        if (cur.exists && mergeSrs((cur.data() || {}).items)) { lsSet(SRS_KEY, srs); updateDueCount(); }
+      } catch (e) { /* unreachable just now: write what this tab has */ }
+      return this.db.doc("state/srs").set({ items: plain(srs) });
+    }), 1500);
   },
-  saveGym(v) {
+  saveGym() {
     if (!this.db) return;
     clearTimeout(this.gymTimer);
-    this.gymTimer = setTimeout(() => this.write(() => this.db.doc("state/gym").set(plain(v))), 2000);
+    this.gymTimer = setTimeout(() => this.write(async () => {
+      await this.pullGym();
+      return this.db.doc("state/gym").set(plain(G));
+    }), 2000);
+  },
+  /* The account's copy of the training state, folded into this tab's. */
+  async pullGym() {
+    if (!this.db) return;
+    try {
+      const cur = await this.db.doc("state/gym").get();
+      if (!cur.exists || !adoptGym(cur.data())) return;
+      lsSet(LS.gym, G); gymSeen = lsRaw(LS.gym);
+      renderBadge();
+      if (currentView() === "today") renderToday();
+    } catch (e) { /* unreachable just now: this tab's copy stands */ }
   }
 };
+/* Another tab or device may have trained in the meantime, or the day may have changed: catch up when this tab is looked at again. */
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible" || !App.cfg) return;
+  const raw = lsRaw(LS.gym);
+  if (raw && raw !== gymSeen) { adoptGym(safely(() => JSON.parse(raw), null)); gymSeen = raw; }
+  Store.pullGym();
+  updateDueCount(); renderBadge();
+  if (currentView() === "today") renderToday();
+});
 function currentPhase(cfg) {
   const week = Math.max(1, Math.floor((Date.now() - new Date(cfg.start_date + "T00:00:00Z")) / (7 * 864e5)) + 1);
   const i = B.plan.phases.findIndex(ph => week <= ph.weeks[1]);
@@ -1407,11 +1561,7 @@ const App = {
     if (!(B.sample && Object.keys(local).length)) (B.games_full || []).forEach(g => { this.games[g.id] = g; });
     Object.keys(local).forEach(id => { this.games[id] = local[id]; });
     this.rebuild();
-    // The built-in tactics pack is a file of its own; everything works without it, the pack drills just stay hidden.
-    fetch("data/pack.json").then(r => r.ok ? r.json() : []).then(recs => {
-      PACK = Gym.splitPack(recs);
-      if (!R && !Play) show(currentView());
-    })["catch"](() => {});
+    loadPack().then(() => { if (!R && !Play) show(currentView()); });
     this.connect().then(() => { this.upgrade(); if (!inClaude() && (this.cfg["import"] || {}).auto) importGames(true); });
   },
   /* Games analysed by an older version of the app get the new drills: re-run them quietly. */
@@ -1450,14 +1600,13 @@ const App = {
         if (st.exists) { this.cfg = Object.assign({}, B.cfg, st.data()); lsSet(LS.settings, this.cfg); }
         else if (localStorage.getItem(LS.settings)) db.doc("state/settings").set(plain(this.cfg)).catch(() => {});
         if (sr.exists) {
-          const items = (sr.data() || {}).items || {};
-          Object.keys(items).forEach(id => { if (!srs[id] || (items[id].seen || 0) > (srs[id].seen || 0)) srs[id] = items[id]; });
-          try { localStorage.setItem(SRS_KEY, JSON.stringify(srs)); } catch (e) { /* fine */ }
+          mergeSrs((sr.data() || {}).items);
+          lsSet(SRS_KEY, srs);
         }
-        // Training progress: whichever copy was written last wins, the other device catches up.
-        const remoteGym = gy.exists ? Gym.normalise(gy.data()) : null;
-        if (remoteGym && (remoteGym.updated || 0) > (G.updated || 0)) { G = remoteGym; lsSet(LS.gym, G); }
-        else if (G.updated) db.doc("state/gym").set(plain(G))["catch"](() => {});
+        // Training progress: the two copies are merged, so neither device loses what the other recorded.
+        const hadGym = !!G.updated;
+        if (gy.exists) { adoptGym(gy.data()); lsSet(LS.gym, G); gymSeen = lsRaw(LS.gym); }
+        if (hadGym) db.doc("state/gym").set(plain(G))["catch"](() => {});
         Store.db = db;
       } catch (e) { /* the account store is unreachable: carry on with this browser's copy */ }
     }
@@ -1548,7 +1697,9 @@ async function importGames(quiet) {
       const res = await fetch(Gym.lichessUrl(src.user, n), { headers: { Accept: "application/x-chess-pgn" } });
       if (res.status === 404) throw { nouser: true };
       if (!res.ok) throw new Error("status " + res.status);
-      pgn = await res.text(); count = (pgn.match(/\[Event /g) || []).length;
+      pgn = await res.text();
+      // Count what is new, so that "nothing new" can be said when that is the case.
+      count = safely(() => Core.readGames(pgn).filter(pg => { const id = Core.gameId(pg); return !known[id] && !Add.items.some(it => it.id === id); }).length, 0);
     } else {
       const res = await fetch(Gym.chesscomArchivesUrl(src.user));
       if (res.status === 404) throw { nouser: true };
@@ -1559,7 +1710,7 @@ async function importGames(quiet) {
         const r = await fetch(u);
         if (r.ok) months.push(await r.json());
         pick = Gym.chesscomPick(months, n, known);
-        if (pick.count >= n) break;
+        if (pick.full) break;
       }
       pgn = pick.pgn; count = pick.count;
     }

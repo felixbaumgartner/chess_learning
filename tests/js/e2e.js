@@ -80,7 +80,7 @@ const sq = x => (8 - +x[1]) * 8 + (x.charCodeAt(0) - 97);
   check(/wants to play/.test(await text("#view-trainer .panel .card")), "safe or blunder shows the move as an arrow: " + (await text("#view-trainer .panel h3")));
   await shot("app-safe");
   await page.click("[data-safe=blunder]");
-  check(/^(Right|No)\. This move (loses|is sound)\.$/.test(await text("#view-trainer .feedback")), "the verdict follows: " + await text("#view-trainer .feedback") + " " + (await text("#view-trainer .panel .card:nth-of-type(2)")).slice(0, 80));
+  check(/^(Right|No)\. This move (is a blunder|is sound)\.$/.test(await text("#view-trainer .feedback")), "the verdict follows: " + await text("#view-trainer .feedback") + " " + (await text("#view-trainer .panel .card:nth-of-type(2)")).slice(0, 80));
   await page.click("#run-back");
 
   // A puzzle from the tactics pack, solved on the board. The shown position identifies the record.
@@ -244,8 +244,11 @@ const sq = x => (8 - +x[1]) * 8 + (x.charCodeAt(0) - 97);
   const kings = (await placement("#pboard")).replace(/[^KkR]/g, "").split("").sort().join("");
   check(kings === "KRRk" && /Checkmate the king/.test(await text("#view-play .panel .card")), "two-rook mate starts from a fresh position");
   await page.click("#p-resign");
-  check(/0 of 3/.test(await text("#over-card")), "giving up does not count towards learning it: " + (await text("#over-card")).slice(0, 100));
+  const gaveUp = await text("#over-card");
+  check(/You stopped this game/.test(gaveUp) && !/XP/.test(gaveUp) && !/[1-3] of 3/.test(gaveUp), "giving up before a move earns nothing and does not count towards learning it: " + gaveUp.slice(0, 100));
   await page.click("#play-back");
+  const krrkCard = await page.locator("#view-play .card", { has: page.locator("[data-eg=krrk]") }).first().textContent();
+  check(/win it/.test(krrkCard) && !/of 3 clean/.test(krrkCard), "and the ending is still listed as not tried: " + krrkCard.replace(/\s+/g, " ").slice(0, 60));
 
   // Rating typed in by hand drives the goal bar.
   await page.click("#tab-add"); await page.waitForSelector("#set-now", { timeout: 5000 });

@@ -129,7 +129,8 @@ games against itself, looks at each position for a move a club player might choo
 clear reply, and checks every candidate again at a higher depth before keeping it. So each puzzle starts from a
 realistic mistake, and the explanation comes from the same board facts the game review uses. The same run
 collects moves that look risky but are sound, which is what "safe or blunder?" mixes in so that the answer is
-not always "blunder".
+not always "blunder". Each record's id is derived from its position and answer, so a re-mined pack never hands
+an old puzzle's review history to a different puzzle.
 
 The trainer rating is this app's own scale. It only decides how hard your next puzzles are, and is not a
 prediction of your chess.com rating.
@@ -152,12 +153,18 @@ node tests/js/test_gym.js
 node tests/js/e2e.js
 ```
 
+```bash
+node tests/js/e2e_play.js
+```
+
 The analysis exists twice with the same rules: in Python (`chesscoach/`, used by the command line) and in
 JavaScript (`docs/app/core.js`, used by the app). Both test suites contain small positions where the correct
 diagnosis is known. The training logic (drills, daily plan, sparring bot, safety net, endgames) is in
 `docs/app/gym.js`, tested by `tests/js/test_gym.js`, which also re-checks a sample of the shipped pack against
-the engine. `tests/js/e2e.js` drives the whole app in headless Chromium (needs Playwright). The code map is at
-the end of `CLAUDE.md`.
+the engine. `tests/js/e2e.js` drives the whole app in headless Chromium (needs Playwright), and
+`tests/js/e2e_play.js` does the same for the places where a wrong answer or a lost tick would hurt most: the
+safety net, games that are given up or left, the workout's bookkeeping, and two devices on one account. The
+code map is at the end of `CLAUDE.md`.
 
 The engine in `docs/engine/` is Stockfish.js 17.1, distributed under the GPLv3 (see `docs/engine/README.md`).
 chess.js in `docs/app/` is BSD-licensed.

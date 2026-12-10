@@ -133,16 +133,98 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
     ["vision", "deck", "safe", "pack", "spar"].forEach(k => Gym.completeBlock(G, "2026-12-09", k, 10));
     const after = Gym.dailyPlan(base);
     assert(after.complete && after.done === 5 && !after.blocks[5].done);
-    assert.strictEqual(Gym.dailyPlan({ ...base, packThemes: {} }).blocks.some(b => b.key === "pack"), false, "no pack, no pack block");
+    assert.strictEqual(Gym.dailyPlan({ ...base, day: "2026-12-10", packThemes: {} }).blocks.some(b => b.key === "pack"), false, "no pack, no pack block");
+  });
+
+  await test("daily workout: a finished block stays ticked, an empty one is left out, rotations move on", async () => {
+    const themes = { hanging: 50, mate1: 40, fork: 30 }, keys = pl => pl.blocks.map(b => b.key + (b.done ? "*" : "")).join(" ");
+    const ctx = (G, day, o) => Object.assign({ day, hasGames: true, due: 0, counts: { punish: 0, leaks: 0, convert: 0 }, focus: [], packThemes: themes, G, endgame: Gym.nextEndgame(G, day) }, o || {});
+    // The run that clears the last due position must still find its block ticked afterwards.
+    let G = Gym.newState();
+    assert.strictEqual(keys(Gym.dailyPlan(ctx(G, "2026-12-09", { due: 7 }))), "vision deck safe pack spar play");
+    Gym.completeBlock(G, "2026-12-09", "deck", 30);
+    assert.strictEqual(keys(Gym.dailyPlan(ctx(G, "2026-12-09", { due: 0 }))), "vision deck* safe pack spar play");
+    // Sunday: the one open won position is won. The block stays, it is not swapped for sparring.
+    G = Gym.newState();
+    assert.strictEqual(keys(Gym.dailyPlan(ctx(G, "2026-12-13", { counts: { convert: 1 } }))), "vision safe pack convert play");
+    Gym.completeBlock(G, "2026-12-13", "convert", 40);
+    assert.strictEqual(keys(Gym.dailyPlan(ctx(G, "2026-12-13", { counts: { convert: 0 } }))), "vision safe pack convert* play");
+    // Tuesday without games: sparring is done, then games arrive. The finished workout stays finished.
+    G = Gym.newState();
+    ["vision", "safe", "pack", "spar"].forEach(k => Gym.completeBlock(G, "2026-12-08", k, 10));
+    assert(Gym.dailyPlan(ctx(G, "2026-12-08")).complete);
+    const later = Gym.dailyPlan(ctx(G, "2026-12-08", { counts: { punish: 9 } }));
+    assert.strictEqual(keys(later), "vision* safe* pack* spar* play"); assert(later.complete);
+    // Nothing to run (no pack file, no games): the block is not offered.
+    G = Gym.newState();
+    assert.strictEqual(keys(Gym.dailyPlan(ctx(G, "2026-12-09", { hasGames: false, packThemes: {}, counts: { vision: 0, safe: 0 } }))), "spar play");
+    assert.strictEqual(keys(Gym.dailyPlan(ctx(G, "2026-12-09", { hasGames: false, packThemes: {}, counts: { vision: 12, safe: 0 } }))), "vision spar play");
+    // The tactics theme steps on each day the block was done, so no theme is tied to a weekday.
+    const seen = [];
+    for (let w = 0; w < 4; w++) {
+      const day = Gym.addDays("2026-12-08", 7 * w), pl = Gym.dailyPlan(ctx(G, day));
+      seen.push(pl.blocks.find(b => b.key === "pack").theme);
+      assert.deepStrictEqual(Gym.dailyPlan(ctx(G, day)), pl, "same plan all day");
+      Gym.completeBlock(G, day, "pack", 40);
+      assert.strictEqual(Gym.dailyPlan(ctx(G, day)).blocks.find(b => b.key === "pack").theme, pl.blocks.find(b => b.key === "pack").theme, "finishing it does not rename it");
+    }
+    assert.deepStrictEqual(seen, ["hanging", "mate1", "fork", "hanging"], "four Tuesdays, three themes in turn");
+    // All endings learned: they come round in turn, also for someone who only trains on Mondays.
+    G = Gym.newState();
+    Gym.ENDGAMES.forEach(e => { G.endgames[e.id] = { tries: 3, wins: 3, streak: 3, best: 9 }; });
+    const offered = {};
+    for (let w = 0; w < 7; w++) {
+      const day = Gym.addDays("2026-12-07", 7 * w), eg = Gym.dailyPlan(ctx(G, day)).blocks.find(b => b.key === "endgame");
+      assert(eg, "Monday has the endgame block");
+      offered[eg.id] = 1;
+      Gym.completeBlock(G, day, "endgame", 40);
+    }
+    assert.strictEqual(Object.keys(offered).length, Gym.ENDGAMES.length, "every ending is offered again: " + Object.keys(offered));
+    assert.strictEqual(Gym.blockDays(G, "endgame", "2026-12-14"), 1); assert.strictEqual(Gym.blockDays(G, "endgame", "2026-12-07"), 0);
+  });
+
+  await test("two copies of the training state merge without losing what either recorded", async () => {
+    // Monday on the laptop; Tuesday morning on the phone; Tuesday evening in the laptop tab that never reloaded.
+    const mon = Gym.newState();
+    for (let i = 0; i < 6; i++) Gym.logAttempt(mon, "2026-12-07", "vision", i < 5);
+    Gym.completeBlock(mon, "2026-12-07", "vision", 20); mon.updated = 1;
+    const phone = JSON.parse(JSON.stringify(mon));
+    for (let i = 0; i < 6; i++) Gym.logAttempt(phone, "2026-12-08", "vision", true);
+    Gym.completeBlock(phone, "2026-12-08", "vision", 20); Gym.completeBlock(phone, "2026-12-08", "play", 20);
+    phone.rating = 940; phone.rated = 3; phone.endgames.krk = { tries: 2, wins: 2, streak: 2, best: 11 }; phone.spar.push({ d: "2026-12-08", t: 5, lv: 1, c: "w", r: "win", n: 30, stops: 1, found: 1 }); phone.updated = 2;
+    const laptop = JSON.parse(JSON.stringify(mon));
+    Gym.completeBlock(laptop, "2026-12-08", "play", 20); laptop.updated = 3;
+    const m = Gym.merge(laptop, phone, "2026-12-08");
+    assert.deepStrictEqual(Object.keys(m.days["2026-12-08"].blocks).sort(), ["play", "vision"]);
+    assert.strictEqual(m.days["2026-12-08"].n, 6); assert.strictEqual(m.xp, phone.xp, "the stale tab's write costs nothing: " + m.xp + " vs " + phone.xp);
+    assert.strictEqual(m.rating, 940); assert.strictEqual(m.rated, 3); assert.strictEqual(m.endgames.krk.streak, 2); assert.strictEqual(m.spar.length, 1);
+    assert.strictEqual(m.skills.vision.n, 12); assert.strictEqual(m.updated, 3);
+    assert.deepStrictEqual(Gym.merge(phone, laptop, "2026-12-08"), Object.assign({}, m), "the order of the two copies does not matter");
+    assert.deepStrictEqual(Gym.merge(m, phone, "2026-12-08"), m, "merging again changes nothing");
+    assert.deepStrictEqual(Gym.merge(m, laptop, "2026-12-08"), m);
+    // Days only one device knows about add up; a copy merged with nothing is itself.
+    const a = Gym.newState(), b = Gym.newState();
+    Gym.addXp(a, "2026-12-01", 50); Gym.addXp(b, "2026-12-02", 30);
+    assert.strictEqual(Gym.merge(a, b, "2026-12-08").xp, 80);
+    assert.deepStrictEqual(Gym.merge(m, null, "2026-12-08"), m); assert.deepStrictEqual(Gym.merge(undefined, m, "2026-12-08"), m);
+    // A day that has aged out of one copy is not counted a second time when a stale copy still has it.
+    const old = Gym.newState(); Gym.addXp(old, "2025-01-01", 70); Gym.addXp(old, "2026-12-01", 10);
+    const cur = JSON.parse(JSON.stringify(old)); Gym.prune(cur, "2026-12-08"); Gym.addXp(cur, "2026-12-08", 5);
+    assert.strictEqual(Gym.merge(cur, old, "2026-12-08").xp, 85);
+    assert.strictEqual(Gym.merge(Gym.merge(cur, old, "2026-12-08"), old, "2026-12-08").xp, 85);
+    assert.strictEqual(laptop.days["2026-12-08"].blocks.vision, undefined, "the inputs are left alone");
   });
 
   await test("chess.com archive: newest standard games that are not known yet", async () => {
     const g = (n, end, extra) => Object.assign({ url: "https://www.chess.com/game/live/" + n, pgn: "[Event \"Live Chess\"]\n[Link \"https://www.chess.com/game/live/" + n + "\"]\n\n1. e4 e5 *", end_time: end, rules: "chess", time_class: "rapid" }, extra || {});
     const months = [{ games: [g(1, 100), g(2, 200), g(3, 300, { rules: "chess960" })] }, { games: [g(4, 400), g(5, 500), { url: "x", end_time: 600 }] }];
     const r = Gym.chesscomPick(months, 2, { "cc-5": 1 });
-    assert.strictEqual(r.count, 2); assert.strictEqual(r.skipped, 1); assert.strictEqual(r.total, 4);
-    const ids = Core.readGames(r.pgn).map(Core.gameId);
-    assert.deepStrictEqual(ids, ["cc-4", "cc-2"]);
+    assert.strictEqual(r.count, 1); assert.strictEqual(r.skipped, 1); assert.strictEqual(r.total, 4); assert.strictEqual(r.full, true);
+    assert.deepStrictEqual(Core.readGames(r.pgn).map(Core.gameId), ["cc-4"], "the newest two, less the one already here: never older games to make up the number");
+    assert.deepStrictEqual(Core.readGames(Gym.chesscomPick(months, 3, {}).pgn).map(Core.gameId), ["cc-5", "cc-4", "cc-2"]);
+    const none = Gym.chesscomPick(months, 2, { "cc-5": 1, "cc-4": 1 });
+    assert.strictEqual(none.count, 0); assert.strictEqual(none.pgn, ""); assert.strictEqual(none.full, true, "nothing new is an answer, not a reason to fetch older months");
+    assert.strictEqual(Gym.chesscomPick(months, 9, {}).full, false);
     assert.strictEqual(Gym.chesscomArchivesUrl(" MyName "), "https://api.chess.com/pub/player/myname/games/archives");
     assert(Gym.lichessUrl("Some One", 10).startsWith("https://lichess.org/api/games/user/Some%20One?max=10"));
     assert.strictEqual(Gym.chesscomPick([null, {}], 5, {}).count, 0);
@@ -282,10 +364,12 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
       assert(p.prompt.includes("just played") && p.explanation.includes("In the game you played"));
       assert(!b.errors.some(e => p.id === b.id + "-p" + e.ply && e["class"] !== "inaccuracy"), "no overlap with the mistake deck");
     }
-    assert(pun.some(p => p.explanation.includes("it wins")), "a concrete reason is given where the board shows one");
+    assert(pun.some(p => / it (takes|is) /.test(p.explanation)), "a concrete reason is given where the board shows one");
+    assert(!pun.some(p => p.explanation.includes("it wins")), "a capture is never said to win the piece: only a line knows that");
 
     const safe = Gym.safeFromGames([w]);
-    assert(safe.bad.length >= 2 && safe.good.length >= 5, safe.bad.length + " losing, " + safe.good.length + " sound");
+    assert(safe.bad.length >= 2 && safe.good.length >= 2, safe.bad.length + " losing, " + safe.good.length + " sound");
+    for (const x of safe.good) { const p = w.plies.find(q => "sf-" + w.id + "-" + q.ply === x.id), prev = w.plies[p.ply - 2], before = p.side === "w" ? prev.win : 100 - prev.win; assert(before >= 25 && before <= 80 && p["eval"][0] !== "#", x.label + " is from an open position"); }
     const bxf7 = safe.bad.find(x => x.label === "15.Bxf7+");
     assert(bxf7 && bxf7.who === "you" && bxf7.refutation.length >= 1 && bxf7.explanation.includes("15.Bxf7+"));
     assert(safe.bad.some(x => x.who === "opp"), "the opponent's losing moves are asked about too");
@@ -299,7 +383,7 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
     assert.notDeepStrictEqual(run1.map(x => x.id), run3.map(x => x.id));
     const cold = Gym.safeItems([], pack, 4, 1);
     assert(cold.length >= 2 && cold.every(x => x.src === "pack"), "works from the pack alone before the first game");
-    assert(cold.find(x => x.answer === "blunder").explanation.includes("loses."));
+    assert(cold.find(x => x.answer === "blunder").explanation.includes("is a blunder."));
 
     assert(Gym.visionPositions([w], pack).length >= 20);
     const spots = Gym.convertSpots([w]);
@@ -314,6 +398,95 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
     assert.strictEqual(th.total, w.threats.length);
     const ses = Gym.sessions([w]);
     assert.strictEqual(ses.timed, 1); assert.strictEqual(ses.sessions, 1); assert.strictEqual(ses.after_loss.n, 0, "one game says nothing about what follows a loss");
+  });
+
+  await test("a strong move is described by what it does, never by what it wins", async () => {
+    const _ = Gym._;
+    // 37...dxc4 takes the queen, but Rxd6+ takes one back: Black ends a rook up, not a queen up.
+    assert.strictEqual(_.whyStrong("1r2r3/3k1b1p/2pq2pP/3p1pP1/1PQ1pP2/P7/2P1B3/2KR1R2 b - - 12 37", "d5c4"), "it takes the queen on c4");
+    // 12.Bxc4 takes the knight, and 12...d5 wins a piece back.
+    assert.strictEqual(_.whyStrong("r2q1rk1/pbp1ppbp/1p1p2p1/4P3/2nPNB2/2P2P2/PPQ3PP/R3KBNR w KQ - 7 12", "f1c4"), "it takes the knight on c4");
+    assert.strictEqual(_.whyStrong("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1", "e5d6"), "it takes the pawn en passant");
+    assert.strictEqual(_.whyStrong("4r1k1/3R1ppp/8/8/8/8/5PPP/6K1 b - - 1 1", "e8e1"), "it is checkmate");
+    // Re1+ hits king and rook, and the rook just takes it: not a fork worth the name.
+    assert.strictEqual(_.whyStrong("4r1k1/5ppp/8/8/8/8/5PPP/3R2K1 b - - 0 1", "e8e1"), "");
+    assert.strictEqual(_.whyStrong(FORK.pre.replace("PP1Q1P1P/6K1 w", "PP3P1P/6K1 b").replace("8/6P1", "3Q4/6P1").replace("4n3/8", "4n3"), "e5f3"), "it is a fork");
+    assert.strictEqual(_.whyStrong("r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w - - 0 1", "h2h3"), "");
+    // A capture that loses the exchange on its square is not offered as a reason at all.
+    assert.strictEqual(_.strongFacts("6k1/5ppp/8/3p4/4p3/8/3Q1PPP/6K1 w - - 0 1", "d2d5").takes, "the pawn on d5");
+    assert.strictEqual(_.strongFacts("6k1/5ppp/4p3/3p4/8/8/3Q1PPP/6K1 w - - 0 1", "d2d5").takes, null);
+  });
+
+  await test("safe or blunder: only open positions are 'sound', only real losses are 'blunders'", async () => {
+    // Plies as the analysis stores them (win and eval from White's view, after the move), built by hand so each rule is tested alone.
+    const game = (start, rows) => {
+      const ch = Core._.board(start), plies = [];
+      rows.forEach((r, i) => {
+        const fen0 = ch.fen(), m = ch.move(r.san);
+        assert(m, "illegal test move " + r.san);
+        plies.push(Object.assign({ ply: i + 1, move_no: +fen0.split(" ")[5], side: m.color, is_player: m.color === "b", san: m.san, uci: Core._.uciOf(m), label: Core._.moveLabel(fen0, m.san), fen: ch.fen(), "eval": "+0.0", win: 50, "class": null, win_loss: 0, best_uci: null, best_san: null }, r));
+      });
+      return { id: "t" + Gym.hash32(start), date: "2026-12-05", opponent_name: "Opp", player: "black", start_fen: start, plies, errors: [] };
+    };
+    const labels = xs => xs.map(x => x.label);
+    // 28...Rf8 allows mate in one. With the game already lost it "gives away no winning chances": it must not be called sound.
+    let g = game("1k1r4/5R2/p2p2P1/1p6/8/3P1P2/PP1BBKP1/2R5 w - - 0 28", [{ san: "g7", win: 100, "eval": "+9.6" }, { san: "Rf8", win: 100, "eval": "#1", best_uci: "b5b4", best_san: "b4" }, { san: "gxf8=Q#", win: 100, "eval": "#0" }]);
+    assert.deepStrictEqual(labels(Gym.safeFromGames([g]).good), []);
+    // The only legal move is not a decision, however sound.
+    g = game("4r1k1/R4ppp/8/8/8/6P1/5P1P/6K1 b - - 0 30", [{ san: "Re1+" }, { san: "Kg2", best_uci: "g1g2", best_san: "Kg2" }, { san: "Re2", best_uci: "e1e2", best_san: "Re2" }, { san: "Kf3" }]);
+    assert.deepStrictEqual(labels(Gym.safeFromGames([g]).good), ["31...Re2", "32.Kf3"], "31.Kg2, the forced move, is left out");
+    // The same quiet moves with a mate on the board, or far outside 25-80%, are left out.
+    g.plies.forEach(p => { p.win = 4; });
+    assert.deepStrictEqual(labels(Gym.safeFromGames([g]).good), []);
+    // A move the engine marks down, although it takes a knight and stays material ahead (21.Rxd5 Rxe6), is no "blunder".
+    const rxd5 = { san: "Rxd5", win: 72, "eval": "+2.4", "class": "mistake", win_loss: 14 };
+    g = game("4r2k/2q1r1p1/p1n1P1pp/1p1n4/2p3Pb/P1N1P2P/1PQ2PR1/2BRKB2 b - - 9 20", [{ san: "Kg8", win: 86 }, rxd5, { san: "Rxe6", win: 72, best_uci: "e7e6", best_san: "Rxe6" }]);
+    assert.strictEqual(g.plies[1].label, "21.Rxd5"); assert.strictEqual(Core._.lineMaterial(g.plies[0].fen, ["d1d5", "e7e6"], "w"), 2);
+    assert.deepStrictEqual(labels(Gym.safeFromGames([g]).bad), [], "a capture that comes out ahead is not served as a blunder");
+    // 11...Nc4 does lose the knight to 12.Bxc4: a blunder, and the reason says what the reply does, not what it wins.
+    g = game("r2q1rk1/pbpnppbp/1p1p2p1/n7/3PNB2/2P2P2/PPQ3PP/R3KBNR w KQ - 5 11", [{ san: "Qd2", win: 55 }, { san: "Nc4", win: 85, "eval": "+2.0", "class": "blunder", win_loss: 35, is_player: false }, { san: "Bxc4", win: 85, best_uci: "f1c4", best_san: "Bxc4", is_player: true }]);
+    const bad = Gym.safeFromGames([g]).bad;
+    assert.deepStrictEqual(labels(bad), ["11...Nc4"]);
+    assert.strictEqual(bad[0].explanation, "11...Nc4 loses ground: the engine answers 12.Bxc4, and it takes the knight on c4.");
+    assert.deepStrictEqual(bad[0].refutation, ["f1c4"]); assert.strictEqual(bad[0].answer, "blunder"); assert.strictEqual(bad[0].who, "opp");
+    // A reply that is "a fork" by the motif finder alone, with no material gone yet, is not proof enough.
+    g.plies[2].best_uci = "e4f6"; g.plies[2].best_san = "Nf6+";
+    assert.deepStrictEqual(labels(Gym.safeFromGames([g]).bad), []);
+  });
+
+  await test("board vision: pinned defenders, poisoned captures, checks and en passant", async () => {
+    const _ = Gym._, board = Core._.board, names = xs => xs.map(Core._.sqName);
+    // The f2 pawn is pinned by the bishop on h4, so nothing defends the bishop on e3.
+    const pinned = "4r1k1/6p1/p1n3pp/1p1R4/2p2qPb/P1N1B2P/1PQ1BPR1/4K3 b - - 0 24";
+    assert.strictEqual(_.pinnedBy(Core._.grid(board(pinned)), sq("f2")), sq("h4"));
+    assert.strictEqual(_.pinnedBy(Core._.grid(board(pinned)), sq("e2")), -1);
+    assert.deepStrictEqual(names(_.looseSquares(board(pinned), "w")), ["e3", "c2", "g2"]);
+    assert(Gym.visionItem(pinned, "loose", "w", "v").prompt.includes("pinned"));
+    // The pinning queen is also the attacker: Qxh3 would lift the pin and Nxh3 would follow. No clean answer, no question.
+    assert.strictEqual(_.looseSquares(board("6k1/8/8/8/7q/7B/5N2/4K3 w - - 0 1"), "w"), null);
+    assert.strictEqual(Gym.visionItem("6k1/8/8/8/7q/7B/5N2/4K3 w - - 0 1", "loose", "w", "v"), null);
+    // The b4 pawn can be taken, but only by the queen that guards g7: Qxb4 Qxg7#. Not asked.
+    const poisoned = "4r2k/2RQq1p1/p6p/1p6/1Pp3Pb/2N4P/1P2BPR1/5K2 b - - 0 1";
+    assert.strictEqual(_.hangingSquares(board(poisoned), "w"), null);
+    assert.strictEqual(Gym.visionItem(poisoned, "hanging", "w", "v"), null);
+    assert.strictEqual(_.quickMate(board("4r2k/2RQ2p1/p6p/1p6/1qp3Pb/2N4P/1P2BPR1/5K2 w - - 0 2")), true);
+    assert.strictEqual(_.quickMate(board("6k1/5ppp/8/8/8/8/5PPP/3RQ1K1 w - - 0 1")), true, "mate in two, all checks: Qe8+ Rxe8 Rxe8#");
+    assert.strictEqual(_.quickMate(board("r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w - - 0 1")), false);
+    // White is in check and to move: "if it were Black's move" has no honest answer.
+    const inCheck = "r3b1k1/2n1bpp1/1pp1p2p/p7/P1P1NB2/5B1P/1P3PP1/R2r2K1 w - - 0 23";
+    assert.strictEqual(_.hangingSquares(board(inCheck), "w"), null);
+    assert.strictEqual(Gym.visionItem(inCheck, "hanging", "w", "v"), null);
+    assert.deepStrictEqual(names(_.hangingSquares(board(inCheck), "b")), ["d1"], "the checking rook itself can be taken");
+    // An en passant capture is a capture too; a question that would have to ignore it is not asked.
+    assert.strictEqual(_.hangingSquares(board("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1"), "b"), null);
+    // The prompt says whose move it is and what is counted: the exchange on that square.
+    const now = Gym.visionItem("r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w - - 0 1", "hanging", "b", "v"), later = Gym.visionItem("r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 b - - 0 1", "hanging", "b", "v");
+    assert(now.prompt.startsWith("White to move.") && now.prompt.includes("on that square"), now.prompt);
+    assert(later.prompt.includes("if it were White's move") && later.prompt.includes("on that square"), later.prompt);
+    assert.deepStrictEqual(names(later.answer), ["e5"]);
+    // No item of a run is ever a skipped one.
+    const run = Gym.visionItems([pinned, poisoned, inCheck, "6k1/8/8/8/7q/7B/5N2/4K3 w - - 0 1", "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w - - 0 1"], 5, 3, ["hanging"]);
+    assert(run.length >= 1 && run.every(x => Array.isArray(x.answer)));
   });
 
   await test("opening leaks: the same slip twice becomes a drill", async () => {

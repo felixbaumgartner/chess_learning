@@ -27,6 +27,7 @@ Usage:  .venv/bin/python tools/mine_pack.py --games 600 --workers 4
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import multiprocessing as mp
 import random
@@ -379,6 +380,24 @@ def play_game(seed: int) -> dict:
     return {"puzzles": puzzles, "safe": safe}
 
 
+def record_id(rec: dict) -> str:
+    """An id that belongs to the position, not to its place in the file.
+
+    The app keys a player's puzzle history by this id, so it has to survive a rebuild of the pack: the same
+    position gets the same id whatever else is mined around it.
+    """
+    if rec.get("k") == "s":
+        return "sf" + hashlib.sha1(f"{rec['pre']}|{rec['mv']}".encode()).hexdigest()[:8]
+    return "pk" + hashlib.sha1(f"{rec['pre']}|{rec['last']}|{rec['sol'][0]}".encode()).hexdigest()[:8]
+
+
+def dump(path: Path, records: list[dict]) -> None:
+    ids = [r["id"] for r in records]
+    assert len(set(ids)) == len(ids), "two pack records share an id"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("[\n" + ",\n".join(json.dumps(r, separators=(",", ":")) for r in records) + "\n]\n")
+
+
 def write_pack(found: dict, sound: dict, args) -> str:
     rng = random.Random(args.seed)
     by_theme: dict[str, list[dict]] = {t: [] for t in THEMES}
@@ -390,18 +409,17 @@ def write_pack(found: dict, sound: dict, args) -> str:
         rng.shuffle(items)
         out += items[: args.per_theme]
     out.sort(key=lambda p: (p["lv"], THEMES.index(p["t"]), p["pre"]))
-    for i, p in enumerate(out, 1):
-        p["id"] = f"pk{i:04d}"
+    for p in out:
+        p["id"] = record_id(p)
     safe = [dict(sound[key]) for key in sorted(sound)]
     rng.shuffle(safe)
     safe = safe[: args.safe]
-    for i, s in enumerate(safe, 1):
-        s["id"] = f"sf{i:04d}"
+    for s in safe:
+        s["id"] = record_id(s)
     records = [{k: p[k] for k in ("id", "pre", "last", "sol", "acc", "t", "lv", "x")} for p in out]
     records += [{k: s[k] for k in ("id", "k", "pre", "mv", "x")} for s in safe]
     path = Path(args.out)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("[\n" + ",\n".join(json.dumps(r, separators=(",", ":")) for r in records) + "\n]\n")
+    dump(path, records)
     counts = {t: sum(1 for p in out if p["t"] == t) for t in THEMES}
     return f"{path}: {len(out)} puzzles {counts}, {len(safe)} sound moves"
 
@@ -414,7 +432,17 @@ def main() -> int:
     ap.add_argument("--per-theme", type=int, default=90, help="most puzzles kept per theme")
     ap.add_argument("--safe", type=int, default=260, help="most sound-move records kept")
     ap.add_argument("--out", default=str(ROOT / "docs" / "data" / "pack.json"))
+    ap.add_argument("--reid", action="store_true", help="mine nothing: give the records of the existing pack their content-derived ids")
     args = ap.parse_args()
+
+    if args.reid:
+        path = Path(args.out)
+        records = json.loads(path.read_text())
+        for r in records:
+            r["id"] = record_id(r)
+        dump(path, records)
+        print(f"{path}: {len(records)} records re-identified", file=sys.stderr)
+        return 0
 
     for line in BOOK:  # a typo in the book should fail loudly, not shrink the pack
         b = chess.Board()

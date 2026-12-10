@@ -106,9 +106,16 @@ disk the engine cannot start.
   Plan and Add game.
 - `docs/data/pack.json` is the built-in tactics pack: puzzles and sound-but-risky-looking moves mined from
   engine self-play by `tools/mine_pack.py` and re-checked at depth. One JSON record per line. Do not edit it
-  by hand; re-run the miner. `tests/js/test_gym.js` re-checks a sample against the engine.
+  by hand; re-run the miner. `tests/js/test_gym.js` re-checks a sample against the engine. A record's id is a
+  hash of its position and answer (`record_id`), because the trainer's review history is keyed by it: keep
+  that when changing the miner (`--reid` rewrites the ids of an existing file without re-mining).
 - The safety net must never give a wrong explanation: a stop is only shown after a second, deeper search agrees,
   and its wording comes from `Gym.explain` (the same board facts as the review) or from plain engine facts.
+  The same goes for every drill: a move that differs from the stored answer is checked by the engine before it
+  is called wrong, "could not check" is never shown as "wrong", and a strong move is described by what it does
+  on the board (`strongFacts`: mate, the piece it takes, the motif), never by a guess at what it wins.
+- Training state is merged, never overwritten: `Gym.merge` joins two copies of `state/gym` day by day (another
+  tab, another device, a stale page), and the page reads the stored copy again before each save.
 - Import by username (chess.com and Lichess public APIs) works only outside Claude: the artifact page may not
   contact other hosts, so the Add view explains that instead.
 - The goal is tracked for one time control (`goal_category`, default rapid). Ratings come from rated games of
@@ -145,7 +152,8 @@ capability), using the facts from `coachBrief` in `core.js`.
 - `docs/app/gym.js`: training logic (workout, drills, sparring bot, safety net, endgames, import parsing).
 - `tools/mine_pack.py`: builds `docs/data/pack.json` from engine self-play (slow: about 8 s a game).
 - Tests: `.venv/bin/python -m pytest -q` (Python), `node tests/js/test_core.js` and `node tests/js/test_gym.js`
-  (browser core and training logic, under Node with the native engine) and `node tests/js/e2e.js` (the whole
-  app in headless Chromium; needs Playwright).
+  (browser core and training logic, under Node with the native engine), `node tests/js/e2e.js` (the whole
+  app in headless Chromium; needs Playwright) and `node tests/js/e2e_play.js` (the safety net, abandoned
+  games, workout bookkeeping and two devices on one account, also in Chromium).
   `tests/test_analyze.py` and `tests/js/test_core.js` hold positions with known diagnoses; add one to both
   whenever a real game shows a misclassified error.

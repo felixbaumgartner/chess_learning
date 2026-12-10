@@ -58,20 +58,25 @@
     });
     return out;
   }
+  /* What the board shows about a strong move: is it mate, does it take something and come out ahead on
+   * that square, does it carry a motif. Nothing here says what the move wins in the end: a capture can be
+   * answered elsewhere, and only an engine line knows that. */
+  function strongFacts(fen, uci) {
+    var ch = U.board(fen), m = ch && U.findMove(ch, uci);
+    if (!m) return null;
+    U.push(ch, m);
+    var mate = ch.in_checkmate(), loose = !mate && U.hangingPieces(ch, m.color).some(function (h) { return h.square === m.to; });
+    ch.undo();
+    // A "fork" by a piece that can simply be taken is no fork: the motif only counts when the piece that moved is safe there.
+    var motif = mate || loose ? null : U.detectMotif(fen, uci), takes = null;
+    if (!mate && U.isCapture(m) && U.see(ch, m) >= 1) takes = m.flags.indexOf("e") >= 0 ? "the pawn en passant" : "the " + U.NAME[m.captured] + " on " + m.to;
+    return { mate: mate, takes: takes, motif: (motif && U.MOTIF_LABELS[motif]) || null };
+  }
   /* One true clause about why a move is strong, from the board alone. "" when there is nothing simple to say. */
   function whyStrong(fen, uci) {
-    var ch = U.board(fen), m = ch && U.findMove(ch, uci);
-    if (!m) return "";
-    U.push(ch, m);
-    var mate = ch.in_checkmate();
-    ch.undo();
-    if (mate) return "it is checkmate";
-    var motif = U.detectMotif(fen, uci), label = motif && U.MOTIF_LABELS[motif];
-    if (U.isCapture(m)) {
-      var s = U.see(ch, m);
-      if (s >= 1) return "it wins " + (s >= U.VAL[m.captured] ? "the " + U.NAME[m.captured] + " on " + m.to : U.points(s) + " on " + m.to);
-    }
-    return label ? "it is a " + label : "";
+    var f = strongFacts(fen, uci);
+    if (!f) return "";
+    return f.mate ? "it is checkmate" : f.takes ? "it takes " + f.takes : f.motif ? "it is a " + f.motif : "";
   }
 
   /* ------------------------------------------------------------- the built-in pack */
@@ -198,6 +203,7 @@
     ch.undo();
     return attacked;
   }
+  function isMateEval(p) { return typeof p["eval"] === "string" && p["eval"].charAt(0) === "#"; }
   function safeBase(id, fen, uci, src) {
     var ch = U.board(fen), m = ch && U.findMove(ch, uci);
     if (!m) return null;
@@ -210,13 +216,19 @@
       var errAt = {};
       g.errors.forEach(function (e) { errAt[e.ply] = e; });
       g.plies.forEach(function (p, i) {
-        if (p.move_no < 6) return;
-        var isBad = p["class"] === "blunder" || (p["class"] === "mistake" && p.win_loss >= 14), isGood = !p["class"] && p.win_loss <= 1.5;
+        if (p.move_no < 6 || i === 0) return;
+        var prev = g.plies[i - 1], nxt = g.plies[i + 1], fen0 = prev.fen, mover = U.turnOf(fen0), before = mover === "w" ? prev.win : 100 - prev.win;
+        var isBad = p["class"] === "blunder" || (p["class"] === "mistake" && p.win_loss >= 14);
+        // "Sound" only means something while the game is open: in a lost position every move loses nothing more.
+        var isGood = !p["class"] && p.win_loss <= 1.5 && before >= 25 && before <= 80 && !isMateEval(prev) && !isMateEval(p);
         if (!isBad && !isGood) return;
-        var it = safeBase("sf-" + g.id + "-" + p.ply, fenBefore(g, i), p.uci, "game");
+        var it = safeBase("sf-" + g.id + "-" + p.ply, fen0, p.uci, "game");
         if (!it) return;
         it.who = p.is_player ? "you" : "opp"; it.game = g.id; it.opponent = g.opponent_name; it.date = g.date;
+        var reply = nxt && nxt.best_uci ? [p.uci, nxt.best_uci] : null;
         if (isGood) {
+          // Not a forced move, and not one the engine's reply wins material against (a sound sacrifice is no example of a safe move).
+          if (legalUcis(fen0).length < 2 || (reply && U.lineMaterial(fen0, reply, mover) < 0)) return;
           it.answer = "safe"; it.refutation = [];
           it.explanation = p.label + " was sound: it gave away no winning chances." + (p.best_uci === p.uci ? " It was the engine's first choice." : "");
           return good.push(it);
@@ -226,12 +238,11 @@
           if (!e || !UNSAFE[e.theme]) return;
           it.refutation = parseLine(p.fen, e.refutation).slice(0, 5); it.explanation = e.explanation;
         } else {
-          var nxt = g.plies[i + 1];
-          if (!nxt || !nxt.best_uci) return;
-          var why = whyStrong(p.fen, nxt.best_uci);
-          if (!why) return; // keep to losses with a concrete, checkable reason
+          // Keep to losses the board itself shows: the engine's reply mates, or it takes something and the mover ends up material down.
+          var f = reply && strongFacts(p.fen, nxt.best_uci);
+          if (!f || !(f.mate || (f.takes && U.lineMaterial(fen0, reply, mover) <= -1))) return;
           it.refutation = [nxt.best_uci];
-          it.explanation = p.label + " loses ground: the engine answers " + U.moveLabel(p.fen, nxt.best_san) + ", and " + why + ".";
+          it.explanation = p.label + " loses ground: the engine answers " + U.moveLabel(p.fen, nxt.best_san) + ", and it " + (f.mate ? "is checkmate" : "takes " + f.takes) + ".";
         }
         if (!it.refutation.length) return;
         it.answer = "blunder";
@@ -251,7 +262,7 @@
     var r = x.rec, it = safeBase("sf-" + r.id, r.pre, x.answer === "blunder" ? r.last : r.mv, "pack");
     if (!it) return null;
     it.answer = x.answer;
-    if (x.answer === "blunder") { it.refutation = r.sol.slice(0, 5); it.explanation = it.label + " loses. " + r.x; }
+    if (x.answer === "blunder") { it.refutation = r.sol.slice(0, 5); it.explanation = it.label + " is a blunder. " + r.x; }
     else { it.refutation = []; it.explanation = r.x; }
     return it;
   }
@@ -270,15 +281,78 @@
   }
 
   /* Board-vision sprints. Every answer is computed from the board, nothing is authored. */
+  /* If the piece on sq is pinned to its own king: the square of the piece that pins it, else -1. */
+  function pinnedBy(g, sq) {
+    var p = g[sq], k = -1, i;
+    for (i = 0; i < 64; i++) if (g[i] && g[i].type === "k" && g[i].color === p.color) k = i;
+    if (k < 0 || k === sq) return -1;
+    var kf = k % 8, kr = Math.floor(k / 8), f = sq % 8, r = Math.floor(sq / 8), df = Math.sign(f - kf), dr = Math.sign(r - kr);
+    if (!(kf === f || kr === r || Math.abs(kf - f) === Math.abs(kr - r))) return -1;
+    var cf = kf + df, cr = kr + dr;
+    while (cf !== f || cr !== r) { if (g[cr * 8 + cf]) return -1; cf += df; cr += dr; }
+    var slider = df !== 0 && dr !== 0 ? "b" : "r";
+    for (cf = f + df, cr = r + dr; cf >= 0 && cf < 8 && cr >= 0 && cr < 8; cf += df, cr += dr) {
+      var q = g[cr * 8 + cf];
+      if (q) return q.color !== p.color && (q.type === "q" || q.type === slider) ? cr * 8 + cf : -1;
+    }
+    return -1;
+  }
+  /* Pieces of `color` (not pawns, not the king) that nothing defends. A defender pinned to its king does not
+   * count, because it could not take back. null when that is unclear: the pinning piece is itself an attacker
+   * of the piece, and taking with it would lift the pin. */
   function looseSquares(ch, color) {
-    var g = U.grid(ch), out = [];
+    var g = U.grid(ch), out = [], unclear = false, enemy = color === "w" ? "b" : "w";
     for (var i = 0; i < 64; i++) {
       var p = g[i];
-      if (p && p.color === color && p.type !== "k" && p.type !== "p" && U.attackers(g, color, i).length === 0) out.push(i);
+      if (!p || p.color !== color || p.type === "k" || p.type === "p") continue;
+      var hitBy = null, real = U.attackers(g, color, i).filter(function (d) {
+        var pin = g[d].type === "k" ? -1 : pinnedBy(g, d);
+        if (pin < 0) return true;
+        hitBy = hitBy || U.attackers(g, enemy, i);
+        if (hitBy.indexOf(pin) >= 0) unclear = true;
+        return false;
+      });
+      if (!real.length) out.push(i);
     }
-    return out;
+    return unclear ? null : out;
   }
-  function hangingSquares(ch, color) { return U.hangingPieces(ch, color).map(function (h) { return U.sqIdx(h.square); }).sort(function (a, b) { return a - b; }); }
+  /* Has the side to move a mate in one, or a mate in two in which every move is a check? */
+  function quickMate(ch) {
+    var moves = U.legal(ch), i, j;
+    for (i = 0; i < moves.length; i++) if (moves[i].san.indexOf("#") >= 0) return true;
+    for (i = 0; i < moves.length; i++) {
+      if (moves[i].san.indexOf("+") < 0) continue;
+      U.push(ch, moves[i]);
+      var replies = U.legal(ch), forced = replies.length > 0;
+      for (j = 0; j < replies.length && forced; j++) {
+        U.push(ch, replies[j]);
+        forced = U.legal(ch).some(function (x) { return x.san.indexOf("#") >= 0; });
+        ch.undo();
+      }
+      ch.undo();
+      if (forced) return true;
+    }
+    return false;
+  }
+  /* Pieces and pawns of `color` the other side could take and come out ahead in the exchange on that square,
+   * as if it were their move. null when the position gives no clean answer: the side asked about is to move
+   * and in check, an en passant capture is on, or every way of taking one of them runs into a quick mate. */
+  function hangingSquares(ch, color) {
+    var b = ch, wins = {}, clean = true;
+    if (ch.turn() === color) { b = U.passTurn(ch); if (!b) return null; }
+    U.legal(b).forEach(function (m) {
+      if (!U.isCapture(m)) return;
+      if (m.flags.indexOf("e") >= 0) { clean = false; return; }
+      if (U.see(b, m) <= 0) return;
+      U.push(b, m);
+      var poisoned = quickMate(b);
+      b.undo();
+      var k = U.sqIdx(m.to);
+      wins[k] = wins[k] || !poisoned;
+    });
+    var out = Object.keys(wins).map(Number).sort(function (x, y) { return x - y; });
+    return clean && out.every(function (k) { return wins[k]; }) ? out : null;
+  }
   function checkCount(ch) { return U.legal(ch).filter(function (m) { return /[+#]/.test(m.san); }).length; }
   function visionPositions(games, pack) {
     var seen = {}, out = [];
@@ -292,17 +366,20 @@
     var ch = U.board(fen);
     if (!ch || ch.game_over()) return null;
     var it = { id: id, kind: "vision", task: task, fen: fen, placement: fen.split(" ")[0], side: U.turnOf(fen), color: color };
+    var them = colorName(color === "w" ? "b" : "w");
     if (task === "loose") {
       it.answer = looseSquares(ch, color);
-      it.prompt = "Tap every " + colorName(color) + " piece (not pawns, not the king) that nothing defends.";
+      it.prompt = "Tap every " + colorName(color) + " piece (not pawns, not the king) that nothing defends. A defender that is pinned to its king does not count.";
     } else if (task === "hanging") {
       it.answer = hangingSquares(ch, color);
-      it.prompt = "Tap every " + colorName(color) + " piece or pawn that " + colorName(color === "w" ? "b" : "w") + " could capture and come out ahead, if it were their move.";
+      it.prompt = it.side === color ? "Tap every " + colorName(color) + " piece or pawn that " + them + " could take and come out ahead on that square, if it were " + them + "'s move."
+        : them + " to move. Tap every " + colorName(color) + " piece or pawn that " + them + " can take and come out ahead on that square.";
     } else {
       if (ch.in_check()) return null;
       it.color = it.side; it.count = checkCount(ch); it.answer = [];
       it.prompt = colorName(it.side) + " to move. How many different checks are there?";
     }
+    if (!it.answer) return null;
     return it;
   }
   function visionItems(positions, n, seed, tasks) {
@@ -477,33 +554,87 @@
     G.spar = G.spar.slice(-60);
     return G;
   }
+  /* On how many earlier days was this workout block finished? Rotations step on this, so they move on only when used. */
+  function blockDays(G, block, today) {
+    return Object.keys(G.days).filter(function (k) { return k < today && (G.days[k].blocks || {})[block]; }).length;
+  }
+  /* Two copies of the training state (two devices, or two tabs) made into one that keeps what either recorded:
+   * every finished block, the larger counters of each day, and for each skill, ending and rating the copy that
+   * has seen more. A copy merged with an older copy of itself comes out unchanged. */
+  function merge(a, b, today) {
+    a = normalise(a ? JSON.parse(JSON.stringify(a)) : null); b = normalise(b ? JSON.parse(JSON.stringify(b)) : null);
+    if (today) { prune(a, today); prune(b, today); }
+    var out = newState(), sumA = 0, sumB = 0, sumOut = 0;
+    function dayXp(G, k) { return (G.days[k] && G.days[k].xp) || 0; }
+    Object.keys(a.days).concat(Object.keys(b.days)).forEach(function (k) {
+      if (out.days[k]) return;
+      var d = out.days[k] = { xp: 0, n: 0, ok: 0, sec: 0, blocks: {} };
+      [a.days[k], b.days[k]].forEach(function (x) {
+        if (!x) return;
+        ["xp", "n", "ok", "sec"].forEach(function (f) { d[f] = Math.max(d[f], +x[f] || 0); });
+        Object.keys(x.blocks || {}).forEach(function (bk) { d.blocks[bk] = 1; });
+      });
+      sumA += dayXp(a, k); sumB += dayXp(b, k); sumOut += d.xp;
+    });
+    // The total also holds days that have been pruned, so it is carried over, plus what the other copy adds.
+    out.xp = Math.max(a.xp, b.xp) + sumOut - Math.max(sumA, sumB);
+    var newer = (b.updated || 0) > (a.updated || 0) ? b : a, rated = b.rated > a.rated || (b.rated === a.rated && newer === b) ? b : a;
+    out.rating = rated.rating; out.rated = rated.rated;
+    function byCount(key, count) {
+      Object.keys(a[key]).concat(Object.keys(b[key])).forEach(function (id) {
+        if (out[key][id]) return;
+        var x = a[key][id], y = b[key][id];
+        out[key][id] = !y ? x : !x ? y : count(y) > count(x) || (count(y) === count(x) && newer === b) ? y : x;
+      });
+    }
+    byCount("skills", function (x) { return x.n || 0; });
+    byCount("endgames", function (x) { return x.tries || 0; });
+    byCount("convert", function (x) { return x.tries || 0; });
+    var seen = {};
+    out.spar = a.spar.concat(b.spar).filter(function (g) { var k = JSON.stringify(g); if (seen[k]) return false; seen[k] = 1; return true; })
+      .sort(function (x, y) { return x.d < y.d ? -1 : x.d > y.d ? 1 : (x.t || 0) - (y.t || 0); });
+    out.runs = Math.max(a.runs, b.runs); out.updated = Math.max(a.updated || 0, b.updated || 0);
+    return today ? prune(out, today) : out;
+  }
 
   /* --------------------------------------------------------- the daily workout */
   var MIN_THEME = 8;
   var PACK_ROTATION = ["hanging", "mate1", "fork", "pin", "mate2", "skewer", "discovered", "combo"];
-  /* ctx: { day, hasGames, due, counts: {punish, leaks, convert}, focus: [error theme keys], packThemes: {theme: n}, G, endgame: {id, name} | null } */
+  /* The block that changes with the weekday. Only one of these is on the list on any day. */
+  var EXTRA = ["endgame", "punish", "convert", "leaks", "spar"];
+  function extraBlock(key, ctx) {
+    var counts = ctx.counts || {};
+    if (key === "endgame" && ctx.endgame) return { key: "endgame", id: ctx.endgame.id, title: "Endgame: " + ctx.endgame.name.toLowerCase(), detail: "Play it out against the engine. Three clean wins in a row and it counts as learned.", minutes: 4, xp: 40 };
+    if (key === "punish") return { key: "punish", title: "Punish it", detail: "Your opponents' mistakes from your own games. Six of them.", count: 6, minutes: 3, xp: 30 };
+    if (key === "convert") return { key: "convert", title: "Convert a won game", detail: "A position you were winning and did not win. Play it out against the engine.", minutes: 6, xp: 40 };
+    if (key === "leaks") return { key: "leaks", title: "Opening leaks", detail: "Positions from your openings where you keep losing ground.", count: Math.min(6, counts.leaks || 6), minutes: 3, xp: 30 };
+    return { key: "spar", title: "Sparring with the safety net", detail: "One game against the engine. If you blunder, the game stops and you find out why before you take it back.", minutes: 10, xp: 50 };
+  }
+  /* ctx: { day, hasGames, due, counts: {punish, leaks, convert, vision, safe}, focus: [error theme keys], packThemes: {theme: n}, G, endgame: {id, name} | null }
+   * counts.vision and counts.safe say how much material those drills have; left out, they are taken to have some. */
   function dailyPlan(ctx) {
-    var G = ctx.G, done = (G.days[ctx.day] || {}).blocks || {}, wd = weekday(ctx.day), n = dayNum(ctx.day), blocks = [], counts = ctx.counts || {};
+    var G = ctx.G, done = (G.days[ctx.day] || {}).blocks || {}, wd = weekday(ctx.day), blocks = [], counts = ctx.counts || {};
     var have = ctx.packThemes || {}, want = [];
     // A theme needs enough puzzles to fill a run of its own; the rest only appear in mixed runs.
     function enough(t) { return have[t] >= MIN_THEME; }
     (ctx.focus || []).forEach(function (f) { (FOCUS_PACK[f] || []).forEach(function (t) { if (enough(t) && want.indexOf(t) < 0) want.push(t); }); });
     var fromFocus = want.length > 0;
     if (!want.length) want = PACK_ROTATION.filter(enough);
-    var theme = want.length ? want[n % want.length] : null;
+    // The theme moves on each day the tactics block is finished, so it never locks onto a weekday.
+    var theme = want.length ? want[blockDays(G, "pack", ctx.day) % want.length] : null;
 
-    blocks.push({ key: "vision", title: "Warm-up: board vision", detail: "One minute. Tap the pieces nothing defends, count the checks. This is the scan a blunder check runs on.", minutes: 1, xp: 20 });
-    // A block that was finished today stays on the list even when nothing is left for it.
+    // A block that was finished today stays on the list, ticked, whatever has changed since: nothing left
+    // to review, games added, the last won position won. A block with nothing to run is left out.
+    if (counts.vision !== 0 || done.vision) blocks.push({ key: "vision", title: "Warm-up: board vision", detail: "One minute. Tap the pieces nothing defends, count the checks. This is the scan a blunder check runs on.", minutes: 1, xp: 20 });
     if (ctx.due > 0 || done.deck) blocks.push({ key: "deck", title: "Your own mistakes", detail: ctx.due > 0 ? ctx.due + (ctx.due === 1 ? " position" : " positions") + " from your games " + (ctx.due === 1 ? "is" : "are") + " due for review." : "Nothing else from your games is due today.", count: Math.min(ctx.due || 8, 8), minutes: 4, xp: 30 });
-    blocks.push({ key: "safe", title: "Safe or blunder?", detail: "Eight moves" + (ctx.hasGames ? ", yours and your opponents'" : "") + ". Decide whether each one drops something before you see the answer.", count: 8, minutes: 3, xp: 30 });
+    if (counts.safe !== 0 || done.safe) blocks.push({ key: "safe", title: "Safe or blunder?", detail: "Eight moves" + (ctx.hasGames ? ", yours and your opponents'" : "") + ". Decide whether each one drops something before you see the answer.", count: 8, minutes: 3, xp: 30 });
     if (theme) blocks.push({ key: "pack", theme: theme, title: "Tactics: " + PACK_THEMES[theme].label.toLowerCase(), detail: fromFocus ? "Chosen because of the errors that cost you most in your games." : "Eight puzzles at your level.", count: 8, minutes: 5, xp: 40 });
+    else if (done.pack) blocks.push({ key: "pack", title: "Tactics", detail: "Eight puzzles at your level.", count: 8, minutes: 5, xp: 40 });
 
-    var extra = null;
-    if (wd === 1 || wd === 4) extra = ctx.endgame ? { key: "endgame", id: ctx.endgame.id, title: "Endgame: " + ctx.endgame.name.toLowerCase(), detail: "Play it out against the engine. Three clean wins in a row and it counts as learned.", minutes: 4, xp: 40 } : null;
-    else if (wd === 2 || wd === 5) extra = counts.punish >= 4 || done.punish ? { key: "punish", title: "Punish it", detail: "Your opponents' mistakes from your own games. Six of them.", count: 6, minutes: 3, xp: 30 } : null;
-    else if (wd === 0) extra = counts.convert || done.convert ? { key: "convert", title: "Convert a won game", detail: "A position you were winning and did not win. Play it out against the engine.", minutes: 6, xp: 40 }
-      : counts.leaks >= 3 || done.leaks ? { key: "leaks", title: "Opening leaks", detail: "Positions from your openings where you keep losing ground.", count: Math.min(6, counts.leaks || 6), minutes: 3, xp: 30 } : null;
-    blocks.push(extra || { key: "spar", title: "Sparring with the safety net", detail: "One game against the engine. If you blunder, the game stops and you find out why before you take it back.", minutes: 10, xp: 50 });
+    var sched = wd === 1 || wd === 4 ? (ctx.endgame ? "endgame" : null) : wd === 2 || wd === 5 ? (counts.punish >= 4 ? "punish" : null)
+      : wd === 0 ? (counts.convert ? "convert" : counts.leaks >= 3 ? "leaks" : null) : null;
+    var finished = EXTRA.filter(function (k) { return done[k]; })[0];
+    blocks.push(extraBlock(finished || sched || "spar", ctx));
     blocks.push({ key: "play", title: "Play, then add the games", detail: "Two rapid games (15|10). Stop for the day after two losses in a row. Import them afterwards so tomorrow's workout uses them.", manual: true, minutes: 0, xp: 20 });
 
     blocks.forEach(function (b) { b.done = !!done[b.key]; });
@@ -513,17 +644,19 @@
 
   /* ------------------------------------------------------------ importing games */
   function chesscomArchivesUrl(user) { return "https://api.chess.com/pub/player/" + encodeURIComponent(String(user).trim().toLowerCase()) + "/games/archives"; }
-  /* months: parsed monthly archives, any order. Returns the newest `limit` standard games not in `known`. */
+  /* months: parsed monthly archives, any order. Looks at the newest `limit` standard games and returns the ones
+   * not in `known`. It never reaches further back to make up the number: "the latest 10" with nothing new is
+   * nothing, not the ten games before. `full` says the archives given held at least `limit` games. */
   function chesscomPick(months, limit, known) {
     var games = [], skipped = 0, out = [];
     (months || []).forEach(function (m) { ((m && m.games) || []).forEach(function (g) { if (g && g.pgn && (!g.rules || g.rules === "chess")) games.push(g); }); });
     games.sort(function (a, b) { return (b.end_time || 0) - (a.end_time || 0); });
-    for (var i = 0; i < games.length && out.length < limit; i++) {
-      var m = /chess\.com\/game\/(?:live|daily)\/(\d+)/.exec(games[i].url || "");
-      if (m && known && known["cc-" + m[1]]) { skipped++; continue; }
-      out.push(games[i].pgn);
-    }
-    return { pgn: out.join("\n\n"), count: out.length, skipped: skipped, total: games.length };
+    games.slice(0, limit).forEach(function (g) {
+      var m = /chess\.com\/game\/(?:live|daily)\/(\d+)/.exec(g.url || "");
+      if (m && known && known["cc-" + m[1]]) skipped++;
+      else out.push(g.pgn);
+    });
+    return { pgn: out.join("\n\n"), count: out.length, skipped: skipped, total: games.length, full: games.length >= limit };
   }
   function lichessUrl(user, limit) { return "https://lichess.org/api/games/user/" + encodeURIComponent(String(user).trim()) + "?max=" + limit + "&clocks=true&opening=true&perfType=bullet,blitz,rapid,classical,correspondence"; }
 
@@ -630,7 +763,11 @@
   }
   function endgameStart(eg, rand) { return eg.random ? randomEndgame(eg.random.split(""), rand) : eg.fens[Math.floor(rand() * eg.fens.length)]; }
   function endgameMastered(G, id) { var e = G.endgames[id]; return !!e && e.streak >= 3; }
-  function nextEndgame(G) { for (var i = 0; i < ENDGAMES.length; i++) if (!endgameMastered(G, ENDGAMES[i].id)) return ENDGAMES[i]; return ENDGAMES[dayNum(dayKey()) % ENDGAMES.length]; }
+  /* The first ending not yet learned; once all are, they come round in turn, one step per finished endgame block. */
+  function nextEndgame(G, today) {
+    for (var i = 0; i < ENDGAMES.length; i++) if (!endgameMastered(G, ENDGAMES[i].id)) return ENDGAMES[i];
+    return ENDGAMES[blockDays(G, "endgame", today || dayKey()) % ENDGAMES.length];
+  }
   function recordEndgame(G, id, won, clean, moves) {
     var e = G.endgames[id] || (G.endgames[id] = { tries: 0, wins: 0, streak: 0, best: null });
     e.tries++;
@@ -646,9 +783,9 @@
     leaks: leaks, leakPuzzles: leakPuzzles, convertSpots: convertSpots,
     decisive: decisive, punishRate: punishRate, threatStats: threatStats, sessions: sessions, gameStart: gameStart,
     newState: newState, normalise: normalise, addXp: addXp, logAttempt: logAttempt, completeBlock: completeBlock, skillAcc: skillAcc, streak: streak, lastDays: lastDays, level: level, prune: prune,
-    dailyPlan: dailyPlan, chesscomArchivesUrl: chesscomArchivesUrl, chesscomPick: chesscomPick, lichessUrl: lichessUrl,
+    merge: merge, blockDays: blockDays, dailyPlan: dailyPlan, chesscomArchivesUrl: chesscomArchivesUrl, chesscomPick: chesscomPick, lichessUrl: lichessUrl,
     MIN_THEME: MIN_THEME, LEVELS: LEVELS, botMove: botMove, judge: judge, explain: explain, gameEnd: gameEnd,
     ENDGAMES: ENDGAMES, randomEndgame: randomEndgame, endgameStart: endgameStart, endgameMastered: endgameMastered, nextEndgame: nextEndgame, recordEndgame: recordEndgame,
-    _: { parseLine: parseLine, whyStrong: whyStrong, looksRisky: looksRisky, looseSquares: looseSquares, hangingSquares: hangingSquares, checkCount: checkCount, legalUcis: legalUcis }
+    _: { parseLine: parseLine, whyStrong: whyStrong, strongFacts: strongFacts, pinnedBy: pinnedBy, quickMate: quickMate, looksRisky: looksRisky, looseSquares: looseSquares, hangingSquares: hangingSquares, checkCount: checkCount, legalUcis: legalUcis }
   };
 });
