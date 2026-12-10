@@ -5,7 +5,7 @@ import pytest
 
 from chesscoach.analyze import analyse_game, classify
 from chesscoach.chessutil import older_threat
-from chesscoach.pgnio import read_games
+from chesscoach.pgnio import cat_of, read_games, read_games_report, site_category
 from chesscoach.profile import build_puzzles
 
 DEPTH = 12
@@ -188,7 +188,15 @@ def test_threat_positions(engine):
     t = next(x for x in a["threats"] if x["ply"] == 6)
     assert t["mate"] and t["accept"] == ["h5f7"] and t["outcome"] == "missed"
     assert not any(x["ply"] == 4 for x in a["threats"])  # 2.Qh5 only attacks a pawn
-    assert a["v"] == 2
+    assert a["v"] == 3
+
+
+def test_no_threat_drill_when_the_engine_has_something_stronger(engine):
+    """42.Rxf4 leaves the bishop on d5 to be taken, but what White is really after is 43.Rxf7+ Kxf7
+    44.h8=Q. A drill that takes Rxd5 for "the threat" would call the real one wrong: none is made."""
+    fen = "8/ppp2pkP/4n1p1/1P1b4/5p2/P6P/3R1R1K/4r3 w - - 0 42"
+    a = run(engine, fen, "42. Rxf4 Nxf4", chess.BLACK)
+    assert a["threats"] == []
 
 
 def test_no_threat_drill_when_something_bigger_was_hanging(engine):
@@ -209,3 +217,104 @@ def test_follow_up_moves(engine):
     assert e["best_san"] == "Nf3+"
     assert e["follow"], "expected a second move to find"
     assert "f3d2" in e["follow"][0]["accept"]
+
+
+# ---- reading PGN text: what is a game, and what is said about the ones left out (twin of tests/js/test_core.js) ----
+
+
+def head(extra="", moves=""):
+    return (
+        '[Event "Live Chess"]\n[Site "Chess.com"]\n[Date "2026.12.09"]\n[White "Tester"]\n[Black "Rival"]\n[Result "*"]\n'
+        f"{extra}\n{moves}\n"
+    )
+
+
+def sans(pg):
+    board = pg.game.board()
+    out = []
+    for mv in pg.moves:
+        out.append(board.san(mv))
+        board.push(mv)
+    return " ".join(out)
+
+
+def test_pgn_reader_leaves_out_variant_games():
+    text = "\n".join(
+        [
+            head('[Variant "Chess960"]\n[SetUp "1"]\n[FEN "bnrqkrnb/pppppppp/8/8/8/8/PPPPPPPP/BNRQKRNB w KQkq - 0 1"]\n', "1. e4 e5 *"),
+            head('[Variant "Crazyhouse"]\n', "1. e4 e5 2. Nf3 *"),
+            head('[Variant "Standard"]\n', "1. d4 d5 *"),
+            head('[Variant "From Position"]\n[SetUp "1"]\n[FEN "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1"]\n', "1. e4 *"),
+        ]
+    )
+    games, variants, broken = read_games_report(text)
+    assert variants == 2
+    assert [sans(g) for g in games] == ["d4 d5", "e4"]
+    assert broken == []
+    assert [len(g.moves) for g in read_games(text)] == [2, 1]
+    # A Chess960 start position is known by its castling rights even without the header.
+    games, variants, broken = read_games_report(
+        head('[SetUp "1"]\n[FEN "bnrqkrnb/pppppppp/8/8/8/8/PPPPPPPP/BNRQKRNB w KQkq - 0 1"]\n', "1. e4 e5 *")
+    )
+    assert (len(games), variants, broken) == (0, 1, [])
+    games, variants, broken = read_games_report(head('[SetUp "1"]\n[FEN "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1"]\n', "1. O-O O-O-O *"))
+    assert ([sans(g) for g in games], variants) == (["O-O O-O-O"], 0)
+
+
+def test_pgn_reader_castling_written_with_zeros():
+    games, variants, broken = read_games_report(head("", "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. 0-0 Nf6 5. d3 d6 6. Nc3 Be6 7. Bg5 Qd7 8. a3 0-0-0 *"))
+    assert broken == [] and len(games) == 1
+    assert games[0].moves[6].uci() == "e1g1" and games[0].moves[15].uci() == "e8c8"
+
+
+def test_pgn_reader_refuses_a_game_with_an_unplayable_move():
+    text = "\n".join(
+        [
+            head("", "1. e4 e5 2. Qxz9 Nc6 3. Nf3 *"),
+            head("", "1. e4 e5 2. Nf3 Nc6 *"),
+            head('[SetUp "1"]\n[FEN "4k3/8/8/8/8/8/3R4/4K3 b - - 0 33"]\n', "33... Ke7 34. Rd9 *"),
+        ]
+    )
+    games, variants, broken = read_games_report(text)
+    assert [sans(g) for g in games] == ["e4 e5 Nf3 Nc6"]
+    assert [b["move"] for b in broken] == ["2.Qxz9", "34.Rd9"]
+    assert (broken[0]["white"], broken[0]["black"]) == ("Tester", "Rival")
+    # Words in the move text are not skipped as if they were noise: the game is refused at the first of them.
+    games, _, broken = read_games_report(head("", "1. e4 is best by test e5 *"))
+    assert games == [] and broken[0]["move"] == "1...is"
+    games, _, broken = read_games_report(head("", "1. e4 e5 2. Ke3 Nc6 *"))
+    assert games == [] and broken[0]["move"] == "2.Ke3"
+    # Text that is not a game at all is not reported as a game with a bad move.
+    assert read_games_report("hello there") == ([], 0, [])
+
+
+def test_pgn_reader_annotation_signs_and_game_boundaries():
+    games, _, broken = read_games_report(head("", "1. e4 $1 d5 !? 2. e5 +/- f5 3. exf6 e.p. !! Nxf6 = 4. Nf3 1/2-1/2"))
+    assert broken == [] and sans(games[0]) == "e4 d5 e5 f5 exf6 Nxf6 Nf3"
+    games, _, broken = read_games_report("1. e4 e5 2. Nf3 Nc6")
+    assert broken == [] and len(games) == 1 and len(games[0].moves) == 4
+    games, _, broken = read_games_report("1.e4! e5?! 2.Nf3 Nc6 (2... d6 3. d4) 3.Bb5 {[%clk 0:09:58]} a6 ; the rest of this line Qxz9\n4.Ba4 *")
+    assert broken == [] and sans(games[0]) == "e4 e5 Nf3 Nc6 Bb5 a6 Ba4" and games[0].clocks[4] == 598.0
+    # Two games without an [Event] line are two games; two games run together on one line are not one game.
+    games, _, broken = read_games_report('[White "A"]\n[Black "B"]\n\n1. e4 e5 *\n\n[White "C"]\n[Black "D"]\n\n1. d4 d5 *\n')
+    assert [sans(g) for g in games] == ["e4 e5", "d4 d5"] and broken == []
+    games, _, broken = read_games_report("1. e4 e5 1-0 1. d4 d5 0-1")
+    assert games == [] and [b["move"] for b in broken] == ["2.d4"]
+
+
+def test_thirty_minute_chess_com_game_is_rapid(engine):
+    (pg,) = read_games(head('[TimeControl "1800"]\n[Link "https://www.chess.com/game/live/777000111"]\n', "1. e4 e5 2. Nf3 Nc6 *"))
+    cc = analyse_game(pg, chess.WHITE, engine, 8)
+    assert cc["id"] == "cc-777000111" and cc["time_control"]["category"] == "rapid"
+    (pg,) = read_games(
+        '[Event "Rated game"]\n[Site "https://lichess.org/abcdefgh"]\n[Date "2026.12.09"]\n[White "Tester"]\n[Black "Rival"]\n'
+        '[Result "*"]\n[TimeControl "1800+0"]\n\n1. e4 e5 2. Nf3 Nc6 *\n'
+    )
+    assert analyse_game(pg, chess.WHITE, engine, 8)["time_control"]["category"] == "classical"
+    assert site_category("classical", True) == "rapid" and site_category("classical", False) == "classical"
+    assert site_category("blitz", True) == "blitz"
+    # A game stored before the rule was known is read by it all the same.
+    assert cat_of({"id": "cc-1", "link": "", "time_control": {"category": "classical"}}) == "rapid"
+    assert cat_of({"id": "x1", "link": "https://www.chess.com/game/live/5", "time_control": {"category": "classical"}}) == "rapid"
+    assert cat_of({"id": "li-abcdefgh", "link": "https://lichess.org/abcdefgh", "time_control": {"category": "classical"}}) == "classical"
+    assert cat_of({"id": "cc-3"}) == "unknown"

@@ -13,7 +13,8 @@ Gym.init(Core);
 const html = fs.readFileSync(path.join(__dirname, "../../docs/index.html"), "utf8");
 const start = html.indexOf('<script id="data" type="application/json">') + 42;
 const S = JSON.parse(html.slice(start, html.indexOf("</script>", start)).replace(/<\\\//g, "</")).static;
-const PACK_FILE = path.join(__dirname, "../../docs/data/pack.json");
+// COACH_PACK=<file> checks a freshly mined pack before it replaces the shipped one.
+const PACK_FILE = process.env.COACH_PACK || path.join(__dirname, "../../docs/data/pack.json");
 const DEPTH = 12;
 let engine, failed = 0, passed = 0;
 
@@ -91,6 +92,11 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
     for (let i = 0; i < 30; i++) recs.push({ ...FORK, id: "pk" + i, lv: 1 + (i % 5) });
     const pack = Gym.splitPack(recs.concat([SOUND, { id: "x", t: "nonsense" }]));
     assert.strictEqual(pack.puzzles.length, 30); assert.strictEqual(pack.safe.length, 1); assert.strictEqual(pack.themes.fork, 30);
+    // Pins and skewers are one set: a skewer record is filed with the pins, and its own text still says what it is.
+    const lines = Gym.splitPack([{ ...FORK, id: "p1", t: "pin" }, { ...FORK, id: "s1", t: "skewer", x: "Rb1 is a skewer." }]);
+    assert.deepStrictEqual(lines.themes, { pin: 2 }); assert.strictEqual(Gym.PACK_THEMES.pin.label, "Pins and skewers"); assert(!Gym.PACK_THEMES.skewer);
+    const sk = Gym.pickPack(lines, { n: 4, themes: ["pin"], srs: {}, today: 1, seed: 1 }).find(p => p.id === "s1");
+    assert(sk && sk.theme === "pk_pin" && sk.theme_label === "Pins and skewers" && sk.explanation === "Rb1 is a skewer.");
     const srs = { pk3: { box: 0, due: 5, seen: 1 }, pk4: { box: 2, due: 99, seen: 2 } };
     const picked = Gym.pickPack(pack, { n: 8, rating: 900, srs, today: 10, seed: "a" });
     assert.strictEqual(picked.length, 8);
@@ -307,9 +313,43 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
     assert.strictEqual(s.by_position[0].n, 2); assert.strictEqual(s.by_position[2].score_pct, 100);
   });
 
+  // What the pack's explanations claim is checked here on the board, with nothing taken from the miner:
+  // the material, the pieces taken along a line, and the words for them.
+  const VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 }, MAN = { p: "pawn", n: "knight", b: "bishop", r: "rook", q: "queen" }, ORDER = "pnbrq";
+  const material = (ch, side) => ch.board().reduce((sum, row) => sum + row.reduce((s, c) => s + (c ? (c.color === side ? 1 : -1) * VAL[c.type] : 0), 0), 0);
+  const men = list => Array.from(new Set(list)).sort((a, b) => VAL[b] - VAL[a] || ORDER.indexOf(a) - ORDER.indexOf(b))
+    .map(t => { const n = list.filter(x => x === t).length; return n === 1 ? "a " + MAN[t] : (n === 2 ? "two " : "three ") + MAN[t] + "s"; }).join(" and ");
+  // Play a line (SAN or UCI) from a position: the material it nets for `side`, what each side took (like for like left out), and the end position.
+  function follow(fen, moves, side) {
+    const ch = Core._.board(fen), start = material(ch, side), took = [], lost = [];
+    let promoted = false;
+    for (const m of moves) {
+      const mv = /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(m) ? ch.move({ from: m.slice(0, 2), to: m.slice(2, 4), promotion: m[4] }) : ch.move(m);
+      if (!mv) return null;
+      if (mv.captured) (mv.color === side ? took : lost).push(mv.captured);
+      if (mv.promotion) promoted = true;
+    }
+    took.slice().forEach(t => { const i = lost.indexOf(t); if (i >= 0) { lost.splice(i, 1); took.splice(took.indexOf(t), 1); } });
+    const tangled = l => l.length > 3 || new Set(l).size > 2;
+    return { gain: material(ch, side) - start, took, lost, promoted, end: ch,
+      words: (a, b) => (promoted || !a.length || tangled(a) || tangled(b) ? "material" : men(a) + (b.length ? " for " + men(b) : "")) };
+  }
+  // "…: 23...Rxd1+ 24. Kc2 Rxf3." -> ["Rxd1+", "Kc2", "Rxf3"]
+  const printedLine = text => text.replace(/ A back-rank mate\.$/, "").replace(/\.$/, "").split(": ").pop().split(/\s+/).map(t => t.replace(/^\d+\.(\.\.)?/, "")).filter(Boolean);
+  // The mate taught as "back rank": king on its own first rank, a rook or queen checking along it, its own men on every square in front of it.
+  function backRank(ch) {
+    const loser = ch.turn(), rows = ch.board(), r = loser === "w" ? 7 : 0, f = rows[r].findIndex(c => c && c.type === "k" && c.color === loser);
+    if (f < 0) return false;
+    const along = step => { for (let x = f + step; x >= 0 && x < 8; x += step) { const c = rows[r][x]; if (c) return c.color !== loser && (c.type === "r" || c.type === "q"); } return false; };
+    if (!along(1) && !along(-1)) return false;
+    for (let x = Math.max(0, f - 1); x <= Math.min(7, f + 1); x++) { const c = rows[loser === "w" ? 6 : 1][x]; if (!c || c.color !== loser) return false; }
+    return true;
+  }
+
   if (fs.existsSync(PACK_FILE)) {
+    const recs = JSON.parse(fs.readFileSync(PACK_FILE, "utf8")), pack = Gym.splitPack(recs);
     await test("the shipped pack: every line is legal and ends as its theme says", async () => {
-      const recs = JSON.parse(fs.readFileSync(PACK_FILE, "utf8")), pack = Gym.splitPack(recs), ids = {};
+      const ids = {};
       assert(pack.puzzles.length >= 100, "pack has " + pack.puzzles.length + " puzzles");
       assert(pack.safe.length >= 40, "pack has " + pack.safe.length + " sound moves");
       recs.forEach(r => { assert(!ids[r.id], "duplicate id " + r.id); ids[r.id] = 1; });
@@ -328,6 +368,7 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
         assert(it && it.answer === "blunder" && it.refutation.length, r.id);
       }
       for (const r of pack.safe) { const it = Gym.hydrateSafe({ rec: r, answer: "safe" }); assert(it && it.mv_san, "sound move " + r.id + " is not legal"); }
+      for (const r of pack.bad) { const it = Gym.hydrateSafe({ rec: r, answer: "blunder" }); assert(it && it.mv_san && it.refutation.length, "bad capture " + r.id + " is not legal"); }
     });
   } else console.log("skip the shipped pack (docs/data/pack.json not built)");
 
@@ -358,6 +399,12 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
         ch.move({ from: r.mv.slice(0, 2), to: r.mv.slice(2, 4), promotion: r.mv[4] });
         const after = (await engine.analyse(ch.fen(), 15, 1))[0], me = Core._.turnOf(r.pre);
         assert(Core._.winFor(before, me) - Core._.winFor(after, me) < 8, r.id + ": the 'sound' move loses ground");
+      }
+      for (const r of Gym.shuffle(pack.bad || [], rand).slice(0, 8)) {
+        const ch = Core._.board(r.pre), before = (await engine.analyse(r.pre, 15, 1))[0];
+        ch.move({ from: r.mv.slice(0, 2), to: r.mv.slice(2, 4), promotion: r.mv[4] });
+        const after = (await engine.analyse(ch.fen(), 15, 1))[0], me = Core._.turnOf(r.pre);
+        assert(Core._.winFor(before, me) - Core._.winFor(after, me) >= 10, r.id + ": the 'losing' capture does not lose");
       }
     });
   }
@@ -532,6 +579,99 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
     assert(pz && pz.kind === "move" && pz.verify && pz.prompt.includes("2 times") && pz.legal.includes(pz.solutions[0]) && pz.explanation.includes("each time"));
     assert.strictEqual(Gym.leaks(games.slice(0, 1)).filter(r => r.played_san === "a3").length, 1, "a single costly slip counts as well");
     assert(!rows.some(r => r.played_san === "e4"), "sound opening moves are not leaks");
+    // A deeper search can take back a few points: a repeated move only counts from 6 points a time.
+    const mild = JSON.parse(JSON.stringify(games));
+    mild.forEach(g => { g.plies.find(p => p.san === "a3").win_loss = 4.6; });
+    assert(!Gym.leaks(mild).some(r => r.played_san === "a3"), "a repeated move that costs under 6 points a time is no leak");
+    mild.forEach(g => { g.plies.find(p => p.san === "a3").win_loss = 6.5; });
+    assert(Gym.leaks(mild).some(r => r.played_san === "a3"), "from 6 points a time it is one");
+  });
+
+  await test("stored state of the wrong shape: what can be read is kept, the rest falls back", async () => {
+    // Training state: an array, a string, nothing at all.
+    [[1, 2, 3], "x", null, 7, undefined].forEach(bad => {
+      const N = Gym.normalise(bad);
+      assert.deepStrictEqual([N.xp, N.spar, N.days, N.skills, N.endgames, N.convert], [0, [], {}, {}, {}, {}]);
+    });
+    const N = Gym.normalise({ xp: 40, rating: 1010, days: { "2026-12-08": { xp: "30", n: null, ok: 2, blocks: "x" }, "2026-12-09": null, "2026-12-10": [1] },
+      skills: { safe: { n: "4", ok: 3, recent: 7 }, vision: "lots", move: null }, endgames: { kq: 5, kr: { streak: 2 } }, convert: [], spar: [{ lv: 1, r: "win" }, "junk", null, [2]] });
+    assert.strictEqual(N.xp, 40); assert.strictEqual(N.rating, 1010);
+    assert.deepStrictEqual(N.days, { "2026-12-08": { xp: 30, n: 0, ok: 2, sec: 0, blocks: {} } }, "a day that is not a record is dropped, numbers are numbers again");
+    assert.deepStrictEqual(N.skills, { safe: { n: 4, ok: 3, recent: "" } });
+    assert.deepStrictEqual(N.endgames, { kr: { streak: 2 } }); assert.deepStrictEqual(N.convert, {}); assert.deepStrictEqual(N.spar, [{ lv: 1, r: "win" }]);
+    // The damaged copy can be worked with: a day is logged and two copies merge.
+    Gym.logAttempt(N, "2026-12-08", "safe", true);
+    assert.strictEqual(N.days["2026-12-08"].n, 1);
+    assert.doesNotThrow(() => Gym.merge(N, [1, 2], "2026-12-10")); assert.doesNotThrow(() => Gym.merge("x", N, "2026-12-10"));
+    assert.doesNotThrow(() => Gym.dailyPlan({ day: "2026-12-10", hasGames: false, due: 0, counts: {}, focus: [], packThemes: [], packLeft: null, G: Gym.normalise({ days: { "2026-12-10": 5 } }), endgame: null }));
+
+    // Settings.
+    const D = { usernames: [], start_rating: 1050, target_rating: 1500, start_date: "2026-12-02", target_date: "2027-06-02", goal_category: "rapid", ratings: [] };
+    [null, "garbage", [1], 5].forEach(bad => assert.deepStrictEqual(Gym.cleanSettings(bad, D), D));
+    const c = Gym.cleanSettings({ usernames: "Tester", ratings: "1200", target_rating: "high", start_rating: "1100", start_date: 7, target_date: "2027-07-01", goal_category: 3, "import": "x", extra: true }, D);
+    assert.deepStrictEqual(c.usernames, ["Tester"], "a single name stored as text is a list of one");
+    assert.deepStrictEqual(c.ratings, []); assert.strictEqual(c.target_rating, 1500); assert.strictEqual(c.start_rating, 1100);
+    assert.strictEqual(c.start_date, "2026-12-02"); assert.strictEqual(c.target_date, "2027-07-01"); assert.strictEqual(c.goal_category, "rapid");
+    assert(!("import" in c)); assert.strictEqual(c.extra, true);
+    const r = Gym.cleanSettings({ usernames: ["Tester", "", 5, null, " Second "], ratings: [null, { date: "2026-12-05", category: "rapid", rating: 1100 }, { date: "2026-12-06", category: "rapid", rating: 0 }, "x", { rating: 1200 }], "import": { site: "lichess", user: "t" } }, D);
+    assert.deepStrictEqual(r.usernames, ["Tester", " Second "]); assert.deepStrictEqual(r.ratings, [{ date: "2026-12-05", category: "rapid", rating: 1100 }]); assert.deepStrictEqual(r["import"], { site: "lichess", user: "t" });
+    assert.deepStrictEqual(D.usernames, [], "the defaults themselves are not written to");
+  });
+
+  await test("settings changed in two places: each change is kept, nothing comes back from the dead", async () => {
+    const base = { usernames: ["Tester"], start_rating: 1050, target_rating: 1500, target_date: "2027-06-02", goal_category: "rapid", ratings: [{ date: "2026-12-01", category: "rapid", rating: 1050 }] };
+    const copy = o => JSON.parse(JSON.stringify(o));
+    // This device changed the goal; the other one added a username and today's rating.
+    const mine = Object.assign(copy(base), { target_rating: 1600 });
+    const theirs = Object.assign(copy(base), { usernames: ["Tester", "Second"], ratings: base.ratings.concat([{ date: "2026-12-10", category: "rapid", rating: 1111 }]) });
+    const m = Gym.mergeSettings(base, mine, theirs);
+    assert.strictEqual(m.target_rating, 1600); assert.deepStrictEqual(m.usernames, ["Tester", "Second"]); assert.strictEqual(m.ratings.length, 2);
+    assert.deepStrictEqual(Gym.mergeSettings(base, theirs, mine), m, "whichever side saves last, the outcome is the same");
+    // Nothing changed here: the stored copy stands, including a field this copy has never heard of.
+    assert.deepStrictEqual(Gym.mergeSettings(base, copy(base), Object.assign(copy(theirs), { "import": { site: "lichess", user: "t", n: 10, auto: true } }))["import"].user, "t");
+    // The same field changed on both sides: the one being saved now wins.
+    assert.strictEqual(Gym.mergeSettings(base, Object.assign(copy(base), { target_rating: 1600 }), Object.assign(copy(base), { target_rating: 1700 })).target_rating, 1600);
+    // A username removed here stays removed even though the stored copy still has it; one removed there does not come back from here.
+    const two = Object.assign(copy(base), { usernames: ["Tester", "OldName"] });
+    assert.deepStrictEqual(Gym.mergeSettings(two, Object.assign(copy(two), { usernames: ["Tester"] }), copy(two)).usernames, ["Tester"]);
+    assert.deepStrictEqual(Gym.mergeSettings(two, copy(two), Object.assign(copy(two), { usernames: ["Tester"] })).usernames, ["Tester"]);
+    // Names are the same name whatever their case; the same day's rating typed in on both sides is one entry, this side's.
+    assert.deepStrictEqual(Gym.mergeSettings(base, Object.assign(copy(base), { usernames: ["Tester", "second"] }), Object.assign(copy(base), { usernames: ["Tester", "Second"] })).usernames, ["Tester", "second"]);
+    const day = { date: "2026-12-10", category: "rapid" };
+    const both = Gym.mergeSettings(base, Object.assign(copy(base), { ratings: base.ratings.concat([Object.assign({ rating: 1120 }, day)]) }), Object.assign(copy(base), { ratings: base.ratings.concat([Object.assign({ rating: 1111 }, day)]) }));
+    assert.strictEqual(both.ratings.length, 2); assert.strictEqual(both.ratings.filter(x => x.date === "2026-12-10").length, 1);
+    // Nothing stored yet, or nothing known about where this copy started: no crash, and nothing of this copy is lost.
+    assert.deepStrictEqual(Gym.mergeSettings(base, mine, null), mine); assert.deepStrictEqual(Gym.mergeSettings(null, mine, undefined), mine);
+    const blind = Gym.mergeSettings({}, mine, theirs);
+    assert.strictEqual(blind.target_rating, 1600); assert.deepStrictEqual(blind.usernames, ["Tester", "Second"]); assert.strictEqual(blind.ratings.length, 2);
+    assert.deepStrictEqual(Gym.mergeSettings(base, "x", theirs), theirs);
+    // The inputs are left as they were.
+    assert.deepStrictEqual(mine.usernames, ["Tester"]); assert.strictEqual(theirs.target_rating, 1500);
+  });
+
+  await test("punish-it drills are made once per stored game and handed out as copies", async () => {
+    const [pg] = Core.readGames('[Event "t"]\n[Site "https://lichess.org/punishaa"]\n[White "Tester"]\n[Black "x"]\n[Result "*"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 4. Ng5 d5 5. exd5 Na5 6. d3 Bg4 7. Qxg4 *');
+    const g = await Core.analyseGame(pg, "w", engine, { depth: 10, themes: S.themes });
+    const first = Gym.punishPuzzles([g]);
+    assert.strictEqual(Gym.punishOf(g).length, first.length, "the list made from the game is remembered");
+    first.forEach(p => { p.scribble = 1; });
+    const again = Gym.punishPuzzles([g]);
+    assert(again.every(p => !p.scribble), "a change to one copy is not in the next");
+    first.forEach(p => { delete p.scribble; });
+    assert.deepStrictEqual(again, first);
+    // A list kept from an earlier visit is used as it is; a new record of the same game is worked out afresh.
+    const kept = [{ id: g.id + "-p99", fen: g.plies[0].fen, solutions: ["a2a3"], legal: ["a2a3"] }];
+    const twin = JSON.parse(JSON.stringify(g));
+    Gym.primePunish(twin, kept);
+    assert.deepStrictEqual(Gym.punishPuzzles([twin]).map(p => p.id), [g.id + "-p99"]);
+    assert.deepStrictEqual(Gym.punishPuzzles([JSON.parse(JSON.stringify(g))]), first);
+    // The same for the drills the review builds, through the same pair of calls.
+    const view = Core.buildView([g], { start_rating: 1050, target_rating: 1500, start_date: "2026-12-02", target_date: "2027-06-02" }, S, new Date("2026-12-10T00:00:00Z"));
+    assert.strictEqual(Core.puzzlesOf(g, S).length, view.puzzles.length);
+    assert.strictEqual(Core.puzzlesOf(g, { themes: S.themes }), null, "made with other tables: not the same drills");
+    const twin2 = JSON.parse(JSON.stringify(g));
+    Core.primePuzzles(twin2, S, []);
+    assert.strictEqual(Core.buildView([twin2], { start_rating: 1050, target_rating: 1500, start_date: "2026-12-02", target_date: "2027-06-02" }, S, new Date("2026-12-10T00:00:00Z")).puzzles.length, 0);
   });
 
   engine.quit();

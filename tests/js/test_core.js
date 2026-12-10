@@ -121,6 +121,10 @@ const first = a => { assert(a.errors.length, "expected an error to be flagged");
     assert(t && t.mate, "3.Bc4 threatens mate: " + JSON.stringify(a.threats));
     assert.deepStrictEqual(t.accept, ["h5f7"]); assert.strictEqual(t.handled, false);
     assert(!a.threats.some(x => x.ply === 4), "2.Qh5 only attacks a pawn: not a drill");
+    // 42.Rxf4 leaves the bishop on d5 to be taken, but what White is really after is 43.Rxf7+ Kxf7 44.h8=Q.
+    // A drill that takes Rxd5 for "the threat" would call the real one wrong: none is made.
+    const other = await run("8/ppp2pkP/4n1p1/1P1b4/5p2/P6P/3R1R1K/4r3 w - - 0 42", "42. Rxf4 Nxf4", "b");
+    assert.deepStrictEqual(other.threats, [], "no threat drill when the engine has something stronger: " + JSON.stringify(other.threats));
     const view = Core.buildView([a], CFG, S, new Date("2026-12-10T00:00:00Z"));
     const d = view.puzzles.find(p => p.kind === "threat");
     assert(d && d.move_side === "w" && d.side === "b" && d.legal.includes("h5f7") && d.prompt.includes("3.Bc4"));
@@ -182,6 +186,151 @@ const first = a => { assert(a.errors.length, "expected an error to be flagged");
     const a = await Core.analyseGame(pg, "w", engine, { depth: DEPTH, themes: S.themes });
     const view = Core.buildView([a], CFG, S, new Date("2026-12-10T00:00:00Z"));
     assert(!view.puzzles.some(p => p.kind === "threat" && p.fen === cur), "no drill asks what 1...g4 threatens: " + JSON.stringify(a.threats));
+  });
+
+  await test("a rebuilt view gives the same drills, and asking for less finds the same older threats", async () => {
+    // The older-threat check with a size to look for must agree with the full count on every stored threat.
+    const [pg] = Core.readGames(fs.readFileSync(path.join(__dirname, "../fixtures/lichess_blitz.pgn"), "utf8"));
+    const a = await Core.analyseGame(pg, "w", engine, { depth: DEPTH, themes: S.themes });
+    assert(a.threats.length >= 3, "the fixture game has threats to check");
+    a.threats.forEach(t => {
+      let prevFen = a.start_fen;
+      a.plies.forEach(p => { if (p.ply === t.ply - 2) prevFen = p.fen; });
+      const full = Core._.olderThreat(t.fen, prevFen);
+      [2, 3, 5, 9, 100].forEach(need => assert.strictEqual(Core._.olderThreat(t.fen, prevFen, need) >= need, full >= need, t.last_label + " with need " + need + " (full count " + full + ")"));
+    });
+    const cur = "5rk1/4qpbp/8/8/3Q2p1/5N2/R4PPP/6K1 w - - 0 2", prev = "5rk1/4qpbp/8/6p1/3Q4/5N2/R4PPP/6K1 b - - 1 1";
+    assert.strictEqual(Core._.olderThreat(cur, prev, 3) >= 3, true); assert.strictEqual(Core._.olderThreat(cur, prev, 100) >= 100, false);
+    // An older mate is found whatever is asked for: ...Qxg2 mate was there before 1...h6 and still is.
+    const m0 = "6k1/1b3ppp/2q5/8/8/8/5PPP/R5K1 b - - 0 1", m1 = "6k1/1b3pp1/2q4p/8/8/8/5PPP/R5K1 w - - 0 2";
+    assert.strictEqual(Core._.olderThreat(m1, m0), 100);
+    [2, 9, 100].forEach(need => assert.strictEqual(Core._.olderThreat(m1, m0, need), 100));
+    // The view is built from the same game objects again and again: the second build is the same, and its drills are fresh copies.
+    const v1 = Core.buildView([a], CFG, S, new Date("2026-12-10T00:00:00Z"));
+    v1.puzzles.forEach(p => { p.scribble = true; });
+    const v2 = Core.buildView([a], CFG, S, new Date("2026-12-10T00:00:00Z"));
+    assert(v2.puzzles.length >= 1 && v2.puzzles.length === v1.puzzles.length);
+    assert(v2.puzzles.every(p => !p.scribble), "a change made to a drill does not come back in the next build");
+    v1.puzzles.forEach(p => { delete p.scribble; });
+    assert.deepStrictEqual(v2.puzzles, v1.puzzles);
+    // The same game analysed again is a new record: its drills are made afresh, not taken from the old one.
+    const b = JSON.parse(JSON.stringify(a)); b.errors = []; b.threats = [];
+    assert.strictEqual(Core.buildView([b], CFG, S, new Date("2026-12-10T00:00:00Z")).puzzles.length, 0);
+    // The list of legal moves is the library's own, whatever was asked before.
+    const ch = Core._.board("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3"), one = Core._.legal(ch);
+    one.pop();
+    assert.deepStrictEqual(Core._.legal(ch).map(m => m.san), ch.moves(), "a caller cannot shorten the list for the next one");
+    assert.deepStrictEqual(Core._.legal(Core._.board("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 9 30")).map(m => m.san), ch.moves(), "the clocks do not change the moves");
+  });
+
+  // ---- reading PGN text: what is a game, and what is said about the ones left out ----
+  const HEAD = (extra, moves) => `[Event "Live Chess"]\n[Site "Chess.com"]\n[Date "2026.12.09"]\n[White "Tester"]\n[Black "Rival"]\n[Result "*"]\n${extra || ""}\n${moves}\n`;
+
+  await test("PGN reader: a variant game is left out and counted", async () => {
+    const text = HEAD('[Variant "Chess960"]\n[SetUp "1"]\n[FEN "bnrqkrnb/pppppppp/8/8/8/8/PPPPPPPP/BNRQKRNB w KQkq - 0 1"]\n', "1. e4 e5 *") + "\n" +
+      HEAD('[Variant "Crazyhouse"]\n', "1. e4 e5 2. Nf3 *") + "\n" + HEAD('[Variant "Standard"]\n', "1. d4 d5 *") + "\n" + HEAD('[Variant "From Position"]\n[SetUp "1"]\n[FEN "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1"]\n', "1. e4 *");
+    const r = Core.readGamesReport(text);
+    assert.strictEqual(r.variants, 2, "Chess960 and Crazyhouse are other games");
+    assert.deepStrictEqual(r.games.map(g => g.sans.join(" ")), ["d4 d5", "e4"]);
+    assert.strictEqual(r.broken.length, 0);
+    assert.deepStrictEqual(Core.readGames(text).map(g => g.sans.length), [2, 1], "readGames is the same list");
+    // A Chess960 start position is known by its castling rights even without the header.
+    const bare960 = Core.readGamesReport(HEAD('[SetUp "1"]\n[FEN "bnrqkrnb/pppppppp/8/8/8/8/PPPPPPPP/BNRQKRNB w KQkq - 0 1"]\n', "1. e4 e5 *"));
+    assert.deepStrictEqual([bare960.games.length, bare960.variants, bare960.broken.length], [0, 1, 0]);
+    const std = Core.readGamesReport(HEAD('[SetUp "1"]\n[FEN "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1"]\n', "1. O-O O-O-O *"));
+    assert.deepStrictEqual([std.games.map(g => g.sans.join(" ")), std.variants], [["O-O O-O-O"], 0]);
+  });
+
+  await test("PGN reader: castling written with zeros is castling", async () => {
+    const r = Core.readGamesReport(HEAD("", "1. e4 e5 2. Nf3 Nc6 3. Bc4 Bc5 4. 0-0 Nf6 5. d3 d6 6. Nc3 Be6 7. Bg5 Qd7 8. a3 0-0-0 *"));
+    assert.strictEqual(r.broken.length, 0, JSON.stringify(r.broken));
+    assert.strictEqual(r.games.length, 1);
+    assert.strictEqual(r.games[0].sans[6], "O-O"); assert.strictEqual(r.games[0].sans[15], "O-O-O");
+    assert.strictEqual(r.games[0].ucis[6], "e1g1"); assert.strictEqual(r.games[0].ucis[15], "e8c8");
+  });
+
+  await test("PGN reader: a game with a move that cannot be played is left out whole", async () => {
+    const good = HEAD("", "1. e4 e5 2. Nf3 Nc6 *");
+    const r = Core.readGamesReport(HEAD("", "1. e4 e5 2. Qxz9 Nc6 3. Nf3 *") + "\n" + good + "\n" + HEAD('[SetUp "1"]\n[FEN "4k3/8/8/8/8/8/3R4/4K3 b - - 0 33"]\n', "33... Ke7 34. Rd9 *"));
+    assert.strictEqual(r.games.length, 1, "only the sound game is read");
+    assert.deepStrictEqual(r.broken.map(b => b.move), ["2.Qxz9", "34.Rd9"]);
+    assert.strictEqual(r.broken[0].white, "Tester"); assert.strictEqual(r.broken[0].black, "Rival");
+    // Words in the move text are not skipped as if they were noise: the game is refused at the first of them.
+    const w = Core.readGamesReport(HEAD("", "1. e4 is best by test e5 *"));
+    assert.strictEqual(w.games.length, 0); assert.strictEqual(w.broken[0].move, "1...is");
+    const k = Core.readGamesReport(HEAD("", "1. e4 e5 2. Ke3 Nc6 *"));
+    assert.strictEqual(k.games.length, 0); assert.strictEqual(k.broken[0].move, "2.Ke3");
+    // Text that is not a game at all is not reported as a game with a bad move.
+    const n = Core.readGamesReport("hello there");
+    assert.deepStrictEqual([n.games.length, n.variants, n.broken.length], [0, 0, 0]);
+  });
+
+  await test("PGN reader: annotation signs are not moves, and where one game ends", async () => {
+    const r = Core.readGamesReport(HEAD("", "1. e4 $1 d5 !? 2. e5 +/- f5 3. exf6 e.p. !! Nxf6 = 4. Nf3 1/2-1/2"));
+    assert.strictEqual(r.broken.length, 0, JSON.stringify(r.broken));
+    assert.deepStrictEqual(r.games[0].sans, ["e4", "d5", "e5", "f5", "exf6", "Nxf6", "Nf3"]);
+    const bare = Core.readGamesReport("1. e4 e5 2. Nf3 Nc6");
+    assert.strictEqual(bare.games.length, 1, "a bare move list is still a game");
+    assert.strictEqual(bare.games[0].sans.length, 4);
+    const glued = Core.readGamesReport("1.e4! e5?! 2.Nf3 Nc6 (2... d6 3. d4) 3.Bb5 {[%clk 0:09:58]} a6 ; the rest of this line Qxz9\n4.Ba4 *");
+    assert.strictEqual(glued.broken.length, 0); assert.strictEqual(glued.games[0].sans.join(" "), "e4 e5 Nf3 Nc6 Bb5 a6 Ba4"); assert.strictEqual(glued.games[0].clocks[4], 598);
+    // Two games without an [Event] line are two games; two games run together on one line are not one game.
+    const two = Core.readGamesReport('[White "A"]\n[Black "B"]\n\n1. e4 e5 *\n\n[White "C"]\n[Black "D"]\n\n1. d4 d5 *\n');
+    assert.deepStrictEqual(two.games.map(g => g.sans.join(" ")), ["e4 e5", "d4 d5"]); assert.strictEqual(two.broken.length, 0);
+    assert.deepStrictEqual(two.games.map(g => g.white + "-" + g.black), ["A-B", "C-D"]);
+    const run = Core.readGamesReport("1. e4 e5 1-0 1. d4 d5 0-1");
+    assert.strictEqual(run.games.length, 0); assert.deepStrictEqual(run.broken.map(b => b.move), ["2.d4"]);
+  });
+
+  await test("time control: a 30-minute chess.com game is rapid, on Lichess it is classical", async () => {
+    const cc = (await Core.analyseGame(Core.readGames(HEAD('[TimeControl "1800"]\n[Link "https://www.chess.com/game/live/777000111"]\n', "1. e4 e5 2. Nf3 Nc6 *"))[0], "w", engine, { depth: 8, themes: S.themes }));
+    assert.strictEqual(cc.id, "cc-777000111"); assert.strictEqual(cc.time_control.category, "rapid");
+    const li = (await Core.analyseGame(Core.readGames('[Event "Rated game"]\n[Site "https://lichess.org/abcdefgh"]\n[Date "2026.12.09"]\n[White "Tester"]\n[Black "Rival"]\n[Result "*"]\n[TimeControl "1800+0"]\n\n1. e4 e5 2. Nf3 Nc6 *\n')[0], "w", engine, { depth: 8, themes: S.themes }));
+    assert.strictEqual(li.time_control.category, "classical");
+    // A game stored before the rule was known is read by it all the same, without a new analysis.
+    const old = { id: "cc-1", link: "", time_control: { category: "classical" } };
+    assert.strictEqual(Core._.catOf(old), "rapid");
+    assert.strictEqual(Core._.catOf({ id: "x1", link: "https://www.chess.com/game/live/5", time_control: { category: "classical" } }), "rapid");
+    assert.strictEqual(Core._.catOf({ id: "li-abcdefgh", link: "https://lichess.org/abcdefgh", time_control: { category: "classical" } }), "classical");
+    assert.strictEqual(Core._.catOf({ id: "cc-2", time_control: { category: "blitz" } }), "blitz");
+    assert.strictEqual(Core._.catOf({ id: "cc-3" }), "unknown");
+    // The goal's rating uses it: a 30-minute chess.com game counts towards the rapid goal.
+    const stored = Object.assign({}, cc, { time_control: Object.assign({}, cc.time_control, { category: "classical" }), player_rating: 1234, date: "2026-12-09" });
+    const view = Core.buildView([stored], Object.assign({ goal_category: "rapid" }, CFG), S, new Date("2026-12-10T00:00:00Z"));
+    assert.strictEqual(view.profile.goal.current_rating, 1234);
+  });
+
+  await test("games of one day are ordered by when they were played, not when they were analysed", async () => {
+    const g = (id, time, analysed, extra) => Object.assign({ id, date: "2026-12-09", analysed_at: analysed, pgn: time ? `[UTCDate "2026.12.09"]\n[UTCTime "${time}"]\n\n1. e4 *` : "1. e4 *" }, extra || {});
+    // An import hands over the newest game first, so the newest is analysed first.
+    const evening = g("cc-3", "21:15:00", "2026-12-10T08:00:01.000Z"), noon = g("cc-2", "12:00:00", "2026-12-10T08:00:02.000Z"), morning = g("cc-1", "07:30:00", "2026-12-10T08:00:03.000Z");
+    assert.deepStrictEqual(Core._.sortGames([evening, noon, morning]).map(x => x.id), ["cc-1", "cc-2", "cc-3"]);
+    assert.strictEqual(Core._.playedAt(evening), "2026-12-09T21:15:00");
+    // chess.com's end stamp is used when there is no UTC time; a game that does not say goes after the ones that do.
+    const ended = { id: "cc-4", date: "2026-12-09", analysed_at: "2026-12-10T08:00:00.000Z", pgn: '[EndDate "2026.12.09"]\n[EndTime "9:05:00 PST"]\n\n1. e4 *' };
+    assert.strictEqual(Core._.playedAt(ended), "2026-12-09T09:05:00");
+    const silent = g("zz-0", "", "2026-12-10T07:00:00.000Z");
+    assert.deepStrictEqual(Core._.sortGames([silent, evening, ended, morning]).map(x => x.id), ["cc-1", "cc-4", "cc-3", "zz-0"]);
+    // Days still come first.
+    const yesterday = Object.assign(g("cc-0", "23:59:00", "2026-12-10T09:00:00.000Z"), { date: "2026-12-08" });
+    assert.strictEqual(Core._.sortGames([morning, yesterday])[0].id, "cc-0");
+    // The latest rating is the one from the last game played.
+    const a = await Core.analyseGame(Core.readGames(HEAD('[TimeControl "600"]\n', "1. e4 e5 2. Nf3 Nc6 *"))[0], "w", engine, { depth: 8, themes: S.themes });
+    const mk = (id, time, analysed, rating) => Object.assign({}, a, { id, date: "2026-12-09", analysed_at: analysed, player_rating: rating, pgn: `[UTCDate "2026.12.09"]\n[UTCTime "${time}"]\n\n1. e4 e5 2. Nf3 Nc6 *` });
+    const view = Core.buildView([mk("cc-9", "22:00:00", "2026-12-10T08:00:00.000Z", 1111), mk("cc-8", "08:00:00", "2026-12-10T08:00:05.000Z", 1090)], Object.assign({ goal_category: "rapid" }, CFG), S, new Date("2026-12-10T12:00:00Z"));
+    assert.strictEqual(view.profile.goal.current_rating, 1111);
+  });
+
+  await test("a damaged stored game is told apart from a whole one", async () => {
+    const a = await Core.analyseGame(Core.readGames(HEAD("", "1. e4 e5 2. Nf3 Nc6 *"))[0], "w", engine, { depth: 8, themes: S.themes });
+    assert.strictEqual(Core.usableGame(a), true);
+    assert.strictEqual(Core.usableGame(JSON.parse(JSON.stringify(a))), true, "a game survives being stored");
+    [null, 7, "game", [], {}, { id: a.id }, Object.assign({}, a, { plies: null }), Object.assign({}, a, { errors: {} }), Object.assign({}, a, { time_control: null }),
+      Object.assign({}, a, { opening_review: {} }), Object.assign({}, a, { player: "both" }), Object.assign({}, a, { id: 12 }), Object.assign({}, a, { story: undefined })]
+      .forEach((bad, i) => assert.strictEqual(Core.usableGame(bad), false, "damaged record " + i));
+    // A list with entries of the wrong shape does not stop the ratings being read.
+    assert.doesNotThrow(() => Core._.ratingPoints({ ratings: "1200" }, [a], "rapid"));
+    assert.deepStrictEqual(Core._.ratingPoints({ ratings: [null, { date: "2026-12-01", category: "rapid", rating: 1100 }] }, [], "rapid").map(p => p.rating), [1100]);
   });
 
   engine.quit();

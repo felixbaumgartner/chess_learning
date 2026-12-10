@@ -5,9 +5,23 @@ The app needs drill material on day one, before the player has uploaded a game. 
 the pack is written by hand: weakened Stockfish plays club-level games against itself from
 common openings. At each position the miner looks at the move that was played and at a few
 other moves a club player might choose there (moves a very shallow search thinks are fine).
-Whenever such a move loses and exactly one reply clearly punishes it, that is a puzzle. Each
-is re-checked at a higher depth before it is kept, and the wording comes from the same board
-facts the game review uses.
+Whenever such a move loses and exactly one reply clearly punishes it, that is a candidate.
+
+The work is done in two steps:
+
+  1. The games are played and everything they turn up is kept in a candidates file
+     (`--candidates`, not part of the repository). This is the slow part.
+  2. Records are chosen from the candidates and each one is built again from nothing at a
+     higher depth (FINAL_DEPTH). Only what comes out as a record again goes into the pack,
+     with the line and the wording of that second build. `--select-only` repeats this step
+     without playing the games again, for instance after a change to the wording.
+
+Every line that is shown is walked move by move, each move the engine's own choice in the
+position it is played in, until the position is quiet; what a move "wins" is counted on
+exactly that line and said in pieces ("a knight", "a queen for a rook"). A puzzle's line is
+printed up to its last capture: the quiet moves after it change nothing in the count. A fork, pin or
+skewer is only called that when the line cashes it in the way the name says, and a mate is
+only called a back-rank mate when it is the textbook one.
 
 Three kinds of record come out, in one JSON array (one record per line):
 
@@ -15,18 +29,24 @@ Three kinds of record come out, in one JSON array (one record per line):
                `pre` is the position before the losing move `last`; the solver moves in the
                position after it. `sol` is the main line (solver, reply, solver, ...), `acc`
                the accepted moves at each solver step, `t` the theme, `lv` a difficulty step
-               1-5 (a heuristic, not a measured rating), `x` the explanation.
+               1-5 (a heuristic, not a measured rating), `x` the explanation. A mate puzzle
+               may have a slower mate next to its answer (the page says "there is a quicker
+               one"); every other puzzle has one move that is clearly best at every step.
   sound move   {"id", "k": "s", "pre", "mv", "re", "x"}  (+ "c": 1 for a capture)
-               a move that is sound at the verification depth, in an open position with a
-               real choice, and after which the engine's reply `re` wins no material.
+               a move that is sound at the final depth, in an open position with a real
+               choice, and after which best play (`re`, up to a quiet position) costs the
+               mover no material.
   bad capture  {"id", "k": "b", "pre", "mv", "re", "x"}
                a capture that loses material to the reply line `re`. Puzzles rarely start
                from one (taking back is not a tactic), so "safe or blunder?" gets them here.
 
 "Safe or blunder?" mixes the sound moves with the losing ones (the puzzles' `last` moves and
 the bad captures), half captures on each side, so that "a capture is safe" is no shortcut.
+For the same reason only a quarter of the captures on either side are take-backs by the
+side that is behind on material at that moment.
 
-Usage:  .venv/bin/python tools/mine_pack.py --games 2000 --workers 3
+Usage:  .venv/bin/python tools/mine_pack.py --workers 3             (both steps; about two hours)
+        .venv/bin/python tools/mine_pack.py --select-only             (step 2 again)
 """
 
 from __future__ import annotations
@@ -46,15 +66,19 @@ import chess.engine
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from chesscoach.analyze import _points, move_label  # noqa: E402
-from chesscoach.chessutil import NAMES, balance, best_capture_see, detect_motif, is_quiet, see, variation_san  # noqa: E402
+from chesscoach.analyze import move_label  # noqa: E402
+from chesscoach.chessutil import NAMES, VALUES, balance, best_capture_see, captured_piece_type, detect_motif, is_quiet, see, variation_san  # noqa: E402
+from chesscoach.chessutil import _defended, _is_target, _ray, _slider_dirs  # noqa: E402  (the tests detect_motif itself makes)
 from chesscoach.engine import find_engine, win_pct  # noqa: E402
 
 QUICK_DEPTH = 7  # a first look at each tempting move: only the ones that already look bad get a real search
 SCAN_DEPTH = 12  # every position of every game
 LINE_DEPTH = 14  # replies and follow-up moves of a candidate
-VERIFY_DEPTH = 16  # the final check a puzzle must pass
+VERIFY_DEPTH = 16  # the check a candidate must pass while the games are played
+FINAL_DEPTH = 20  # every record chosen for the pack is built once more at this depth; what does not come out as a record again is left out
+FINAL_LINE_DEPTH = 16  # replies and follow-up moves in that final check
 MAX_SOLVER_MOVES = 3
+ONLY_SENSIBLE = 20  # win%: when every other move is this much worse, a move is no choice and no "safe or blunder?" question
 
 BOOK = [
     "e4 e5 Nf3 Nc6 Bc4 Bc5 c3 Nf6 d3 d6",
@@ -103,6 +127,7 @@ THEMES = ("mate1", "mate2", "mate3", "hanging", "fork", "pin", "skewer", "discov
 
 _engines: dict = {}
 _collect = True  # set per game in the worker: are sound moves and bad captures still wanted?
+_game = None  # the engine starts afresh (empty hash) whenever this changes: once per game played, once per record in the final check
 
 
 def _engine(kind: str) -> chess.engine.SimpleEngine:
@@ -115,7 +140,7 @@ def _engine(kind: str) -> chess.engine.SimpleEngine:
 
 def lines(board: chess.Board, depth: int, multipv: int) -> list[dict]:
     """Top lines for the side to move, scores from its point of view."""
-    infos = _engine("analyst").analyse(board, chess.engine.Limit(depth=depth), multipv=multipv)
+    infos = _engine("analyst").analyse(board, chess.engine.Limit(depth=depth), multipv=multipv, game=_game)
     out = []
     for info in infos:
         if "score" not in info or not info.get("pv"):
@@ -141,67 +166,187 @@ def only_move(ev: list[dict], gap: float) -> bool:
         return False  # a forced move is nothing to find
     best, second = ev[0], ev[1]
     if best["mate"] is not None and best["mate"] > 0:
-        # The puzzle asks for "the forced checkmate", so another winning move is no problem;
-        # a second forced mate would be.
-        return not (second["mate"] is not None and second["mate"] > 0)
+        # A mate puzzle asks for the quickest mate, so another winning move is no problem, and
+        # neither is a slower mate: the page tells the solver there is a quicker one. A second
+        # move that mates just as fast would be a second answer.
+        return not (second["mate"] is not None and 0 < second["mate"] <= best["mate"])
     return best["win"] >= 80 and (best["cp"] or 0) >= 200 and best["win"] - second["win"] >= gap
 
 
-def settle(board: chess.Board, moves: list[chess.Move], pov: chess.Color, min_plies: int, max_plies: int = 10) -> tuple[int, int, bool]:
-    """Where the forcing play started by `moves` has calmed down, and what it won for `pov`.
+def play_out(board: chess.Board, start: list[chess.Move], pov: chess.Color, min_plies: int, max_plies: int = 10) -> tuple[list[chess.Move], int, bool]:
+    """`start`, then the engine's own first choice at every step, until nothing forcing is left.
 
-    Returns (plies, net material, quiet). `plies` is the first quiet position at or after `min_plies`;
-    the explanation prints the line exactly that far and names exactly that gain, so the reader can
-    count it on the board. When the line never calms down within `max_plies`, `quiet` is False and
-    the material is the balance at its end with the capture still hanging settled statically.
+    A long engine line can only be trusted near its root, so the line is not read off one search:
+    every move after `start` comes from a fresh search of the position it is played in. Returns
+    (line, net material for `pov`, quiet). The explanation prints exactly this line and names exactly
+    this gain, so the reader can count it on the board. `quiet` is False when the play has not calmed
+    down within `max_plies`; the material then has the capture still hanging settled statically.
     """
     b = board.copy(stack=False)
-    start = balance(b, pov)
-    played = 0
-    for i, mv in enumerate(moves[:max_plies]):
+    base = balance(b, pov)
+    line: list[chess.Move] = []
+    for mv in start:
         if mv not in b.legal_moves:
-            break
+            return line, 0, False
         b.push(mv)
-        played += 1
+        line.append(mv)
+    while True:
         if b.is_game_over():
-            return played, balance(b, pov) - start, True
-        nxt = moves[i + 1] if i + 1 < len(moves) else None
-        if played >= min_plies and is_quiet(b, nxt):
-            return played, balance(b, pov) - start, True
-    pending = best_capture_see(b) if played else 0
-    return played, balance(b, pov) - start + (pending if b.turn == pov else -pending), False
+            return line, balance(b, pov) - base, True
+        ev = lines(b, LINE_DEPTH, 1)
+        nxt = ev[0]["pv"][0] if ev else None
+        if nxt is not None and len(line) >= min_plies and is_quiet(b, nxt):
+            return line, balance(b, pov) - base, True
+        if nxt is None or len(line) >= max_plies:
+            break
+        b.push(nxt)
+        line.append(nxt)
+    pending = best_capture_see(b)
+    return line, balance(b, pov) - base + (pending if b.turn == pov else -pending), False
 
 
-def motif_pays(board: chess.Board, pv: list[chess.Move]) -> bool:
-    """A fork, pin or skewer is only called that when the line cashes it in: the piece that makes it is
-    not simply taken, and one of the pieces it attacks (or the one behind it) is won afterwards."""
-    if len(pv) < 3:
+def to_last_take(board: chess.Board, line: list[chess.Move], keep: int) -> list[chess.Move]:
+    """`line` up to its last capture or promotion, and never shorter than `keep` moves. What comes after
+    is best play too, but nothing more is won or lost in it: printing it only hides the point."""
+    b = board.copy(stack=False)
+    last = 0
+    for i, mv in enumerate(line):
+        if b.is_capture(mv) or mv.promotion:
+            last = i + 1
+        b.push(mv)
+    return line[:max(keep, last)]
+
+
+def haul(board: chess.Board, line: list[chess.Move], pov: chess.Color) -> tuple[list[int], list[int], bool]:
+    """What `pov` took and what it gave up along `line` (piece types), and whether a pawn was promoted on the way.
+    A trade of like for like is left out: it is not part of the story."""
+    took: list[int] = []
+    lost: list[int] = []
+    promoted = False
+    b = board.copy(stack=False)
+    for mv in line:
+        victim = captured_piece_type(b, mv)
+        if victim:
+            (took if b.turn == pov else lost).append(victim)
+        promoted = promoted or bool(mv.promotion)
+        b.push(mv)
+    for pt in list(took):
+        if pt in lost:
+            took.remove(pt)
+            lost.remove(pt)
+    return took, lost, promoted
+
+
+def _men(pieces: list[int]) -> str:
+    """[rook, pawn, pawn] -> "a rook and two pawns"."""
+    parts = []
+    for pt in sorted(set(pieces), key=lambda p: -VALUES[p]):
+        n = pieces.count(pt)
+        parts.append(f"a {NAMES[pt]}" if n == 1 else f"{'two' if n == 2 else 'three'} {NAMES[pt]}s")
+    return " and ".join(parts)
+
+
+def in_words(took: list[int], lost: list[int], promoted: bool = False) -> str | None:
+    """"a knight", "a rook for a bishop", "a queen and a pawn for a rook". None when the exchange is too
+    tangled to say in one breath (or a pawn was promoted): the text then says "material" and the line shows it."""
+    if promoted or not took or len(took) > 3 or len(lost) > 3 or len(set(took)) > 2 or len(set(lost)) > 2:
+        return None
+    return _men(took) + (" for " + _men(lost) if lost else "")
+
+
+def _line_motif(after: chess.Board, square: int, piece_type: int, mover: chess.Color) -> tuple[str, int, int] | None:
+    """The pin or skewer `detect_motif` sees along the lines of the piece that just moved to `square`:
+    its name, the square of the man in front and the square of the man behind."""
+    for d in _slider_dirs(piece_type):
+        hits = _ray(after, square, d)
+        if len(hits) < 2:
+            continue
+        (sq1, p1), (sq2, p2) = hits
+        if p1.color == mover or p2.color == mover:
+            continue
+        v1, v2 = VALUES[p1.piece_type], VALUES[p2.piece_type]
+        if p2.piece_type == chess.KING and p1.piece_type != chess.PAWN:
+            return "pin", sq1, sq2
+        if p1.piece_type == chess.KING and v2 >= 3:
+            return "skewer", sq1, sq2
+        if v1 > v2 >= 3 and v1 > VALUES[piece_type]:
+            return "skewer", sq1, sq2
+        if v2 > v1 >= 3 and v2 > VALUES[piece_type] and not _defended(after, sq2, not mover):
+            return "pin", sq1, sq2
+    return None
+
+
+def motif_pays(board: chess.Board, line: list[chess.Move], motif: str) -> bool:
+    """A fork, pin or skewer is only called that when the line cashes it in the way the name says.
+
+    Fork: the forking piece is not simply taken, and it is the piece that then takes one of the men it
+    attacked, on the square where that man stood. Skewer: the same piece takes the man in front or the
+    one behind it. Pin: the pinned man is taken where it stands (by anything), or the pinning piece takes
+    the man behind it. Anything else the line wins is a combination, not this idea.
+    """
+    if len(line) < 3:
         return False
-    m1 = pv[0]
+    m1 = line[0]
+    solver = board.turn
+    piece_type = m1.promotion or board.piece_type_at(m1.from_square)
     b = board.copy(stack=False)
     b.push(m1)
-    targets = {sq for sq in b.attacks(m1.to_square) if b.piece_at(sq) is not None and b.color_at(sq) != board.turn}
-    if pv[1] not in b.legal_moves or pv[1].to_square == m1.to_square:
-        return False
-    b.push(pv[1])
-    for k in range(2, min(len(pv), 7), 2):
-        mv = pv[k]
+    here = m1.to_square
+    mine: set[int] = set()  # squares where that piece itself has to make the capture
+    anyone: set[int] = set()  # squares where any capture counts
+    if motif == "fork":
+        mine = {t for t in b.attacks(here) if b.piece_at(t) is not None and b.color_at(t) != solver and _is_target(b, piece_type, t)}
+    else:
+        found = _line_motif(b, here, piece_type, solver)
+        if found is None or found[0] != motif:
+            return False
+        _, front, behind = found
+        if motif == "pin":
+            anyone, mine = {front}, {behind}
+        else:
+            mine = {front, behind}
+    for mv in line[1:]:
         if mv not in b.legal_moves:
             return False
-        if b.is_capture(mv) and (mv.from_square == m1.to_square or mv.to_square in targets):
-            return True
+        if b.turn != solver:
+            if mv.to_square == here:
+                return False  # the piece is simply taken
+            mine.discard(mv.from_square)
+            anyone.discard(mv.from_square)
+        else:
+            if b.is_capture(mv) and (mv.to_square in anyone or (mv.from_square == here and mv.to_square in mine)):
+                return True
+            if mv.from_square == here:
+                return False  # it went somewhere else: whatever is won, it is not this idea
         b.push(mv)
-        if k + 1 >= len(pv) or pv[k + 1] not in b.legal_moves:
-            return False
-        b.push(pv[k + 1])
     return False
 
 
-def build_puzzle(pre: chess.Board, last: chess.Move, win_before: float, mating: bool = False) -> dict | None:
+def textbook_back_rank(mated: chess.Board) -> bool:
+    """The mate taught under that name, and nothing looser: the king on its own back rank, checked along
+    the rank by a rook or queen, with every square in front of it filled by its own men."""
+    loser = mated.turn
+    king = mated.king(loser)
+    if king is None or chess.square_rank(king) != (0 if loser == chess.WHITE else 7):
+        return False
+    checkers = list(mated.checkers())
+    if len(checkers) != 1 or mated.piece_type_at(checkers[0]) not in (chess.ROOK, chess.QUEEN) or chess.square_rank(checkers[0]) != chess.square_rank(king):
+        return False
+    ahead = chess.square_rank(king) + (1 if loser == chess.WHITE else -1)
+    for f in range(max(0, chess.square_file(king) - 1), min(7, chess.square_file(king) + 1) + 1):
+        p = mated.piece_at(chess.square(f, ahead))
+        if p is None or p.color != loser:
+            return False
+    return True
+
+
+def build_puzzle(pre: chess.Board, last: chess.Move, win_before: float | None, mating: bool = False, first: str | None = None) -> dict | None:
     """`pre` + `last` gives the puzzle position. Returns a verified puzzle or None.
 
     `mating` says a shallow look found a forced mate: mates are worth keeping even when the
-    solver was already better, a material win only when the game was still open.
+    solver was already better, a material win only when the game was still open. The final
+    check calls this again at its own depth with `win_before` None and `first`, the answer
+    the candidate had: a candidate whose answer is no longer the one clear move is dropped.
     """
     board = pre.copy(stack=False)
     last_was_capture = pre.is_capture(last)
@@ -209,17 +354,18 @@ def build_puzzle(pre: chess.Board, last: chess.Move, win_before: float, mating: 
     solver = board.turn
     if board.is_game_over() or len(board.piece_map()) < 8:
         return None
-    if win_before > (92 if mating else 70) or not -4 <= balance(board, solver) <= (9 if mating else 4):
+    if not -4 <= balance(board, solver) <= (9 if mating else 4):
+        return None
+    if win_before is not None and win_before > (92 if mating else 70):
         return None
 
     ver = lines(board, VERIFY_DEPTH, 3)
     if not ver:
         return None
     best = ver[0]
-    pv = best["pv"]
-    m1 = pv[0]
+    m1 = best["pv"][0]
     mate = best["mate"] if best["mate"] is not None and best["mate"] > 0 else None
-    if mate is None and (mating and win_before > 70):
+    if mate is None and mating and (win_before is None or win_before > 70):
         return None
     if mate is not None and mate > 3:
         return None
@@ -228,36 +374,45 @@ def build_puzzle(pre: chess.Board, last: chess.Move, win_before: float, mating: 
         if not 1 <= len(first_accept) <= 2:
             return None
         if m1 not in first_accept:
-            m1, pv = first_accept[0], [first_accept[0]]
+            m1 = first_accept[0]
     else:
         if not only_move(ver, 22):
             return None
         first_accept = [m1]
+    if first is not None and first not in [m.uci() for m in first_accept]:
+        return None
     # Taking back on the square where the opponent just captured is a recapture, not a tactic.
     if last_was_capture and m1.to_square == last.to_square and not mate:
         return None
+    if win_before is None and not mate:
+        # The page calls the losing move a mistake. At this depth it still has to be one.
+        was = lines(pre, LINE_DEPTH, 1)
+        if not was or was[0]["win"] - (100 - best["win"]) < 10:
+            return None
 
-    # Follow the engine's line for as long as the solver still has exactly one good move.
+    # Carry on for as long as the solver still has exactly one good move. The defender's reply is its
+    # best one in the position it is played in (a fresh search), not whatever the first search guessed.
     sol, acc = [m1], [first_accept]
     b = board.copy(stack=False)
     b.push(m1)
-    k = 1
-    while len(acc) < MAX_SOLVER_MOVES and not b.is_game_over() and k + 1 < len(pv):
-        reply, move = pv[k], pv[k + 1]
-        if reply not in b.legal_moves:
+    while len(acc) < MAX_SOLVER_MOVES and not b.is_game_over():
+        rep = lines(b, LINE_DEPTH, 1)
+        if not rep:
             break
+        reply = rep[0]["pv"][0]
         b2 = b.copy(stack=False)
         b2.push(reply)
-        if b2.is_game_over() or move not in b2.legal_moves:
+        if b2.is_game_over():
             break
         nxt = lines(b2, LINE_DEPTH, 2)
         if not nxt:
             break
+        move = nxt[0]["pv"][0]
         if nxt[0]["mate"] == 1:
             step = mates_in_one(b2)
             if move not in step:
                 break
-        elif only_move(nxt, 18) and nxt[0]["pv"][0] == move:
+        elif only_move(nxt, 18):
             step = [move]
         else:
             break
@@ -265,30 +420,29 @@ def build_puzzle(pre: chess.Board, last: chess.Move, win_before: float, mating: 
         acc.append(step)
         b = b2
         b.push(move)
-        k += 2
 
-    shown, quiet = 0, True
+    line: list[chess.Move] = sol
+    what, gain = None, 0
     if mate:
         if not b.is_checkmate() or len(acc) != mate:
             return None
-        gain = 0
     else:
-        # The gain is counted on the plies that get printed, no further.
-        shown, gain, quiet = settle(board, pv, solver, max(2, len(sol)))
-        if gain < 2:
+        # What the move wins is counted on the line that gets printed, and only once the play has calmed
+        # down: a line that never does is no puzzle a club player can check on the board.
+        line, gain, quiet = play_out(board, sol, solver, max(2, len(sol)))
+        if not quiet or gain < 2:
             return None
+        line = to_last_take(board, line, len(sol))
+        what = in_words(*haul(board, line, solver)) or "material"
 
     # Theme: what the first move is, on the board, and only when the line bears it out.
     motif = detect_motif(board, m1)
-    if motif in ("fork", "pin", "skewer") and not motif_pays(board, pv):
-        motif = None
-    back_rank = False
+    if motif in ("fork", "pin", "skewer") and not motif_pays(board, line, motif):
+        # A rook that checks the king and then takes what stood behind it attacks two men, but the idea
+        # that wins is the skewer. The line decides the name.
+        motif = next((m for m in ("skewer", "pin") if m != motif and motif_pays(board, line, m)), None)
     if mate:
         theme = f"mate{mate}"
-        before_last = board.copy(stack=False)
-        for mv in sol[:-1]:
-            before_last.push(mv)
-        back_rank = detect_motif(before_last, sol[-1]) == "back_rank_mate"
     elif board.is_capture(m1) and see(board, m1) >= 2:
         theme = "hanging"
     elif motif in ("fork", "pin", "skewer"):
@@ -308,20 +462,18 @@ def build_puzzle(pre: chess.Board, last: chess.Move, win_before: float, mating: 
     level = max(1, min(5, level))
 
     label = move_label(board, m1)
+    shown = variation_san(board, line, len(line))
     if mate:
-        text = f"Checkmate in {mate}: {variation_san(board, sol, 8)}." + (" A back-rank mate." if back_rank else "")
+        text = f"Checkmate in {mate}: {shown}." + (" A back-rank mate." if textbook_back_rank(b) else "")
+    elif theme == "hanging":
+        victim = NAMES[chess.PAWN if board.is_en_passant(m1) else board.piece_type_at(m1.to_square)]
+        text = f"{label} wins {what}: the {victim} on {chess.square_name(m1.to_square)} was not properly defended." + (f" Line: {shown}." if len(line) > 1 else "")
+    elif theme in ("fork", "pin", "skewer"):
+        text = f"{label} is a {theme} that wins {what}: {shown}."
+    elif theme == "discovered":
+        text = f"{label} is a discovered attack that wins {what}: {shown}."
     else:
-        line = variation_san(board, pv, shown)
-        wins = f"wins {_points(gain)}" if quiet else "wins material"
-        if theme == "hanging":
-            victim = NAMES[chess.PAWN if board.is_en_passant(m1) else board.piece_type_at(m1.to_square)]
-            text = f"{label} wins material: the {victim} on {chess.square_name(m1.to_square)} was not properly defended. Line: {line}."
-        elif theme in ("fork", "pin", "skewer"):
-            text = f"{label} is a {theme} that {wins}: {line}."
-        elif theme == "discovered":
-            text = f"{label} is a discovered attack that {wins}: {line}."
-        else:
-            text = f"{label} {wins} by force: {line}."
+        text = f"{label} wins {what} by force: {shown}."
     rec = {
         "pre": pre.fen(),
         "last": last.uci(),
@@ -343,26 +495,33 @@ def open_position(pre: chess.Board, win: float) -> bool:
 
 
 def sound_move(pre: chess.Board, move: chess.Move) -> dict | None:
-    """`move` looked sound at scan depth. Keep it only if it still is at the verification depth, and the
-    engine's reply wins no material: a sound sacrifice is no example of a safe move."""
-    before = lines(pre, VERIFY_DEPTH, 1)
+    """`move` looked sound at scan depth. Keep it only if it still is at the verification depth, and best
+    play after it costs the mover nothing: a sound sacrifice is no example of a safe move. The reply line
+    that is shown runs until the position is quiet, so it never stops in the middle of an exchange.
+    A move with no sensible alternative (the queen has to be taken back) is left out: "safe or blunder?"
+    about the only move there is teaches nothing."""
+    before = lines(pre, VERIFY_DEPTH, 3)
     after = pre.copy(stack=False)
     after.push(move)
     if after.is_game_over() or not before or not open_position(pre, before[0]["win"]):
+        return None
+    others = [ln for ln in before if ln["pv"][0] != move]
+    if not others or before[0]["win"] - others[0]["win"] >= ONLY_SENSIBLE:
         return None
     reply = lines(after, VERIFY_DEPTH, 1)
     if not reply or before[0]["win"] - (100 - reply[0]["win"]) > 2:
         return None
     mover = pre.turn
-    pv = reply[0]["pv"]
-    quoted = pv[:3]
-    if settle(pre, [move] + quoted, mover, 1 + len(quoted))[1] < 0 or settle(pre, [move] + pv, mover, 2)[1] < 0:
+    line, gain, quiet = play_out(pre, [move, reply[0]["pv"][0]], mover, 2, 7)
+    if not quiet or gain < 0:
         return None
-    rec = {"k": "s", "pre": pre.fen(), "mv": move.uci(), "re": [m.uci() for m in quoted],
-           "x": f"{move_label(pre, move)} is sound. The engine's best reply is {variation_san(after, quoted, 3)}, and you are no worse off than before.",
+    rec = {"k": "s", "pre": pre.fen(), "mv": move.uci(), "re": [m.uci() for m in line[1:]],
+           "x": f"{move_label(pre, move)} is sound. Best play from here is {variation_san(after, line[1:], 6)}, and you are no worse off than before.",
            "_key": pre.board_fen() + " " + move.uci()}
     if pre.is_capture(move):
         rec["c"] = 1
+    if balance(pre, mover) < 0:
+        rec["_behind"] = 1
     return rec
 
 
@@ -377,14 +536,17 @@ def bad_capture(pre: chess.Board, move: chess.Move) -> dict | None:
     if not reply or before[0]["win"] - (100 - reply[0]["win"]) < 20:
         return None
     mover = pre.turn
-    pv = reply[0]["pv"]
-    shown, gain, quiet = settle(pre, [move] + pv, mover, 2)
-    if not quiet or gain > -2 or not 2 <= shown <= 6:  # a line short enough to follow
+    line, gain, quiet = play_out(pre, [move, reply[0]["pv"][0]], mover, 2, 6)  # a line short enough to follow
+    if not quiet or gain > -2:
         return None
+    took, lost, promoted = haul(pre, line, mover)
     side = "White" if mover == chess.WHITE else "Black"
-    return {"k": "b", "pre": pre.fen(), "mv": move.uci(), "re": [m.uci() for m in pv[: shown - 1]],
-            "x": f"After {variation_san(after, pv, shown - 1)} {side} has lost {_points(gain)}.",
-            "_key": pre.board_fen() + " " + move.uci()}
+    rec = {"k": "b", "pre": pre.fen(), "mv": move.uci(), "re": [m.uci() for m in line[1:]],
+           "x": f"After {variation_san(after, line[1:], 5)} {side} has lost {in_words(lost, took, promoted) or 'material'}.",
+           "_key": pre.board_fen() + " " + move.uci()}
+    if balance(pre, mover) < 0:
+        rec["_behind"] = 1
+    return rec
 
 
 def looks_risky(board: chess.Board, move: chess.Move) -> bool:
@@ -473,9 +635,10 @@ def file_records(found: list[dict], ply: int, puzzles: list[dict], bad: list[dic
 
 def play_game(job: tuple[int, bool]) -> dict:
     """One self-play game. `job` is (seed, also collect sound moves and bad captures)."""
-    global _collect
+    global _collect, _game
     seed, collect = job
     _collect = collect
+    _game = seed
     rng = random.Random(seed)
     player = _engine("player")
     board = chess.Board()
@@ -520,7 +683,7 @@ def play_game(job: tuple[int, bool]) -> dict:
         if board.fullmove_number > 5 and rng.random() < st["wild"]:
             move = rng.choice(list(board.legal_moves))
         else:
-            move = player.play(board, chess.engine.Limit(depth=st["depth"]), options={"Skill Level": st["skill"]}).move
+            move = player.play(board, chess.engine.Limit(depth=st["depth"]), options={"Skill Level": st["skill"]}, game=seed).move
         prev = (board.copy(stack=False), move, mover_win)
         board.push(move)
     return {"puzzles": puzzles, "safe": safe, "bad": bad}
@@ -544,43 +707,136 @@ def dump(path: Path, records: list[dict]) -> None:
     path.write_text("[\n" + ",\n".join(json.dumps(r, separators=(",", ":")) for r in records) + "\n]\n")
 
 
-def write_pack(found: dict, sound: dict, losing: dict, args) -> str:
-    rng = random.Random(args.seed)
-    by_theme: dict[str, list[dict]] = {t: [] for t in THEMES}
-    for key in sorted(found):
-        by_theme[found[key]["t"]].append(dict(found[key]))
+def keep_candidates(path: Path, args, games: int, found: dict, sound: dict, losing: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps({"seed": args.seed, "games": games, "puzzles": list(found.values()),
+                               "sound": list(sound.values()), "bad": list(losing.values())}, separators=(",", ":")))
+    tmp.replace(path)
+
+
+def _final_init() -> None:
+    global VERIFY_DEPTH, LINE_DEPTH
+    VERIFY_DEPTH, LINE_DEPTH = FINAL_DEPTH, FINAL_LINE_DEPTH
+
+
+def final_check(job: tuple[str, dict]) -> dict | None:
+    """One candidate, built again from nothing at the final depth. None when it does not hold up."""
+    global _game
+    kind, rec = job
+    _game = rec["_key"]  # a fresh engine state for every record: the result does not depend on what was checked before
+    pre = chess.Board(rec["pre"])
+    if kind == "p":
+        return build_puzzle(pre, chess.Move.from_uci(rec["last"]), None, rec["t"].startswith("mate"), rec["sol"][0])
+    move = chess.Move.from_uci(rec["mv"])
+    return sound_move(pre, move) if kind == "s" else bad_capture(pre, move)
+
+
+def _squares(fen: str) -> str:
+    out = ""
+    for ch in fen.split(" ")[0]:
+        out += "." * int(ch) if ch.isdigit() else "" if ch == "/" else ch
+    return out
+
+
+def without_lookalikes(records: list[dict], move_of, seen: dict[str, list[str]], within: int = 12) -> list[dict]:
+    """The same trap from the same opening turns up in game after game with a pawn moved here or there.
+    One of each is enough: a record is left out when an earlier one has the same move in a position that
+    differs on at most `within` squares. `seen` carries the earlier ones across calls."""
     out = []
-    for t in THEMES:
-        items = by_theme[t]
+    for r in records:
+        sq, mv = _squares(r["pre"]), move_of(r)
+        if any(sum(a != b for a, b in zip(sq, other)) <= within for other in seen.get(mv, [])):
+            continue
+        seen.setdefault(mv, []).append(sq)
+        out.append(r)
+    return out
+
+
+def confirm(pool, kind: str, queues: dict[str, list[dict]], quota: dict[str, int], group_of) -> dict[str, list[dict]]:
+    """Put candidates through the final check, group by group in the order given, until every group has
+    its quota or has run dry. A record counts for the group its checked form belongs to (a fork may
+    come back as a combination); when that group is full it is left out."""
+    kept: dict[str, list[dict]] = {g: [] for g in quota}
+    at = {g: 0 for g in queues}
+    tried = 0
+    while True:
+        batch: list[dict] = []
+        for g in queues:
+            need = quota.get(g, 0) - len(kept.get(g, []))
+            if need <= 0:
+                continue
+            take = queues[g][at[g]: at[g] + need + need // 4 + 2]
+            at[g] += len(take)
+            batch += take
+        if not batch:
+            return kept
+        for new in pool.imap(final_check, [(kind, r) for r in batch]):
+            tried += 1
+            if new is None:
+                continue
+            g = group_of(new)
+            if g in kept and len(kept[g]) < quota[g]:
+                kept[g].append(new)
+        print(f"  final check ({kind}): {tried} tried, kept " + ", ".join(f"{g} {len(v)}/{quota[g]}" for g, v in kept.items()), file=sys.stderr, flush=True)
+
+
+def build_pack(found: dict, sound: dict, losing: dict, args) -> str:
+    """Choose from everything the games turned up, check each choice again at the final depth, write the file."""
+    rng = random.Random(args.seed)
+
+    def shuffled(records: dict) -> list[dict]:
+        items = [dict(records[key]) for key in sorted(records)]
         rng.shuffle(items)
-        out += items[: args.per_theme]
+        return items
+
+    with mp.Pool(args.workers, initializer=_final_init) as pool:
+        seen: dict[str, list[str]] = {}
+        every = without_lookalikes(shuffled(found), lambda r: r["sol"][0], seen)
+        by_theme = confirm(pool, "p", {t: [p for p in every if p["t"] == t] for t in THEMES}, {t: args.per_theme for t in THEMES}, lambda r: r["t"])
+
+        # Sound moves: half captures, half quiet moves. Most sound captures in a game are take-backs by the
+        # side that is a piece down for the moment, and most losing captures are not: unless that is evened
+        # out, "behind on material, so taking is safe" answers the drill without a look at the board.
+        seen = {}
+        safe_all = without_lookalikes(shuffled(sound), lambda r: r["mv"], seen)
+        caps = args.safe // 2
+        groups = {
+            "take-back": [s for s in safe_all if s.get("c") and balance(chess.Board(s["pre"]), chess.Board(s["pre"]).turn) < 0],
+            "capture": [s for s in safe_all if s.get("c") and balance(chess.Board(s["pre"]), chess.Board(s["pre"]).turn) >= 0],
+            "quiet": [s for s in safe_all if not s.get("c")],
+        }
+        safe_kind = lambda r: "quiet" if not r.get("c") else "take-back" if r.get("_behind") else "capture"  # noqa: E731
+        safe = confirm(pool, "s", groups, {"take-back": caps // 4, "capture": caps - caps // 4, "quiet": args.safe - caps}, safe_kind)
+
+        seen = {}
+        bad_all = without_lookalikes(shuffled(losing), lambda r: r["mv"], seen)
+        groups = {
+            "take-back": [s for s in bad_all if balance(chess.Board(s["pre"]), chess.Board(s["pre"]).turn) < 0],
+            "capture": [s for s in bad_all if balance(chess.Board(s["pre"]), chess.Board(s["pre"]).turn) >= 0],
+        }
+        # The same share of take-backs among the losing captures as the sound ones ended up with.
+        got = len(safe["take-back"]) + len(safe["capture"])
+        behind = round(args.bad * len(safe["take-back"]) / got) if got else args.bad // 4
+        bad = confirm(pool, "b", groups, {"take-back": behind, "capture": args.bad - behind}, lambda r: "take-back" if r.get("_behind") else "capture")
+
+    out = [p for t in THEMES for p in by_theme[t]]
     out.sort(key=lambda p: (p["lv"], THEMES.index(p["t"]), p["pre"]))
-    for p in out:
-        p["id"] = record_id(p)
-    # Sound moves: half captures, half quiet moves, as far as the supply goes.
-    safe = [dict(sound[key]) for key in sorted(sound)]
-    rng.shuffle(safe)
-    caps, quiet = [s for s in safe if s.get("c")], [s for s in safe if not s.get("c")]
-    n_caps = min(len(caps), args.safe // 2)
-    n_quiet = min(len(quiet), args.safe - n_caps)
-    safe = caps[: min(len(caps), args.safe - n_quiet)] + quiet[:n_quiet]
-    bad = [dict(losing[key]) for key in sorted(losing)]
-    rng.shuffle(bad)
-    bad = bad[: args.bad]
-    for s in safe + bad:
-        s["id"] = record_id(s)
+    rest = safe["capture"] + safe["take-back"] + safe["quiet"] + bad["capture"] + bad["take-back"]
+    for r in out + rest:
+        r["id"] = record_id(r)
     records = [{k: p[k] for k in ("id", "pre", "last", "sol", "acc", "t", "lv", "x", "lc") if k in p} for p in out]
-    records += [{k: s[k] for k in ("id", "k", "pre", "mv", "re", "x", "c") if k in s} for s in safe + bad]
+    records += [{k: s[k] for k in ("id", "k", "pre", "mv", "re", "x", "c") if k in s} for s in rest]
     path = Path(args.out)
     dump(path, records)
-    counts = {t: sum(1 for p in out if p["t"] == t) for t in THEMES}
+    counts = {t: len(by_theme[t]) for t in THEMES}
     return (f"{path}: {len(out)} puzzles {counts} ({sum(1 for p in out if p.get('lc'))} start from a capture), "
-            f"{len(safe)} sound moves ({sum(1 for s in safe if s.get('c'))} captures), {len(bad)} bad captures")
+            f"sound moves { {g: len(v) for g, v in safe.items()} }, bad captures { {g: len(v) for g, v in bad.items()} }")
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--games", type=int, default=600)
+    ap.add_argument("--games", type=int, default=1600)
     ap.add_argument("--workers", type=int, default=max(1, (mp.cpu_count() or 2) - 1))
     ap.add_argument("--seed", type=int, default=20261209)
     ap.add_argument("--per-theme", type=int, default=90, help="most puzzles kept per theme")
@@ -588,6 +844,10 @@ def main() -> int:
     ap.add_argument("--bad", type=int, default=160, help="most bad-capture records kept")
     ap.add_argument("--safe-games", type=int, default=300, help="sound moves and bad captures are collected from the first N games only (they are plentiful)")
     ap.add_argument("--out", default=str(ROOT / "docs" / "data" / "pack.json"))
+    ap.add_argument("--candidates", default=str(ROOT / "tools" / ".pack_candidates.json"),
+                    help="everything the games turned up is kept here, so that the choice and the final check can be redone without playing the games again")
+    ap.add_argument("--mine-only", action="store_true", help="play the games and write the candidates file; build no pack")
+    ap.add_argument("--select-only", action="store_true", help="play no games: choose and check from the candidates file")
     ap.add_argument("--reid", action="store_true", help="mine nothing: give the records of the existing pack their content-derived ids")
     args = ap.parse_args()
 
@@ -600,29 +860,38 @@ def main() -> int:
         print(f"{path}: {len(records)} records re-identified", file=sys.stderr)
         return 0
 
-    for line in BOOK:  # a typo in the book should fail loudly, not shrink the pack
-        b = chess.Board()
-        for san in line.split():
-            b.push_san(san)
-
-    t0 = time.time()
     found: dict[str, dict] = {}
     sound: dict[str, dict] = {}
     losing: dict[str, dict] = {}
-    with mp.Pool(args.workers) as pool:
-        jobs = [(args.seed + i, i < args.safe_games) for i in range(args.games)]
-        # imap, not imap_unordered: the pack must not depend on which worker finished first.
-        for n, res in enumerate(pool.imap(play_game, jobs), 1):
-            for p in res["puzzles"]:
-                found.setdefault(p["_key"], p)
-            for s in res["safe"]:
-                sound.setdefault(s["_key"], s)
-            for s in res["bad"]:
-                losing.setdefault(s["_key"], s)
-            if n % 20 == 0 or n == args.games:
-                print(f"{n}/{args.games} games, {time.time() - t0:.0f}s, " + write_pack(found, sound, losing, args), file=sys.stderr, flush=True)
+    if args.select_only:
+        kept = json.loads(Path(args.candidates).read_text())
+        found = {p["_key"]: p for p in kept["puzzles"]}
+        sound = {s["_key"]: s for s in kept["sound"]}
+        losing = {s["_key"]: s for s in kept["bad"]}
+        print(f"{args.candidates}: {kept['games']} games, {len(found)} puzzles, {len(sound)} sound moves, {len(losing)} bad captures", file=sys.stderr)
+    else:
+        for line in BOOK:  # a typo in the book should fail loudly, not shrink the pack
+            b = chess.Board()
+            for san in line.split():
+                b.push_san(san)
+        t0 = time.time()
+        with mp.Pool(args.workers) as pool:
+            jobs = [(args.seed + i, i < args.safe_games) for i in range(args.games)]
+            # imap, not imap_unordered: the pack must not depend on which worker finished first.
+            for n, res in enumerate(pool.imap(play_game, jobs), 1):
+                for p in res["puzzles"]:
+                    found.setdefault(p["_key"], p)
+                for s in res["safe"]:
+                    sound.setdefault(s["_key"], s)
+                for s in res["bad"]:
+                    losing.setdefault(s["_key"], s)
+                if n % 20 == 0 or n == args.games:
+                    keep_candidates(Path(args.candidates), args, n, found, sound, losing)
+                    print(f"{n}/{args.games} games, {time.time() - t0:.0f}s: {len(found)} puzzles, {len(sound)} sound moves, {len(losing)} bad captures", file=sys.stderr, flush=True)
+    if args.mine_only:
+        return 0
 
-    print("wrote " + write_pack(found, sound, losing, args), file=sys.stderr)
+    print("wrote " + build_pack(found, sound, losing, args), file=sys.stderr)
     return 0
 
 

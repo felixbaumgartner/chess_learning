@@ -180,7 +180,8 @@ const server = http.createServer((req, res) => {
     await h.playHere("promo", 0);
     await h.move("e7", "e8");
     const open1 = await h.has("[data-promo=q]");
-    await page.click(`#pboard .sq[data-i="${sq("g3")}"]`);
+    // The choice lies over the board: a click on the dimmed board beside it takes the move back.
+    await page.click(".promo-pick", { position: { x: 6, y: 6 } });
     check(open1 && !(await h.has("[data-promo=q]")) && (await h.placement()) === "8/4P1k1/8/8/8/8/6K1/8", "a click on the board withdraws the promotion");
     await h.move("e7", "e8"); await page.click("#p-promo-x");
     check(!(await h.has("[data-promo=q]")) && /Your move/.test(await h.text("#p-status")), "so does Cancel");

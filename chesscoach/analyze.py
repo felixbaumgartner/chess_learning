@@ -28,15 +28,18 @@ from .engine import CP_CAP, Engine, Eval, move_accuracy
 from .themes import THEMES
 from .pgnio import (
     ParsedGame,
+    from_chess_com,
     game_date,
     game_id,
     opening_family,
     opening_name,
     termination,
+    site_category,
+    web_link,
 )
 
 BLUNDER, MISTAKE, INACCURACY = 20.0, 10.0, 5.0  # win% given away
-ANALYSIS_VERSION = 2  # same number as docs/app/core.js; bump both when the output changes
+ANALYSIS_VERSION = 3  # same number as docs/app/core.js; bump both when the output changes
 PHASES = ("opening", "middlegame", "endgame")
 OPENING_TOLERANCE_MOVES = 8
 
@@ -508,7 +511,11 @@ def analyse_game(
             passed = pass_turn(before)
             if found and passed is not None:
                 pass_ev = engine.evaluate(passed, max(8, depth - 4))
-                if best_ev.win_for(mover) - pass_ev.win_for(mover) >= 8:
+                free = pass_ev.pv[0].uci() if pass_ev.pv else None
+                # The drill takes the captures and mates found on the board as "the threat". That only holds
+                # when the engine, given a free move, would play one of them: when it has something stronger
+                # in mind, the player who names that would be told it is not the threat.
+                if best_ev.win_for(mover) - pass_ev.win_for(mover) >= 8 and any(t["uci"] == free for t in found):
                     remains = any(threat_remains(after.copy(stack=False), t) for t in found)
                     big = klass in ("mistake", "blunder")
                     outcome = ("missed" if big else "allowed_ok") if remains else ("dealt_but_error" if big else "dealt")
@@ -678,12 +685,12 @@ def analyse_game(
         "player_rating": _rating("WhiteElo" if color == chess.WHITE else "BlackElo"),
         "opponent_rating": _rating("BlackElo" if color == chess.WHITE else "WhiteElo"),
         "date": game_date(pg.headers),
-        "link": pg.headers.get("Link") or (pg.headers.get("Site") if "http" in pg.headers.get("Site", "") else None),
+        "link": web_link(pg.headers.get("Link")) or web_link(pg.headers.get("Site")),
         "time_control": {
             "raw": tc.raw,
             "base": tc.base,
             "increment": tc.increment,
-            "category": tc.category,
+            "category": site_category(tc.category, from_chess_com(pg.headers)),
         },
         "eco": pg.headers.get("ECO"),
         "opening": name,

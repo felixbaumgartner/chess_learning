@@ -22,7 +22,7 @@
   var PHASES = ["opening", "middlegame", "endgame"];
   var OPENING_TOLERANCE_MOVES = 8;
   var MAJOR = { blunder: 1, mistake: 1 };
-  var ANALYSIS_VERSION = 2; // bump when stored games should be re-analysed (new fields, better rules)
+  var ANALYSIS_VERSION = 3; // bump when stored games should be re-analysed (new fields, better rules)
   var GENERIC_NAMES = { "": 1, "?": 1, anonymous: 1, anon: 1, white: 1, black: 1, player: 1 };
 
   /* ------------------------------------------------------------ evaluation maths */
@@ -67,7 +67,18 @@
   function turnOf(fen) { return fen.split(" ")[1]; }
   function moveNoOf(fen) { return parseInt(fen.split(" ")[5], 10) || 1; }
   function uciOf(m) { return m.from + m.to + (m.promotion || ""); }
-  function legal(ch) { return ch.moves({ verbose: true }); }
+  /* The legal moves of a position, with their names. The chess library names a move by generating every move
+   * again, so one list costs as much as forty; the same positions are asked for many times while a view is
+   * built, and each is worked out once. The clocks at the end of a FEN do not change the moves. */
+  var LEGAL = {}, LEGAL_N = 0;
+  function legal(ch) {
+    var f = ch.fen(), k = f.slice(0, f.lastIndexOf(" ", f.lastIndexOf(" ") - 1)), hit = LEGAL[k];
+    if (!hit) {
+      if (LEGAL_N >= 6000) { LEGAL = {}; LEGAL_N = 0; }
+      hit = LEGAL[k] = ch.moves({ verbose: true }); LEGAL_N++;
+    }
+    return hit.slice();
+  }
   function findMove(ch, uci) {
     var ms = legal(ch);
     for (var i = 0; i < ms.length; i++) if (uciOf(ms[i]) === uci) return ms[i];
@@ -281,6 +292,12 @@
     }
     return tc;
   }
+  /* chess.com calls every live game of ten minutes or more rapid (30|0, 60|0 as well); only Lichess has "classical". */
+  function webLink(v) { v = String(v || "").trim(); return /^https?:\/\/[^\s"'<>]+$/i.test(v) ? v : null; }
+  function fromChessCom(headers) { return /chess\.com/i.test((headers.Site || "") + " " + (headers.Link || "")); }
+  function siteCategory(category, onChessCom) { return category === "classical" && onChessCom ? "rapid" : category; }
+  /* The time-control class of a stored game. Games stored before the rule above was known are read by it too. */
+  function catOf(g) { return siteCategory((g.time_control || {}).category || "unknown", /chess\.com/i.test(g.link || "") || /^cc-/.test(g.id || "")); }
   function parseClock(comment) {
     var m = /\[%clk\s+(\d+):(\d{1,2}):(\d{1,2}(?:\.\d+)?)\]/.exec(comment || "");
     return m ? parseInt(m[1], 10) * 3600 + parseInt(m[2], 10) * 60 + parseFloat(m[3]) : null;
@@ -290,20 +307,58 @@
     if (text.indexOf("\n") >= 0 || text.indexOf("[") >= 0) return false;
     return text.split("/").length === 8 && !!board(text);
   }
-  /* Every game in a PGN string: {headers, sans, ucis, clocks, startFen, tc, pgn}. */
-  function readGames(text) {
-    text = text.replace(/\r\n?/g, "\n").replace(/^﻿/, "").trim();
-    var chunks = /^\[Event\s/m.test(text) ? text.split(/\n(?=\[Event\s)/) : [text], out = [];
+  /* Variants are other games with other rules: reviewing one by the rules of chess would teach the wrong thing. */
+  function standardVariant(v) { v = (v || "").trim().toLowerCase(); return !v || v === "standard" || v === "from position" || v === "chess"; }
+  /* A start position whose castling rights only make sense in Chess960 (king off the e-file, or a rook off its corner). */
+  function chess960Start(fen) {
+    var parts = String(fen).split(" "), rights = parts[2] || "-", rows = (parts[0] || "").split("/");
+    if (rights === "-" || rows.length !== 8) return false;
+    if (/[^KQkq]/.test(rights)) return true;
+    function rank(row) { return row.replace(/\d/g, function (d) { return "        ".slice(0, +d); }); }
+    function odd(row, king, rook, k, q) {
+      var r = rank(row), kf = r.indexOf(king), f, rf;
+      if (kf < 0) return false;
+      if (rights.indexOf(k) >= 0) { rf = -1; for (f = 7; f > kf; f--) if (r[f] === rook) { rf = f; break; } if (rf >= 0 && (kf !== 4 || rf !== 7)) return true; }
+      if (rights.indexOf(q) >= 0) { rf = -1; for (f = 0; f < kf; f++) if (r[f] === rook) { rf = f; break; } if (rf >= 0 && (kf !== 4 || rf !== 0)) return true; }
+      return false;
+    }
+    return odd(rows[7], "K", "R", "K", "Q") || odd(rows[0], "k", "r", "k", "q");
+  }
+  /* The games in a PGN text: a new one starts at an [Event] line, or at any header line that follows move text. */
+  function splitGames(text) {
+    var isHeader = /^\s*\[\w+\s+"(?:[^"\\]|\\.)*"\]\s*$/, chunks = [], cur = [], moves = false;
+    text.split("\n").forEach(function (ln) {
+      var head = isHeader.test(ln);
+      if (head && cur.length && (moves || /^\s*\[Event\s/.test(ln))) { chunks.push(cur.join("\n")); cur = []; moves = false; }
+      if (!head && ln.trim()) moves = true;
+      cur.push(ln);
+    });
+    if (cur.length) chunks.push(cur.join("\n"));
+    return chunks;
+  }
+  function plyLabel(startFen, done, tok) {
+    var parts = startFen.split(" "), black = parts[1] === "b", no = parseInt(parts[5], 10) || 1, k = done + (black ? 1 : 0);
+    return (no + Math.floor(k / 2)) + (k % 2 ? "..." : ".") + tok;
+  }
+  /* Every game in a PGN string, and what was left out and why:
+   * { games: [{headers, sans, ucis, clocks, startFen, tc, pgn}], variants: how many games of a chess variant,
+   *   broken: [{white, black, move}] games with a move that cannot be played where it stands }.
+   * A game is taken whole or not at all: the part before an unreadable move is not a game the player played. */
+  function readGamesReport(text) {
+    text = String(text || "").replace(/\r\n?/g, "\n").replace(/^﻿/, "").trim();
+    var chunks = splitGames(text), out = [], variants = 0, broken = [];
     chunks.forEach(function (chunk) {
       chunk = chunk.trim();
       if (!chunk) return;
       var headers = {}, re = /^\s*\[(\w+)\s+"((?:[^"\\]|\\.)*)"\]\s*$/gm, h;
       while ((h = re.exec(chunk))) headers[h[1]] = h[2].replace(/\\"/g, '"');
+      if (!standardVariant(headers.Variant)) { variants++; return; }
       var body = chunk.replace(/^\s*\[\w+\s+"(?:[^"\\]|\\.)*"\]\s*$/gm, "");
       var startFen = headers.FEN || START_FEN, ch = board(startFen);
       if (!ch) return;
-      var sans = [], ucis = [], clocks = [], i = 0, depth = 0, n = body.length;
-      while (i < n) {
+      if (chess960Start(startFen)) { variants++; return; }
+      var sans = [], ucis = [], clocks = [], i = 0, depth = 0, n = body.length, bad = null, ended = false;
+      while (i < n && !bad) {
         var c = body[i];
         if (c === "{") {
           var end = body.indexOf("}", i);
@@ -321,17 +376,27 @@
           i = j;
           if (depth > 0) continue;
           tok = tok.replace(/^\d+\.+/, "");
-          if (!tok || /^\$\d+$/.test(tok) || /^(1-0|0-1|1\/2-1\/2|\*)$/.test(tok) || /^\d+\.*$/.test(tok)) continue;
-          var mv = ch.move(tok.replace(/[!?]+$/, ""), { sloppy: true });
-          if (!mv) break;
+          // Not moves: annotation glyphs, results, bare move numbers, "e.p.", evaluation signs.
+          if (/^(1-0|0-1|1\/2-1\/2|½-½|\*)$/.test(tok)) { ended = true; continue; }
+          if (!tok || /^\$\d+$/.test(tok) || /^\d+\.*$/.test(tok) || /^[!?]+$/.test(tok) || /^e\.?p\.?$/i.test(tok) || /^[-+=\/~∞±∓]+$/.test(tok)) continue;
+          // A move after the result: two games run together, not one game.
+          if (ended) { bad = plyLabel(startFen, sans.length, tok); break; }
+          // Castling written with zeros.
+          var san = tok.replace(/[!?]+$/, "").replace(/^0-0-0/, "O-O-O").replace(/^0-0/, "O-O");
+          var mv = ch.move(san, { sloppy: true });
+          if (!mv) { bad = plyLabel(startFen, sans.length, tok); break; }
           sans.push(mv.san); ucis.push(uciOf(mv)); clocks.push(null);
         }
       }
+      // Text with no headers and no first move is not a game at all, rather than a game with a bad move.
+      if (bad && !sans.length && !Object.keys(headers).length) return;
+      if (bad) { broken.push({ white: headers.White || "?", black: headers.Black || "?", move: bad }); return; }
       if (!sans.length) return;
       out.push({ headers: headers, sans: sans, ucis: ucis, clocks: clocks, startFen: startFen, tc: parseTimeControl(headers.TimeControl), pgn: chunk, white: headers.White || "?", black: headers.Black || "?" });
     });
-    return out;
+    return { games: out, variants: variants, broken: broken };
   }
+  function readGames(text) { return readGamesReport(text).games; }
   function hashStr(s) {
     var h1 = 0x811c9dc5, h2 = 0x1b873593;
     for (var i = 0; i < s.length; i++) { h1 = Math.imul(h1 ^ s.charCodeAt(i), 16777619); h2 = Math.imul(h2 + s.charCodeAt(i), 0x85ebca6b) ^ (h2 >>> 13); }
@@ -516,20 +581,28 @@
   /* The biggest threat that was on the board before the opponent's last move and still is: 100 for a mate in
    * one, otherwise what a capture wins (0: none). A threat drill asks what the last move threatens; when
    * something at least as big was hanging anyway, that question has no clean answer and no drill is made. */
-  function olderThreat(fen, prevFen) {
+  function olderThreat(fen, prevFen, need) {
     var b = board(fen), nb = b && passTurn(b), prev = prevFen ? board(prevFen) : null, top = 0;
     if (!nb || !prev) return 0;
-    legal(nb).forEach(function (m) {
-      push(nb, m);
-      var mate = nb.in_checkmate();
-      nb.undo();
-      var gain = !mate && isCapture(m) ? see(nb, m) : 0;
-      if (!mate && gain < 2) return;
-      var pm = findMove(prev, uciOf(m));
-      if (!pm) return;
-      if (mate) { push(prev, pm); if (prev.in_checkmate()) top = 100; prev.undo(); }
-      else if (isCapture(pm) && see(prev, pm) >= 2) top = Math.max(top, gain);
-    });
+    // With `need`, only a threat at least that big is looked for: moves that cannot reach it are not searched.
+    var floor = Math.max(2, need || 0), before = null, moves = legal(nb);
+    function was(m) {
+      if (!before) { before = {}; legal(prev).forEach(function (x) { before[uciOf(x)] = x; }); }
+      return before[uciOf(m)] || null;
+    }
+    for (var i = 0; i < moves.length; i++) {
+      var m = moves[i], pm;
+      if (/#$/.test(m.san)) { pm = was(m); if (pm && /#$/.test(pm.san)) return 100; continue; }
+      if (floor >= 100 || !isCapture(m)) continue;
+      // A capture nets at most what it takes: one that cannot beat the best so far is not worth an exchange count.
+      var most = (m.captured ? VAL[m.captured] : 0) + (m.promotion ? VAL[m.promotion] - 1 : 0);
+      if (most < floor || most <= top) continue;
+      pm = was(m);
+      if (!pm || !isCapture(pm)) continue;
+      var gain = see(nb, m);
+      if (gain < 2 || gain <= top) continue;
+      if (see(prev, pm) >= 2) { top = gain; if (need && top >= need) return top; }
+    }
     return top;
   }
   function threatText(t) {
@@ -666,8 +739,11 @@
       if (isPlayer && i >= 1 && !before.in_check()) {
         var thr = findThreats(fenB, fens[i - 1]);
         if (thr.length) {
-          var passed = passTurn(before), passEv = (await evaluate(passed.fen(), Math.max(8, depth - 4), 1))[0];
-          if (winFor(bestEv, mover) - winFor(passEv, mover) >= 8) {
+          var passed = passTurn(before), passEv = (await evaluate(passed.fen(), Math.max(8, depth - 4), 1))[0], free = passEv.pv[0] || null;
+          // The drill takes the captures and mates found on the board as "the threat". That only holds when the
+          // engine, given a free move, would play one of them: when it has something stronger in mind, the
+          // player who names that would be told it is not the threat.
+          if (winFor(bestEv, mover) - winFor(passEv, mover) >= 8 && thr.some(function (t) { return t.uci === free; })) {
             threats.push({ ply: i + 1, fen: fenB, last_move: pg.ucis[i - 1], last_san: pg.sans[i - 1], last_label: moveLabel(fens[i - 1], pg.sans[i - 1]),
               accept: thr.map(function (t) { return t.uci; }), threat_san: thr[0].san, mate: thr[0].mate, wins: thr[0].wins,
               text: thr.map(threatText).join("; "), played_san: san, played_label: ply.label, best_san: ply.best_san,
@@ -734,12 +810,13 @@
     }
     var name = openingName(pg.headers, pg.sans);
     function rating(key) { var v = parseInt(pg.headers[key], 10); return isNaN(v) ? null : v; }
-    var link = pg.headers.Link || ((pg.headers.Site || "").indexOf("http") >= 0 ? pg.headers.Site : null);
+    // The link becomes something to click on: only a web address is kept, whatever the header says.
+    var link = webLink(pg.headers.Link) || webLink(pg.headers.Site);
     return {
       id: gameId(pg), v: ANALYSIS_VERSION, source: "app", analysed_at: new Date().toISOString(), engine: engine.name || "Stockfish (browser)", depth: depth,
       white: pg.white, black: pg.black, player: color === "w" ? "white" : "black", player_name: color === "w" ? pg.white : pg.black, opponent_name: color === "w" ? pg.black : pg.white,
       player_rating: rating(color === "w" ? "WhiteElo" : "BlackElo"), opponent_rating: rating(color === "w" ? "BlackElo" : "WhiteElo"),
-      date: gameDate(pg.headers), link: link, time_control: { raw: tc.raw, base: tc.base, increment: tc.increment, category: tc.category },
+      date: gameDate(pg.headers), link: link, time_control: { raw: tc.raw, base: tc.base, increment: tc.increment, category: siteCategory(tc.category, fromChessCom(pg.headers)) },
       eco: pg.headers.ECO || null, opening: name, opening_family: openingFamily(name), result: result, termination: term, moves: Math.floor((n + 1) / 2), start_fen: pg.startFen,
       player_summary: sideSummary(true), opponent_summary: sideSummary(false), story: story, opening_review: openingReview(pg, color, winsPlayer), time: timeInfo, errors: errors, threats: threats, plies: plies, coach_notes: "", pgn: pg.pgn
     };
@@ -774,7 +851,7 @@
   function slimGame(g, S) {
     return {
       id: g.id, date: g.date, headline: headline(g), player: g.player, white: g.white, black: g.black, opponent: g.opponent_name, opponent_rating: g.opponent_rating, player_rating: g.player_rating,
-      result: g.result, termination: g.termination, opening: g.opening, tc: g.time_control.category, moves: g.moves, link: g.link, start: g.start_fen.split(" ")[0], source: g.source || "repo",
+      result: g.result, termination: g.termination, opening: g.opening, tc: catOf(g), moves: g.moves, link: g.link, start: g.start_fen.split(" ")[0], start_turn: g.start_fen.split(" ")[1] === "b" ? "b" : "w", start_no: parseInt(g.start_fen.split(" ")[5], 10) || 1, source: g.source || "repo",
       you: { accuracy: g.player_summary.accuracy, blunder: g.player_summary.blunder, mistake: g.player_summary.mistake, inaccuracy: g.player_summary.inaccuracy },
       opp: { accuracy: g.opponent_summary.accuracy, blunder: g.opponent_summary.blunder, mistake: g.opponent_summary.mistake, inaccuracy: g.opponent_summary.inaccuracy },
       story: g.story, time: g.time, lessons: gameLessons(g, S), opening_issues: g.opening_review.issues.map(function (i) { return S.opening_issues[i]; }), notes: g.coach_notes || "",
@@ -782,15 +859,31 @@
       errors: g.errors.map(function (e) { return { ply: e.ply, label: e.label, "class": e["class"], theme: e.theme, explanation: e.explanation, best: e.best_san, line: e.best_line, loss: e.win_loss, flags: e.flags.map(function (f) { return S.flags[f]; }).filter(Boolean), spent: e.spent }; })
     };
   }
+  /* A stored game the views can show. A record that is cut off or of a shape no version of the app wrote is left out,
+   * so that one damaged game cannot take the whole page down. */
+  function usableGame(g) {
+    return !!(g && typeof g === "object" && typeof g.id === "string" && Array.isArray(g.plies) && Array.isArray(g.errors) && g.time_control && typeof g.time_control === "object" &&
+      g.player_summary && g.opponent_summary && g.story && g.opening_review && Array.isArray(g.opening_review.issues) && typeof g.start_fen === "string" && (g.player === "white" || g.player === "black"));
+  }
+  /* When a game was played, from its own record (UTCDate and UTCTime, else the end stamp chess.com writes): "" when it does not say. */
+  function playedAt(g) {
+    var pgn = g.pgn || "", d = /\[UTCDate\s+"(\d{4})\.(\d{2})\.(\d{2})"\]/.exec(pgn), t = /\[UTCTime\s+"(\d{1,2}):(\d{2}):(\d{2})"\]/.exec(pgn);
+    if (!d || !t) { d = /\[EndDate\s+"(\d{4})\.(\d{2})\.(\d{2})"\]/.exec(pgn); t = /\[EndTime\s+"(\d{1,2}):(\d{2}):(\d{2})/.exec(pgn); }
+    return d && t ? d[1] + "-" + d[2] + "-" + d[3] + "T" + ("0" + t[1]).slice(-2) + ":" + t[2] + ":" + t[3] : "";
+  }
+  /* Oldest first. Games of one day go by the time they were played, not by when they were analysed:
+   * an import hands over the newest game first, and the latest rating must come from the last game played. */
   function sortGames(games) {
-    return games.slice().sort(function (a, b) { var ka = (a.date || "") + "|" + (a.analysed_at || "") + "|" + a.id, kb = (b.date || "") + "|" + (b.analysed_at || "") + "|" + b.id; return ka < kb ? -1 : ka > kb ? 1 : 0; });
+    var keyed = games.map(function (g) { var at = playedAt(g); return { g: g, k: (g.date || (at ? at.slice(0, 10) : "")) + "|" + (at || "~") + "|" + (g.analysed_at || "") + "|" + g.id }; });
+    keyed.sort(function (a, b) { return a.k < b.k ? -1 : a.k > b.k ? 1 : 0; });
+    return keyed.map(function (x) { return x.g; });
   }
   function scorePct(gs) { return round1(100 * mean(gs.map(function (g) { return g.result === "win" ? 1 : g.result === "draw" ? 0.5 : 0; }))); }
   /* Rating points for one time control: ratings in the PGNs plus ones the player typed in. */
   function ratingPoints(cfg, games, category) {
     var pts = [];
-    games.forEach(function (g) { if (g.player_rating && g.time_control.category === category) pts.push({ date: g.date || "", rating: g.player_rating, source: "game" }); });
-    (cfg.ratings || []).forEach(function (r) { if (r.category === category && r.rating) pts.push({ date: r.date || "", rating: r.rating, source: "manual" }); });
+    games.forEach(function (g) { if (g.player_rating && catOf(g) === category) pts.push({ date: g.date || "", rating: g.player_rating, source: "game" }); });
+    (Array.isArray(cfg.ratings) ? cfg.ratings : []).forEach(function (r) { if (r && r.category === category && r.rating) pts.push({ date: r.date || "", rating: r.rating, source: "manual" }); });
     return pts.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : (a.source === b.source ? 0 : a.source === "game" ? -1 : 1); });
   }
   function buildGoal(cfg, games, today) {
@@ -812,7 +905,7 @@
       return { games: gs.length, accuracy: avg(gs.map(function (g) { return g.player_summary.accuracy; })), acpl: avg(gs.map(function (g) { return g.player_summary.acpl; })), blunders_per_game: Math.round(100 * mean(gs.map(function (g) { return g.player_summary.blunder; }))) / 100, mistakes_per_game: Math.round(100 * mean(gs.map(function (g) { return g.player_summary.mistake; }))) / 100, score_pct: scorePct(gs) };
     }
     prof.overall = block(games); prof.recent = block(recent); prof.earlier = block(earlier);
-    prof.trend = games.map(function (g) { return { id: g.id, date: g.date, rating: g.player_rating, accuracy: g.player_summary.accuracy, blunders: g.player_summary.blunder, mistakes: g.player_summary.mistake, result: g.result, color: g.player, opponent: g.opponent_name, opponent_rating: g.opponent_rating, opening: g.opening, moves: g.moves, category: g.time_control.category }; });
+    prof.trend = games.map(function (g) { return { id: g.id, date: g.date, rating: g.player_rating, accuracy: g.player_summary.accuracy, blunders: g.player_summary.blunder, mistakes: g.player_summary.mistake, result: g.result, color: g.player, opponent: g.opponent_name, opponent_rating: g.opponent_rating, opening: g.opening, moves: g.moves, category: catOf(g) }; });
 
     var themes = {}, flagCounts = {}, totalBig = 0, totalLost = 0;
     games.forEach(function (g, gi) {
@@ -846,7 +939,7 @@
       prof.phases[ph] = { games: rows.length, moves: moves, accuracy: round1(rows.reduce(function (a, r) { return a + r.accuracy * r.moves; }, 0) / moves), errors: errs, errors_per_100_moves: round1(100 * errs / moves), win_lost: round1(rows.reduce(function (a, r) { return a + r.win_lost; }, 0)) };
     });
     var cats = {};
-    games.forEach(function (g) { (cats[g.time_control.category] = cats[g.time_control.category] || []).push(g); });
+    games.forEach(function (g) { var c = catOf(g); (cats[c] = cats[c] || []).push(g); });
     prof.by_category = Object.keys(cats).map(function (c) {
       var b = block(cats[c]), pts = ratingPoints(cfg, games, c);
       b.category = c; b.rating = pts.length ? pts[pts.length - 1].rating : null;
@@ -893,9 +986,9 @@
     return focus.slice(0, 3);
   }
   function legalUcis(fen) { var ch = board(fen); return ch ? legal(ch).map(uciOf) : []; }
-  function buildPuzzles(games, S) {
+  /* The drills made from one game. */
+  function gamePuzzles(g, S) {
     var out = [];
-    sortGames(games).forEach(function (g) {
       g.errors.forEach(function (e) {
         if (!MAJOR[e["class"]] && e["class"] !== "missed_mate") return;
         if (!e.solutions.length || e.solutions.indexOf(e.played_uci) >= 0) return;
@@ -908,11 +1001,16 @@
           follow: (e.follow || []).map(function (st) { return { reply: st.reply, accept: st.accept, accept_san: st.accept_san, legal: legalUcis(st.fen) }; }) });
       });
       /* "What is the threat?": the player clicks the move the opponent wants to play next. */
-      (g.threats || []).filter(function (t) {
-        var prevFen = g.start_fen;
+      // The six biggest, the ones the player missed first. The check for an older threat costs a search of the
+      // board, so it is made in that order and only until six have passed.
+      var kept = [];
+      (g.threats || []).slice().sort(function (a, b) { return (b.mate ? 100 : b.wins) - (a.mate ? 100 : a.wins) || (a.handled ? 1 : 0) - (b.handled ? 1 : 0); }).forEach(function (t) {
+        if (kept.length >= 6) return;
+        var prevFen = g.start_fen, need = t.mate ? 100 : t.wins;
         g.plies.forEach(function (p) { if (p.ply === t.ply - 2) prevFen = p.fen; });
-        return olderThreat(t.fen, prevFen) < (t.mate ? 100 : t.wins);
-      }).sort(function (a, b) { return (b.mate ? 100 : b.wins) - (a.mate ? 100 : a.wins) || (a.handled ? 1 : 0) - (b.handled ? 1 : 0); }).slice(0, 6).forEach(function (t) {
+        if (olderThreat(t.fen, prevFen, need) < need) kept.push(t);
+      });
+      kept.forEach(function (t) {
         var ch = board(t.fen), flipped = ch && passTurn(ch);
         if (!flipped) return;
         var me = turnOf(t.fen), opp = me === "w" ? "b" : "w";
@@ -921,9 +1019,25 @@
           explanation: t.text + ". In the game you played " + t.played_label + ({ dealt: ", which dealt with it.", dealt_but_error: ", which stopped the threat but was a mistake for another reason" + (t.best_san ? "; " + t.best_san + " was better." : "."), allowed_ok: ", which was fine: you had something stronger than defending.", missed: ", which did not deal with it." + (t.best_san ? " The engine's answer was " + t.best_san + "." : "") }[t.outcome] || "."),
           handled: t.handled, legal: legal(flipped).map(uciOf) });
       });
+    return out;
+  }
+  /* A stored game does not change, so what is made from it is made once: the page rebuilds its view after every
+   * save, and with a hundred games that must not mean a hundred games of board work each time. */
+  var PUZZLES = typeof WeakMap === "function" ? new WeakMap() : null;
+  function buildPuzzles(games, S) {
+    var out = [];
+    sortGames(games).forEach(function (g) {
+      var hit = PUZZLES && PUZZLES.get(g);
+      if (!hit || hit.S !== S) { hit = { S: S, list: gamePuzzles(g, S) }; if (PUZZLES) PUZZLES.set(g, hit); }
+      // Copies, so that nothing a caller does to a drill is still there after the next rebuild.
+      hit.list.forEach(function (p) { var c = {}; Object.keys(p).forEach(function (k) { c[k] = p[k]; }); out.push(c); });
     });
     return out;
   }
+  /* The drills of one game as they were made, for keeping between visits, and the way back in. What is handed back
+   * must have been made by this same code from this same record: the caller keeps a stamp that says so. */
+  function puzzlesOf(g, S) { var hit = PUZZLES && PUZZLES.get(g); return hit && hit.S === S ? hit.list : null; }
+  function primePuzzles(g, S, list) { if (PUZZLES && g && Array.isArray(list)) PUZZLES.set(g, { S: S, list: list }); }
   /* Everything the page renders, from full game objects. */
   function buildView(games, cfg, S, today) {
     var sorted = sortGames(games);
@@ -931,7 +1045,7 @@
   }
   /* The facts a written coach review must stick to. */
   function coachBrief(g, prof, S) {
-    var lines = [headline(g), (g.date || "") + " | " + g.time_control.category + " " + g.time_control.raw + " | " + g.opening + " | " + g.moves + " moves",
+    var lines = [headline(g), (g.date || "") + " | " + catOf(g) + " " + g.time_control.raw + " | " + g.opening + " | " + g.moves + " moves",
       "Player accuracy " + g.player_summary.accuracy + ", blunders " + g.player_summary.blunder + ", mistakes " + g.player_summary.mistake + ". Opponent accuracy " + g.opponent_summary.accuracy + ", blunders " + g.opponent_summary.blunder + ".",
       "Winning chances ranged " + g.story.min_win + "% to " + g.story.max_win + "%, ended " + g.story.final_win + "%." + (g.story.threw_win ? " Threw a clearly winning position." : "") + (g.story.comeback ? " Came back from a clearly lost position." : "")];
     if (g.time) lines.push("Clock: " + g.time.avg_spent + "s per move on average, " + fmtClock(g.time.clock_left) + " left at the end (" + g.time.clock_left_pct + "% unused).");
@@ -947,10 +1061,10 @@
   }
 
   return {
-    init: init, ANALYSIS_VERSION: ANALYSIS_VERSION, readGames: readGames, looksLikeFen: looksLikeFen, resolveSide: resolveSide, gameId: gameId, analyseGame: analyseGame,
+    init: init, ANALYSIS_VERSION: ANALYSIS_VERSION, readGames: readGames, readGamesReport: readGamesReport, usableGame: usableGame, puzzlesOf: puzzlesOf, primePuzzles: primePuzzles, looksLikeFen: looksLikeFen, resolveSide: resolveSide, gameId: gameId, analyseGame: analyseGame,
     buildView: buildView, buildProfile: buildProfile, buildPuzzles: buildPuzzles, slimGame: slimGame, gameLessons: gameLessons, headline: headline, coachBrief: coachBrief,
     // exposed for tests
-    _: { findThreats: findThreats, olderThreat: olderThreat, ratingPoints: ratingPoints, see: see, lineMaterial: lineMaterial, detectMotif: detectMotif, hangingPieces: hangingPieces, board: board, findMove: findMove, variationSan: variationSan, winPct: winPct, parseTimeControl: parseTimeControl, termination: termination, openingName: openingName, openingFamily: openingFamily, passTurn: passTurn, GENERIC_NAMES: GENERIC_NAMES,
+    _: { findThreats: findThreats, olderThreat: olderThreat, ratingPoints: ratingPoints, catOf: catOf, webLink: webLink, sortGames: sortGames, playedAt: playedAt, see: see, lineMaterial: lineMaterial, detectMotif: detectMotif, hangingPieces: hangingPieces, board: board, findMove: findMove, variationSan: variationSan, winPct: winPct, parseTimeControl: parseTimeControl, termination: termination, openingName: openingName, openingFamily: openingFamily, passTurn: passTurn, GENERIC_NAMES: GENERIC_NAMES,
       // used by gym.js (drills, sparring): board facts only, no change to the analysis itself
       describe: describe, attackers: attackers, grid: grid, legal: legal, uciOf: uciOf, isCapture: isCapture, push: push, moveLabel: moveLabel, sanList: sanList, winFor: winFor, mateFor: mateFor, cpFor: cpFor, sqIdx: sqIdx, sqName: sqName, turnOf: turnOf, balance: balance, sortGames: sortGames, NAME: NAME, VAL: VAL, MOTIF_LABELS: MOTIF_LABELS, points: points }
   };

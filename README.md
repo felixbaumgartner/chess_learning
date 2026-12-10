@@ -54,6 +54,12 @@ from rated games of that type; for unrated games, type your current rating in th
   and training progress are then saved in that browser only. Import by username works here; inside Claude the
   page is not allowed to contact chess.com or Lichess, so there you upload or paste the PGN.
 
+Either way every game is also kept in the browser (IndexedDB, so there is room for years of games). A game the
+account has not confirmed stays on the device and is sent again at the next visit, and if the browser can keep
+nothing at all (storage full or switched off) a warning across the page says so. Games of chess variants
+(Chess960, King of the Hill and so on) and games with a move that cannot be read are left out, and the page
+says which and why: a review of a game that did not happen that way would teach the wrong thing.
+
 Getting the PGN: on chess.com open the finished game, press Share, choose the PGN tab, and download it.
 
 ### With Claude in chat
@@ -124,13 +130,53 @@ line, believe the line.
 
 ## Where the built-in puzzles come from
 
-Nothing in the tactics pack is written by hand. `tools/mine_pack.py` lets a weakened engine play club-level
-games against itself, looks at each position for a move a club player might choose that loses to exactly one
-clear reply, and checks every candidate again at a higher depth before keeping it. So each puzzle starts from a
-realistic mistake, and the explanation comes from the same board facts the game review uses. The same run
-collects moves that look risky but are sound, which is what "safe or blunder?" mixes in so that the answer is
-not always "blunder". Each record's id is derived from its position and answer, so a re-mined pack never hands
-an old puzzle's review history to a different puzzle.
+Nothing in the tactics pack is written by hand. `tools/mine_pack.py` works in two steps:
+
+1. A weakened engine plays club-level games against itself. Each position is searched for a move a club player
+   might choose that loses to exactly one clear reply. Everything found goes into a candidates file.
+2. The miner chooses from the candidates and builds every chosen record again from nothing, at a higher depth
+   and with a fresh engine. A record that does not come out the same way is left out.
+
+The pack holds three kinds of record:
+
+- **Puzzles**: a realistic mistake and the one move that punishes it (mate in one to three, a piece left
+  hanging, a fork, a pin or skewer, a discovered attack, a combination).
+- **Sound moves**: moves that look risky but cost nothing. "Safe or blunder?" mixes them in so that the answer
+  is not always "blunder".
+- **Bad captures**: captures that lose material once the exchange is over.
+
+What an explanation says can be counted on the board. The line it prints is played move by move, each one the
+engine's choice in the position it is played in, until the position is quiet. What is won is counted on exactly
+that line and said in pieces ("wins a rook for a bishop"). A move is called a fork, pin or skewer only when the
+line cashes it in that way, and a mate is called a back-rank mate only when it is the textbook one. Near
+duplicates from the same opening are left out. Among the captures, as many sound ones as losing ones are
+take-backs by the side that is behind on material, so "I am behind, so taking is safe" answers nothing.
+`tests/js/test_gym.js` checks all of this again for every record, without the miner's code.
+
+Each record's id is derived from its position and answer, so a re-mined pack never hands an old puzzle's review
+history to a different puzzle.
+
+```bash
+.venv/bin/python tools/mine_pack.py --games 1600
+```
+
+```bash
+.venv/bin/python tools/mine_pack.py --select-only
+```
+
+The first command does both steps (about two hours on four cores). The second redoes only step 2 from the
+candidates file the first one left in `tools/.pack_candidates.json`.
+
+## How a drill judges your move
+
+- The stored answer is accepted at once.
+- Any other move goes to the engine before it is called wrong. A move within a few points of the best one gets
+  a second, deeper look that compares it directly with the stored answer. Only then does it count as "also
+  strong". A move that is decent but clearly behind the answer is called reasonable, and you look again:
+  nothing is filed as a miss.
+- Where the lesson is a checkmate, only a mate at least as fast counts. A slower mate gets "there is a quicker
+  one", and a move that merely wins does not pass.
+- If the engine cannot check a move, the drill says so. It never shows "wrong" for a move it could not check.
 
 The trainer rating is this app's own scale. It only decides how hard your next puzzles are, and is not a
 prediction of your chess.com rating.
@@ -157,14 +203,26 @@ node tests/js/e2e.js
 node tests/js/e2e_play.js
 ```
 
+```bash
+node tests/js/e2e_store.js
+```
+
+```bash
+node tests/js/e2e_drill.js
+```
+
 The analysis exists twice with the same rules: in Python (`chesscoach/`, used by the command line) and in
 JavaScript (`docs/app/core.js`, used by the app). Both test suites contain small positions where the correct
 diagnosis is known. The training logic (drills, daily plan, sparring bot, safety net, endgames) is in
-`docs/app/gym.js`, tested by `tests/js/test_gym.js`, which also re-checks a sample of the shipped pack against
-the engine. `tests/js/e2e.js` drives the whole app in headless Chromium (needs Playwright), and
+`docs/app/gym.js`, tested by `tests/js/test_gym.js`, which also counts every claim in the shipped pack on the
+board and re-checks a sample against the engine. `tests/js/e2e.js` drives the whole app in headless Chromium (needs Playwright), and
 `tests/js/e2e_play.js` does the same for the places where a wrong answer or a lost tick would hurt most: the
-safety net, games that are given up or left, the workout's bookkeeping, and two devices on one account. The
-code map is at the end of `CLAUDE.md`.
+safety net, games that are given up or left, the workout's bookkeeping, and two devices on one account.
+`tests/js/e2e_store.js` covers what must never be lost or misread: an account store that fails or never
+answers, a full or damaged browser storage, two tabs, settings changed on two devices, an engine that dies in
+the middle of a game, and PGNs that are not a game of chess. `tests/js/e2e_drill.js` covers the drill runner's
+verdicts: a missed mate, a move that only looks as good as the answer, promotions on a phone, and two tabs on
+one schedule. The code map is at the end of `CLAUDE.md`.
 
 The engine in `docs/engine/` is Stockfish.js 17.1, distributed under the GPLv3 (see `docs/engine/README.md`).
 chess.js in `docs/app/` is BSD-licensed.

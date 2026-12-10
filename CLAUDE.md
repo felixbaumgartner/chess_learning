@@ -104,27 +104,63 @@ disk the engine cannot start.
   changes them, so it has no Python twin and does not touch `ANALYSIS_VERSION`.
 - The tabs are Today (the workout), Train (drills), Play (sparring, endgames, won positions), Games, Progress,
   Plan and Add game.
-- `docs/data/pack.json` is the built-in tactics pack: puzzles and sound-but-risky-looking moves mined from
-  engine self-play by `tools/mine_pack.py` and re-checked at depth. One JSON record per line. Do not edit it
-  by hand; re-run the miner. `tests/js/test_gym.js` re-checks a sample against the engine. A record's id is a
-  hash of its position and answer (`record_id`), because the trainer's review history is keyed by it: keep
-  that when changing the miner (`--reid` rewrites the ids of an existing file without re-mining).
+- `docs/data/pack.json` is the built-in tactics pack, mined from engine self-play by `tools/mine_pack.py`.
+  One JSON record per line, three kinds: puzzles (`t` is the theme), sound-but-risky-looking moves
+  (`k: "s"`) and captures that lose material (`k: "b"`). Do not edit it by hand; re-run the miner. It works
+  in two steps: the games are played and everything found is kept in a candidates file
+  (`tools/.pack_candidates.json`, not in git), then the chosen records are each built again from nothing at
+  depth 20 with a fresh engine (`--select-only` redoes that step alone). A record's id is a hash of its
+  position and answer (`record_id`), because the trainer's review history is keyed by it: keep that when
+  changing the miner (`--reid` rewrites the ids of an existing file without re-mining).
+- What a pack explanation says must be countable on the board: the printed line is played out move by move
+  until the position is quiet (`play_out`), what is won is counted on exactly that line and said in pieces
+  (`haul`, `in_words`), a fork, pin or skewer is only named when the line cashes it in (`motif_pays`), and
+  "back-rank mate" only for the textbook one. `tests/js/test_gym.js` counts every record again with its own
+  code and re-checks a sample against the engine: a miner change that breaks a claim fails there.
+- Pins and skewers are mined as two themes and trained as one set (`PACK_JOIN` in `gym.js`): self-play turns
+  up too few of either for a set of its own (`MIN_THEME`).
 - The safety net must never give a wrong explanation: a stop is only shown after a second, deeper search agrees,
   and its wording comes from `Gym.explain` (the same board facts as the review) or from plain engine facts.
   The same goes for every drill: a move that differs from the stored answer is checked by the engine before it
   is called wrong, "could not check" is never shown as "wrong", and a strong move is described by what it does
   on the board (`strongFacts`: mate, the piece it takes, the motif), never by a guess at what it wins.
+- How the drill runner judges a move that is not the stored answer (`verifyMove` in the page): where the
+  lesson is a mate (a missed mate, a pack mate, or a forced mate in three or fewer), only a mate at least as
+  fast passes; a slower mate is told there is a quicker one. Otherwise a move within 4 points of the best is
+  searched again, four plies deeper, against the stored answer alone (`searchmoves`, the `moves` argument of
+  `engine.analyse`), and is "also strong" only if it holds up there. A move that falls short by less than 10
+  points is "reasonable, look again": not accepted, and not filed as a miss. A threat drill is only stored
+  when the engine's own free move is one of its answers (`findThreats` in both twins).
 - Training state is merged, never overwritten: `Gym.merge` joins two copies of `state/gym` day by day (another
   tab, another device, a stale page), and the page reads the stored copy again before each save.
 - Import by username (chess.com and Lichess public APIs) works only outside Claude: the artifact page may not
   contact other hosts, so the Add view explains that instead.
 - The goal is tracked for one time control (`goal_category`, default rapid). Ratings come from rated games of
   that type plus ones the player types in (`ratings` in the settings).
-- `docs/app/engine.js` runs the engine in a worker. `docs/engine/` holds the Stockfish.js builds (GPLv3).
+- `docs/app/engine.js` runs the engine in a worker. `docs/engine/` holds the Stockfish.js builds (GPLv3). A
+  worker that crashes or stops answering ends its search with an error (`dead()`); the page starts a new
+  engine and takes the game or the check again, once.
 - Games uploaded in the app are stored in the artifact's database (collection `games`, one document per game,
   same shape as `data/games/*.json`; settings in `state/settings`, trainer progress in `state/srs`, workout
-  progress, XP, trainer rating and endgame results in `state/gym`) and in the browser's local storage. Outside
-  the artifact only local storage is used.
+  progress, XP, trainer rating and endgame results in `state/gym`) and in the browser: games in IndexedDB
+  (database `chess-coach`, store `games`; localStorage only where IndexedDB is missing), settings and
+  training state in localStorage. Outside the artifact only the browser's copy exists.
+- Nothing is dropped on one side because the other side does not have it. `chess-coach-sync-v1` records what
+  the account has confirmed (`sent`), deletions it has not been told of (`gone`) and unsent settings (`cfg`):
+  only a game the account once held and no longer holds counts as deleted on another device. Requests to the
+  account go out one at a time with a 20-second limit, and what failed is sent again when the tab is next
+  looked at. Settings are merged three ways (`Gym.mergeSettings`: the copy this tab started from, this tab,
+  the stored copy). When neither the browser nor the account kept something, `#store-banner` says so on
+  every tab; "saved" is only said when it is true.
+- Stored state is read defensively: `Core.usableGame`, `Gym.normalise` and `Gym.cleanSettings` keep what is
+  readable. A game record that is cut off is analysed again from its PGN.
+- A PGN is read by `readGamesReport` (`read_games_report` in `chesscoach/pgnio.py`, same rules): variant
+  games and games with a move that cannot be played where it stands are left out whole and reported, never
+  cut short and reviewed. Change both readers together; both suites hold the odd inputs.
+- The drills made from a stored game (`buildPuzzles`, `Gym.punishPuzzles`) are worked out once per game
+  record and kept in IndexedDB (store `drills`) under a stamp of the build (`build` in the page data: a hash
+  of `core.js`, `gym.js`, `chess.js` and the static tables), the game's `analysed_at` and its `v`. A rebuild
+  after every save must stay cheap: do not add per-game board work to `buildView` outside that cache.
 
 To publish after changing the app: `./coach site --artifact`, then publish `docs/dashboard.artifact.html` to the
 `dashboard_url` with the Artifact tool, passing any changed files in `files` (`app/chess.js`, `app/core.js`,
@@ -150,10 +186,14 @@ capability), using the facts from `coachBrief` in `core.js`.
 - `chesscoach/site.py` and `site_template.html`: the app's page (UI, storage, upload flow).
 - `docs/app/core.js`, `docs/app/engine.js`: the in-browser analysis and engine wrapper.
 - `docs/app/gym.js`: training logic (workout, drills, sparring bot, safety net, endgames, import parsing).
-- `tools/mine_pack.py`: builds `docs/data/pack.json` from engine self-play (slow: about 8 s a game).
+- `tools/mine_pack.py`: builds `docs/data/pack.json` from engine self-play (slow: about two hours for the
+  default 1600 games on four cores, then up to an hour for the final check).
 - Tests: `.venv/bin/python -m pytest -q` (Python), `node tests/js/test_core.js` and `node tests/js/test_gym.js`
   (browser core and training logic, under Node with the native engine), `node tests/js/e2e.js` (the whole
-  app in headless Chromium; needs Playwright) and `node tests/js/e2e_play.js` (the safety net, abandoned
-  games, workout bookkeeping and two devices on one account, also in Chromium).
+  app in headless Chromium; needs Playwright), `node tests/js/e2e_play.js` (the safety net, abandoned
+  games, workout bookkeeping and two devices on one account), `node tests/js/e2e_store.js` (storage:
+  a failing or silent account store, full or damaged browser storage, two tabs, settings on two devices,
+  a dying engine, variant games and unreadable PGNs) and `node tests/js/e2e_drill.js` (the drill runner's
+  verdicts, promotions on a phone, two tabs on one schedule), also in Chromium.
   `tests/test_analyze.py` and `tests/js/test_core.js` hold positions with known diagnoses; add one to both
   whenever a real game shows a misclassified error.

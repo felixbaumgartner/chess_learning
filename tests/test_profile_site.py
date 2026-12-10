@@ -110,8 +110,10 @@ def test_site_contains_data_and_is_self_contained(analysed):
     assert payload["static"]["themes"]["allowed_mate"]["habit"]
     assert payload["cfg"]["usernames"] == ["TestUser"]
     assert len(payload["plan"]["phases"]) == 4
-    for script in ("app/chess.js", "app/core.js", "app/engine.js"):
-        assert f'<script src="{script}"></script>' in html
+    # The scripts carry the build stamp in their address, so that a new page never runs with old cached scripts.
+    assert len(payload["build"]) == 12
+    for script in ("app/chess.js", "app/core.js", "app/gym.js", "app/engine.js"):
+        assert f'<script src="{script}?v={payload["build"]}"></script>' in html
 
 
 def test_artifact_variant_has_no_document_wrapper(analysed, capsys):

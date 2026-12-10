@@ -82,15 +82,18 @@
   /* ------------------------------------------------------------- the built-in pack */
   var PACK_THEMES = {
     hanging: { label: "Free material", order: 1 }, mate1: { label: "Mate in 1", order: 2 }, fork: { label: "Forks", order: 3 },
-    pin: { label: "Pins", order: 4 }, skewer: { label: "Skewers", order: 5 }, mate2: { label: "Mate in 2", order: 6 },
+    pin: { label: "Pins and skewers", order: 4 }, mate2: { label: "Mate in 2", order: 6 },
     discovered: { label: "Discovered attacks", order: 7 }, combo: { label: "Combinations", order: 8 }, mate3: { label: "Mate in 3", order: 9 }
   };
   /* Which pack themes answer which error type of the game review. */
   var FOCUS_PACK = {
     hung_piece_moved: ["hanging"], hung_piece_ignored: ["hanging"], hung_piece_unguarded: ["hanging", "combo"], bad_capture: ["combo", "hanging"],
-    allowed_tactic: ["fork", "pin", "skewer", "discovered"], allowed_mate: ["mate1", "mate2"], missed_mate: ["mate1", "mate2", "mate3"],
-    missed_free_piece: ["hanging"], missed_tactic: ["fork", "pin", "skewer", "discovered"], missed_opportunity: ["hanging", "fork"], positional: []
+    allowed_tactic: ["fork", "pin", "discovered"], allowed_mate: ["mate1", "mate2"], missed_mate: ["mate1", "mate2", "mate3"],
+    missed_free_piece: ["hanging"], missed_tactic: ["fork", "pin", "discovered"], missed_opportunity: ["hanging", "fork"], positional: []
   };
+  /* Self-play turns up few pins and few skewers, too few of either for a set of its own. They are the same idea seen
+   * from two sides (two pieces on one line), so they are trained as one set. The explanation still names which it is. */
+  var PACK_JOIN = { skewer: "pin" };
   /* Difficulty steps of the pack on the trainer's own scale. A heuristic, not a chess.com rating. */
   var LEVEL_RATING = { 1: 700, 2: 950, 3: 1200, 4: 1450, 5: 1700 };
   var START_RATING = 900;
@@ -100,7 +103,10 @@
     (records || []).forEach(function (r) {
       if (r.k === "s") safe.push(r);
       else if (r.k === "b") bad.push(r);
-      else if (!r.k && PACK_THEMES[r.t]) { puzzles.push(r); themes[r.t] = (themes[r.t] || 0) + 1; }
+      else if (!r.k && PACK_THEMES[PACK_JOIN[r.t] || r.t]) {
+        if (PACK_JOIN[r.t]) { var joined = {}; Object.keys(r).forEach(function (k) { joined[k] = r[k]; }); joined.t = PACK_JOIN[r.t]; r = joined; }
+        puzzles.push(r); themes[r.t] = (themes[r.t] || 0) + 1;
+      }
     });
     return { puzzles: puzzles, safe: safe, bad: bad, themes: themes };
   }
@@ -170,9 +176,22 @@
   /* ----------------------------------------------- drills from the player's own games */
   /* The opponent went wrong and the player's move here was fine: find the punishment again.
    * (Chances the player missed are already in the deck as their own errors.) */
+  /* Made once per stored game: the page asks again after every save. */
+  var PUNISH = typeof WeakMap === "function" ? new WeakMap() : null;
   function punishPuzzles(games) {
     var out = [];
     U.sortGames(games).forEach(function (g) {
+      var list = PUNISH && PUNISH.get(g);
+      if (!list) { list = punishFromGame(g); if (PUNISH) PUNISH.set(g, list); }
+      list.forEach(function (p) { var c = {}; Object.keys(p).forEach(function (k) { c[k] = p[k]; }); out.push(c); });
+    });
+    return out;
+  }
+  function punishOf(g) { return (PUNISH && PUNISH.get(g)) || null; }
+  function primePunish(g, list) { if (PUNISH && g && Array.isArray(list)) PUNISH.set(g, list); }
+  function punishFromGame(g) {
+    var out = [];
+    {
       var errAt = {};
       g.errors.forEach(function (e) { errAt[e.ply] = e; });
       for (var i = 0; i + 1 < g.plies.length; i++) {
@@ -197,7 +216,7 @@
             (mine.uci === mine.best_uci ? ", so you found it." : accept.length > 1 ? ", which was just as good." : ".")
         });
       }
-    });
+    }
     return out;
   }
 
@@ -457,7 +476,9 @@
       return { key: k, fen: gr.fen, count: gr.count, games: gr.games.length, move_no: gr.move_no, side: gr.side, opening: gr.opening, date: gr.date,
         played_san: main.san, played_uci: main.uci, played_n: main.n, avg_loss: round1(main.loss / main.n), best_san: gr.best_san, best_uci: gr.best_uci, cost: round1(main.loss) };
     }).filter(function (r) {
-      return r.best_uci && r.best_uci !== r.played_uci && ((r.played_n >= 2 && r.avg_loss >= 4) || r.avg_loss >= 9);
+      // A repeated move counts as a leak from 6 points a time: below that the difference to the engine's move
+      // is within what a deeper search may take back, and the drill would refuse a move that is just as good.
+      return r.best_uci && r.best_uci !== r.played_uci && ((r.played_n >= 2 && r.avg_loss >= 6) || r.avg_loss >= 9);
     }).sort(function (a, b) { return b.cost - a.cost; });
   }
   function leakPuzzles(games) {
@@ -542,12 +563,69 @@
 
   /* ------------------------------------------------ progress: xp, streak, levels */
   function newState() { return { v: 1, xp: 0, days: {}, rating: START_RATING, rated: 0, skills: {}, endgames: {}, spar: [], convert: {}, runs: 0, updated: 0 }; }
+  function plainObj(x) { return !!x && typeof x === "object" && !Array.isArray(x); }
+  /* The training state in the shape the app works with, whatever was stored: a copy written by an older version or
+   * damaged in storage keeps what is readable and loses only the rest. */
   function normalise(G) {
     var d = newState();
-    G = G && typeof G === "object" ? G : {};
-    Object.keys(d).forEach(function (k) { if (G[k] == null || typeof G[k] !== typeof d[k]) G[k] = d[k]; });
-    if (!Array.isArray(G.spar)) G.spar = [];
+    G = plainObj(G) ? G : {};
+    Object.keys(d).forEach(function (k) { if (G[k] == null || typeof G[k] !== typeof d[k] || Array.isArray(G[k]) !== Array.isArray(d[k])) G[k] = d[k]; });
+    Object.keys(G.days).forEach(function (k) {
+      var x = G.days[k];
+      if (!plainObj(x)) { delete G.days[k]; return; }
+      ["xp", "n", "ok", "sec"].forEach(function (f) { x[f] = +x[f] || 0; });
+      if (!plainObj(x.blocks)) x.blocks = {};
+    });
+    ["skills", "endgames", "convert"].forEach(function (key) { Object.keys(G[key]).forEach(function (id) { if (!plainObj(G[key][id])) delete G[key][id]; }); });
+    Object.keys(G.skills).forEach(function (id) { var sk = G.skills[id]; sk.n = +sk.n || 0; sk.ok = +sk.ok || 0; if (typeof sk.recent !== "string") sk.recent = ""; });
+    G.spar = G.spar.filter(plainObj);
     return G;
+  }
+  /* Settings in the shape the app works with: a field that is missing, of an older shape or damaged falls back to
+   * its default instead of breaking the page. */
+  function cleanSettings(c, defaults) {
+    var out = {}, d = defaults || {};
+    Object.keys(d).forEach(function (k) { out[k] = d[k]; });
+    if (plainObj(c)) Object.keys(c).forEach(function (k) { if (c[k] != null) out[k] = c[k]; });
+    out.usernames = typeof out.usernames === "string" ? [out.usernames] : Array.isArray(out.usernames) ? out.usernames : [];
+    out.usernames = out.usernames.filter(function (u) { return typeof u === "string" && u.trim(); });
+    out.ratings = (Array.isArray(out.ratings) ? out.ratings : []).filter(function (r) { return plainObj(r) && +r.rating > 0 && typeof r.category === "string"; });
+    ["start_date", "target_date"].forEach(function (k) { if (!/^\d{4}-\d{2}-\d{2}$/.test(out[k] || "")) out[k] = d[k]; });
+    ["start_rating", "target_rating"].forEach(function (k) { out[k] = +out[k] > 0 ? +out[k] : d[k]; });
+    if (typeof out.goal_category !== "string" || !out.goal_category) out.goal_category = typeof d.goal_category === "string" ? d.goal_category : "rapid";
+    if (out["import"] != null && !plainObj(out["import"])) delete out["import"];
+    return out;
+  }
+  /* Settings changed in two places (another device, another tab): `base` is what this copy started from, `mine`
+   * what it holds now, `theirs` what is stored. A field changed here wins; every other field follows the stored
+   * copy. Usernames and typed-in ratings are lists: an entry added on either side stays, one removed on either
+   * side goes. */
+  function mergeSettings(base, mine, theirs) {
+    function same(x, y) { return JSON.stringify(x) === JSON.stringify(y); }
+    function copy(x) { return x == null ? x : JSON.parse(JSON.stringify(x)); }
+    mine = plainObj(mine) ? mine : {};
+    if (!plainObj(theirs)) return copy(mine);
+    base = plainObj(base) ? base : {};
+    var out = copy(theirs);
+    Object.keys(mine).forEach(function (k) { if (k !== "usernames" && k !== "ratings" && !same(mine[k], base[k])) out[k] = copy(mine[k]); });
+    function list(key, idOf) {
+      var b = {}, m = {}, res = [], have = {};
+      function arr(x) { return Array.isArray(x[key]) ? x[key] : []; }
+      // No list on this side is no opinion about it, not "everything removed".
+      if (!Array.isArray(mine[key])) return copy(arr(theirs));
+      arr(base).forEach(function (x) { b[idOf(x)] = x; });
+      arr(mine).forEach(function (x) { m[idOf(x)] = x; });
+      arr(theirs).forEach(function (x) {
+        var id = idOf(x);
+        if (have[id] || (b[id] !== undefined && m[id] === undefined)) return;                 // removed here
+        res.push(copy(m[id] !== undefined && !same(m[id], b[id]) ? m[id] : x)); have[id] = 1;   // changed here, else as stored
+      });
+      arr(mine).forEach(function (x) { var id = idOf(x); if (!have[id] && b[id] === undefined) { res.push(copy(x)); have[id] = 1; } });   // added here
+      return res;
+    }
+    out.usernames = list("usernames", function (u) { return String(u).toLowerCase(); });
+    out.ratings = list("ratings", function (r) { return (r && r.date) + "|" + (r && r.category); });
+    return out;
   }
   function dayOf(G, key) { return G.days[key] || (G.days[key] = { xp: 0, n: 0, ok: 0, sec: 0, blocks: {} }); }
   function addXp(G, key, xp) { dayOf(G, key).xp += xp; G.xp += xp; return xp; }
@@ -642,7 +720,7 @@
 
   /* --------------------------------------------------------- the daily workout */
   var MIN_THEME = 20;
-  var PACK_ROTATION = ["hanging", "mate1", "fork", "pin", "mate2", "skewer", "discovered", "combo"];
+  var PACK_ROTATION = ["hanging", "mate1", "fork", "pin", "mate2", "discovered", "combo"];
   /* The block that changes with the weekday. Only one of these is on the list on any day. */
   var EXTRA = ["endgame", "punish", "convert", "leaks", "spar"];
   function extraBlock(key, ctx) {
@@ -826,12 +904,13 @@
   return {
     init: init, rng: rng, shuffle: shuffle, dayKey: dayKey, dayNum: dayNum, addDays: addDays, weekday: weekday, hash32: hash32,
     PACK_THEMES: PACK_THEMES, FOCUS_PACK: FOCUS_PACK, LEVEL_RATING: LEVEL_RATING, START_RATING: START_RATING, splitPack: splitPack, packPuzzle: packPuzzle, packRating: packRating, pickPack: pickPack, rateUpdate: rateUpdate,
-    punishPuzzles: punishPuzzles, safeItems: safeItems, safeFromGames: safeFromGames, safeCount: safeCount, packLeft: packLeft, hydrateSafe: hydrateSafe, visionPositions: visionPositions, visionItems: visionItems, visionItem: visionItem, VISION_TASKS: VISION_TASKS,
+    punishPuzzles: punishPuzzles, punishOf: punishOf, primePunish: primePunish, safeItems: safeItems, safeFromGames: safeFromGames, safeCount: safeCount, packLeft: packLeft, hydrateSafe: hydrateSafe, visionPositions: visionPositions, visionItems: visionItems, visionItem: visionItem, VISION_TASKS: VISION_TASKS,
     leaks: leaks, leakPuzzles: leakPuzzles, convertSpots: convertSpots,
     decisive: decisive, punishRate: punishRate, threatStats: threatStats, sessions: sessions, gameStart: gameStart,
     newState: newState, normalise: normalise, addXp: addXp, logAttempt: logAttempt, completeBlock: completeBlock, skillAcc: skillAcc, streak: streak, lastDays: lastDays, level: level, prune: prune,
     merge: merge, blockDays: blockDays, dailyPlan: dailyPlan, chesscomArchivesUrl: chesscomArchivesUrl, chesscomPick: chesscomPick, lichessUrl: lichessUrl,
-    MIN_THEME: MIN_THEME, LEVELS: LEVELS, botMove: botMove, judge: judge, explain: explain, gameEnd: gameEnd,
+    cleanSettings: cleanSettings, mergeSettings: mergeSettings,
+    MIN_THEME: MIN_THEME, PACK_ROTATION: PACK_ROTATION, LEVELS: LEVELS, botMove: botMove, judge: judge, explain: explain, gameEnd: gameEnd,
     ENDGAMES: ENDGAMES, randomEndgame: randomEndgame, endgameStart: endgameStart, endgameMastered: endgameMastered, nextEndgame: nextEndgame, recordEndgame: recordEndgame,
     _: { parseLine: parseLine, whyStrong: whyStrong, strongFacts: strongFacts, pinnedBy: pinnedBy, quickMate: quickMate, looksRisky: looksRisky, looseSquares: looseSquares, hangingSquares: hangingSquares, checkCount: checkCount, legalUcis: legalUcis }
   };

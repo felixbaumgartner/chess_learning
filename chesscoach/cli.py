@@ -12,7 +12,7 @@ from . import report, store
 from .config import load_config, path, save_config, today
 from .engine import Engine, EngineNotFound
 from .plan import render_markdown
-from .pgnio import GENERIC_NAMES, game_date, game_id, looks_like_fen, read_games, resolve_side
+from .pgnio import GENERIC_NAMES, game_date, game_id, looks_like_fen, read_games_report, resolve_side
 
 
 def _read_input(arg: str) -> str:
@@ -48,7 +48,16 @@ def cmd_analyze(args) -> int:
         args.fen = texts[0]
         return cmd_fen(args)
 
-    parsed = [pg for t in texts for pg in read_games(t)]
+    parsed, variants, broken = [], 0, []
+    for t in texts:
+        games, v, b = read_games_report(t)
+        parsed += games
+        variants += v
+        broken += b
+    if variants:
+        print(f"Left out {variants} game(s) of a chess variant: the review only knows the rules of chess.", file=sys.stderr)
+    for b in broken:
+        print(f"Left out '{b['white']}' vs '{b['black']}': its moves cannot be read ({b['move']}).", file=sys.stderr)
     if not parsed:
         print("No games found in the input. Expected PGN text (or a FEN).", file=sys.stderr)
         return 2

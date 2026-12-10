@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -15,6 +16,16 @@ MAX_EMBEDDED_GAMES = 60  # games analysed in this repo that ship inside the page
 BODY_MARK = "<!--BODY-->"
 
 
+def build_stamp(static: dict) -> str:
+    """Changes whenever the code or the tables that turn a stored game into drills change. The app keeps each game's
+    drills in the browser between visits under this stamp, and makes them again when it no longer matches."""
+    h = hashlib.sha1(json.dumps(static, sort_keys=True).encode())
+    for name in ("core.js", "gym.js", "chess.js"):
+        f = path("docs", "app", name)
+        h.update(f.read_bytes() if f.exists() else b"")
+    return h.hexdigest()[:12]
+
+
 def build_payload(games: list[dict], prof: dict, puzzles: list[dict], cfg: dict, sample: bool = False) -> dict:
     """What the page needs from Python: the static tables and any games analysed in this repo.
 
@@ -22,14 +33,16 @@ def build_payload(games: list[dict], prof: dict, puzzles: list[dict], cfg: dict,
     from these games plus whatever the player uploads there.
     """
     recent = games[-MAX_EMBEDDED_GAMES:]
+    static = {
+        "themes": {k: {x: v[x] for x in ("label", "short", "group", "habit", "drill", "puzzles")} for k, v in THEMES.items()},
+        "flags": FLAGS,
+        "groups": GROUPS,
+        "opening_issues": OPENING_ISSUES,
+    }
     return {
         "sample": sample,
-        "static": {
-            "themes": {k: {x: v[x] for x in ("label", "short", "group", "habit", "drill", "puzzles")} for k, v in THEMES.items()},
-            "flags": FLAGS,
-            "groups": GROUPS,
-            "opening_issues": OPENING_ISSUES,
-        },
+        "build": build_stamp(static),
+        "static": static,
         "plan": plan_data(cfg),
         "cfg": {
             k: cfg[k]
@@ -46,6 +59,10 @@ def render_page(payload: dict, standalone: bool = True) -> str:
     head, body = page.split(BODY_MARK, 1)
     if not standalone:
         return head + body
+    # On a web host the page and its scripts are cached one by one: the stamp in the address makes a new page
+    # fetch the scripts it was built with. (A Claude artifact publishes all its files as one version.)
+    for name in ("chess.js", "core.js", "gym.js", "engine.js"):
+        body = body.replace(f'src="app/{name}"', f'src="app/{name}?v={payload["build"]}"')
     return (
         '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
         '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">\n'

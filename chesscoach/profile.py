@@ -12,6 +12,7 @@ import chess
 from .analyze import OPENING_ISSUES
 from .chessutil import older_threat
 from .config import path, today
+from .pgnio import cat_of
 from .themes import FLAGS, GROUPS, THEMES
 
 MAJOR = ("blunder", "mistake")
@@ -28,7 +29,7 @@ def rating_points(cfg: dict, games: list[dict], category: str) -> list[dict]:
     pts = [
         {"date": g.get("date") or "", "rating": g["player_rating"], "source": "game"}
         for g in games
-        if g.get("player_rating") and g["time_control"]["category"] == category
+        if g.get("player_rating") and cat_of(g) == category
     ]
     pts += [
         {"date": r.get("date") or "", "rating": r["rating"], "source": "manual"}
@@ -106,7 +107,7 @@ def build_profile(games: list[dict], cfg: dict) -> dict:
             "opponent_rating": g["opponent_rating"],
             "opening": g["opening"],
             "moves": g["moves"],
-            "category": g["time_control"]["category"],
+            "category": cat_of(g),
         }
         for g in games
     ]
@@ -192,7 +193,7 @@ def build_profile(games: list[dict], cfg: dict) -> dict:
 
     cats: dict[str, list[dict]] = defaultdict(list)
     for g in games:
-        cats[g["time_control"]["category"]].append(g)
+        cats[cat_of(g)].append(g)
     by_category = []
     for c, gs in cats.items():
         pts = rating_points(cfg, games, c)
