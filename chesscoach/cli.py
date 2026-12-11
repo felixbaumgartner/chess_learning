@@ -12,7 +12,7 @@ from . import report, store
 from .config import load_config, path, save_config, today
 from .engine import Engine, EngineNotFound
 from .plan import render_markdown
-from .pgnio import GENERIC_NAMES, game_date, game_id, looks_like_fen, read_games_report, resolve_side
+from .pgnio import GENERIC_NAMES, broken_reason, game_date, game_id, looks_like_fen, read_games_report, resolve_side
 
 
 def _read_input(arg: str) -> str:
@@ -57,7 +57,7 @@ def cmd_analyze(args) -> int:
     if variants:
         print(f"Left out {variants} game(s) of a chess variant: the review only knows the rules of chess.", file=sys.stderr)
     for b in broken:
-        print(f"Left out '{b['white']}' vs '{b['black']}': its moves cannot be read ({b['move']}).", file=sys.stderr)
+        print(f"Left out '{b['white']}' vs '{b['black']}': it cannot be read ({broken_reason(b)}).", file=sys.stderr)
     if not parsed:
         print("No games found in the input. Expected PGN text (or a FEN).", file=sys.stderr)
         return 2
@@ -92,8 +92,7 @@ def cmd_analyze(args) -> int:
                 continue
             print(f"[{n}/{len(todo)}] analysing {pg.white} vs {pg.black} ({len(pg.moves)} plies, depth {depth})...", flush=True)
             a = analyse_game(pg, color, engine, depth)
-            exporter_text = str(pg.game)
-            store.save_pgn(gid, game_date(pg.headers), exporter_text)
+            store.save_pgn(gid, game_date(pg.headers), pg.pgn)
             store.save_game(a)
             store.report_path(gid).write_text(report.render(a))
             done.append(a)

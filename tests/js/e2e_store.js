@@ -337,7 +337,7 @@ const SETTINGS = { usernames: ["Tester"], start_rating: 1050, target_rating: 150
     check(/1 game of a chess variant was left out/.test(await said()) && /Nothing was added/.test(await said()), "a Chess960 game is refused: " + (await said()).slice(0, 80));
     await h.paste(SHORT(6, "TypoRival").replace("2. Bc4", "2. Qxz9"));
     await h.page.waitForTimeout(400);
-    check(/could not be read \(Tester vs TypoRival: 2\.Qxz9\)/.test(await said()) && /Nothing was added/.test(await said()), "a game with a move that cannot be played is refused, and the move is named");
+    check(/could not be read \(Tester vs TypoRival: 2\.Qxz9 cannot be played where it stands\)/.test(await said()) && /Nothing was added/.test(await said()), "a game with a move that cannot be played is refused, and the move is named");
     check((await h.idb()).length === 0, "nothing was stored for either");
     // One good game together with a variant game: the good one is reviewed, and the page says what was left out.
     await h.paste(SHORT(7, "GoodRival") + "\n" + SHORT(8, "HillRival", '[Variant "King of the Hill"]\n'));

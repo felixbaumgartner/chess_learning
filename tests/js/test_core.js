@@ -323,6 +323,49 @@ const first = a => { assert(a.errors.length, "expected an error to be flagged");
     assert.deepStrictEqual([n.games.length, n.variants, n.broken.length], [0, 0, 0]);
   });
 
+  await test("PGN reader: every odd input gives the one answer both twins share", async () => {
+    // The reader is written twice (chesscoach/pgnio.py is the other one): one fixture, one answer.
+    const cases = JSON.parse(fs.readFileSync(path.join(__dirname, "../fixtures/pgn_cases.json"), "utf8"));
+    assert(cases.length >= 190);
+    cases.forEach(c => {
+      const r = Core.readGamesReport(c.text);
+      const got = { games: r.games.map(g => ({ white: g.white, black: g.black, start: g.startFen, ucis: g.ucis.join(" "), sans: g.sans.join(" "), clocks: g.clocks, id: Core.gameId(g), tc: g.tc.category })),
+        variants: r.variants, broken: r.broken.map(b => ({ white: b.white, black: b.black, move: b.move, why: b.why })) };
+      assert.deepStrictEqual(got, c.expect, c.name);
+    });
+  });
+
+  await test("PGN reader: what is kept of a game, and why one is left out", async () => {
+    const head = '[Event "t"]\n[White "A"]\n[Black "B"]\n';
+    // The text of the game is kept as it was given, and a whole number of seconds is a whole number.
+    const kept = Core.readGamesReport(head + "\n1. e4 {[%clk 0:10:00]} e5 {[%clk 0:09:59.5]} 1-0\n").games[0];
+    assert(kept.pgn.startsWith('[Event "t"]') && kept.pgn.endsWith("1-0"));
+    assert.deepStrictEqual(kept.clocks, [600, 599.5]);
+    // A brace that closes nothing used to stop the reader for good; now it is passed over.
+    const brace = Core.readGamesReport(head + "\n1. e4 } e5 2. Nf3 1-0\n");
+    assert.deepStrictEqual([brace.games.map(g => g.sans.join(" ")), brace.broken.length], [["e4 e5 Nf3"], 0]);
+    // Every reason a game is left out, in the words the command line uses too.
+    const said = {}, texts = { move: "1. e4 e5 2. Ke3 *", null_move: "1. e4 e5 2. Nf3 -- 3. Bc4 *", after_result: "1. e4 e5 1-0 2. Nf3", side_line: "1. e4 e5 (1... c5 2. Nf3", comment: "1. e4 e5 {never closed 2. Nf3" };
+    Object.keys(texts).forEach(name => {
+      const b = Core.readGamesReport(head + "\n" + texts[name] + "\n").broken;
+      assert.deepStrictEqual(b.map(x => x.why), [name], name);
+      said[name] = Core.brokenReason(b[0]);
+    });
+    const fen = Core.readGamesReport(head + '[FEN "not a fen"]\n\n1. e4 e5 *\n').broken;
+    assert(fen[0].why === "fen" && fen[0].move === null);
+    said.fen = Core.brokenReason(fen[0]);
+    assert.deepStrictEqual(said, {
+      move: "2.Ke3 cannot be played where it stands",
+      null_move: "2...-- stands for a move that was left out",
+      after_result: "2.Nf3 comes after the result, as if two games ran together",
+      side_line: "a side line is opened with ( and never closed",
+      comment: "a comment is opened with { and never closed",
+      fen: "its starting position (the FEN line) cannot be read" });
+    // The id of a game without a link is the same hash on both sides.
+    const [g] = Core.readGames('[Event "t"]\n[Date "2026.12.01"]\n[White "Zo\u00e9"]\n[Black "B\ud83d\ude00"]\n\n1. e4 e5 2. Nf3 1-0\n');
+    assert.strictEqual(Core.gameId(g), "g-a5c91e0d24");   // the same game in tests/test_pgnio.py
+  });
+
   await test("PGN reader: annotation signs are not moves, and where one game ends", async () => {
     const r = Core.readGamesReport(HEAD("", "1. e4 $1 d5 !? 2. e5 +/- f5 3. exf6 e.p. !! Nxf6 = 4. Nf3 1/2-1/2"));
     assert.strictEqual(r.broken.length, 0, JSON.stringify(r.broken));

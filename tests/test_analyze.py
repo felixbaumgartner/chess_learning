@@ -271,12 +271,7 @@ def head(extra="", moves=""):
 
 
 def sans(pg):
-    board = pg.game.board()
-    out = []
-    for mv in pg.moves:
-        out.append(board.san(mv))
-        board.push(mv)
-    return " ".join(out)
+    return " ".join(pg.sans)
 
 
 def test_pgn_reader_leaves_out_variant_games():

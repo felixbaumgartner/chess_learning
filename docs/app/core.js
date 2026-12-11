@@ -308,22 +308,28 @@
   /* The time-control class of a stored game. Games stored before the rule above was known are read by it too. */
   function catOf(g) { return siteCategory((g.time_control || {}).category || "unknown", /chess\.com/i.test(g.link || "") || /^cc-/.test(g.id || "")); }
   function parseClock(comment) {
-    var m = /\[%clk\s+(\d+):(\d{1,2}):(\d{1,2}(?:\.\d+)?)\]/.exec(comment || "");
+    var m = /\[%clk[ \t\n\r\f\v]+([0-9]+):([0-9]{1,2}):([0-9]{1,2}(?:\.[0-9]+)?)\]/.exec(comment || "");
     return m ? parseInt(m[1], 10) * 3600 + parseInt(m[2], 10) * 60 + parseFloat(m[3]) : null;
   }
-  function looksLikeFen(text) {
-    text = text.trim();
-    if (text.indexOf("\n") >= 0 || text.indexOf("[") >= 0) return false;
-    return text.split("/").length === 8 && !!board(text);
+  /* ------------------------------------------------------------------ reading a PGN
+   * Everything from here to readGames is written twice: here and in chesscoach/pgnio.py, rule for rule, so
+   * that a file gives the same games, the same refusals and the same ids in the app and on the command line.
+   * tests/fixtures/pgn_cases.json holds the odd inputs with the one answer both must give. */
+  var WS = " \t\n\r\f\v";
+  /* Spaces of every other kind (a no-break space from a web page, a byte-order mark) become plain spaces, and
+   * characters that take no room are dropped, before anything is read. */
+  function cleanText(text) {
+    return String(text == null ? "" : text).replace(/\r\n?/g, "\n").replace(/[\u200b-\u200d\u2060]/g, "").replace(/[\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/g, " ");
   }
+  function trimWs(s) { return s.replace(/^[ \t\n\r\f\v]+|[ \t\n\r\f\v]+$/g, ""); }
   /* Variants are other games with other rules: reviewing one by the rules of chess would teach the wrong thing. */
-  function standardVariant(v) { v = (v || "").trim().toLowerCase(); return !v || v === "standard" || v === "from position" || v === "chess"; }
+  function standardVariant(v) { v = trimWs(String(v == null ? "" : v)).toLowerCase(); return !v || v === "standard" || v === "from position" || v === "chess"; }
   /* A start position whose castling rights only make sense in Chess960 (king off the e-file, or a rook off its corner). */
   function chess960Start(fen) {
     var parts = String(fen).split(" "), rights = parts[2] || "-", rows = (parts[0] || "").split("/");
     if (rights === "-" || rows.length !== 8) return false;
     if (/[^KQkq]/.test(rights)) return true;
-    function rank(row) { return row.replace(/\d/g, function (d) { return "        ".slice(0, +d); }); }
+    function rank(row) { return row.replace(/[1-8]/g, function (d) { return "        ".slice(0, +d); }); }
     function odd(row, king, rook, k, q) {
       var r = rank(row), kf = r.indexOf(king), f, rf;
       if (kf < 0) return false;
@@ -333,77 +339,207 @@
     }
     return odd(rows[7], "K", "R", "K", "Q") || odd(rows[0], "k", "r", "k", "q");
   }
-  /* The games in a PGN text: a new one starts at an [Event] line, or at any header line that follows move text. */
+  /* The start position a FEN header names: { fen } as both twins write it (spaces collapsed, missing fields
+   * filled in, castling rights kept only where king and rook stand at home, an en passant square kept only
+   * where a pawn has just made the double step), { variant: true } for a Chess960 start, or null when it is
+   * not a position a game of chess can go on from. */
+  function readStart(raw) {
+    var p = trimWs(String(raw == null ? "" : raw)).split(/[ \t\n\r\f\v]+/), def = ["", "w", "-", "-", "0", "1"], i, r, c, k;
+    if (!p[0] || p.length > 6) return null;
+    for (i = p.length; i < 6; i++) p.push(def[i]);
+    var rows = p[0].split("/"), g = [], kings = { K: 0, k: 0 };
+    if (rows.length !== 8) return null;
+    for (r = 0; r < 8; r++) {
+      var n = 0, digit = false;
+      for (c = 0; c < rows[r].length; c++) {
+        var x = rows[r][c];
+        if (x >= "1" && x <= "8") { if (digit) return null; digit = true; n += +x; for (k = 0; k < +x; k++) g.push(""); }
+        else if ("pnbrqkPNBRQK".indexOf(x) >= 0) {
+          if ((x === "p" || x === "P") && (r === 0 || r === 7)) return null;
+          if (x === "K" || x === "k") kings[x]++;
+          digit = false; n++; g.push(x);
+        } else return null;
+      }
+      if (n !== 8) return null;
+    }
+    if (kings.K !== 1 || kings.k !== 1) return null;
+    if (p[1] !== "w" && p[1] !== "b") return null;
+    if (!/^(-|[KQkqA-Ha-h]{1,4})$/.test(p[2]) || !/^(-|[a-h][36])$/.test(p[3]) || !/^[0-9]{1,4}$/.test(p[4]) || !/^[0-9]{1,4}$/.test(p[5])) return null;
+    if (chess960Start(p.join(" "))) return { variant: true };
+    var rights = "";
+    if (p[2].indexOf("K") >= 0 && g[60] === "K" && g[63] === "R") rights += "K";
+    if (p[2].indexOf("Q") >= 0 && g[60] === "K" && g[56] === "R") rights += "Q";
+    if (p[2].indexOf("k") >= 0 && g[4] === "k" && g[7] === "r") rights += "k";
+    if (p[2].indexOf("q") >= 0 && g[4] === "k" && g[0] === "r") rights += "q";
+    p[2] = rights || "-";
+    if (p[3] !== "-") {
+      var f = p[3].charCodeAt(0) - 97;
+      var stepped = p[1] === "w" ? p[3][1] === "6" && g[24 + f] === "p" && !g[16 + f] && !g[8 + f] : p[3][1] === "3" && g[32 + f] === "P" && !g[40 + f] && !g[48 + f];
+      if (!stepped) p[3] = "-";
+    }
+    p[4] = String(parseInt(p[4], 10)); p[5] = String(Math.max(1, parseInt(p[5], 10)));
+    var ch = board(p.join(" "));
+    if (!ch) return null;
+    // The side that has just moved may not be standing in check: no game goes on from there.
+    var q = p.slice(); q[1] = p[1] === "w" ? "b" : "w"; q[3] = "-";
+    var other = board(q.join(" "));
+    if (!other || other.in_check()) return null;
+    return { fen: p.join(" ") };
+  }
+  function looksLikeFen(text) {
+    text = text.trim();
+    if (text.indexOf("\n") >= 0 || text.indexOf("[") >= 0) return false;
+    return text.split("/").length === 8 && !!board(text);
+  }
+  /* One header line as [name, value], or null. A quote inside the value may be written \" or, as some sites
+   * do, left as it is: then the value runs to the last quote of the line. */
+  var HEADER = /^[ \t]*\[[ \t]*([A-Za-z0-9_+#=:-]+)[ \t]*"((?:[^"\\]|\\.)*)"[ \t]*\][ \t]*$/, HEADER_LOOSE = /^[ \t]*\[[ \t]*([A-Za-z0-9_+#=:-]+)[ \t]*"(.*)"[ \t]*\][ \t]*$/;
+  function headerOf(ln) {
+    var m = HEADER.exec(ln);
+    if (m) return [m[1], m[2].replace(/\\([\\"])/g, "$1")];
+    m = HEADER_LOOSE.exec(ln);
+    return m && m[2].indexOf('"]') < 0 ? [m[1], m[2]] : null;
+  }
+  /* The games in a PGN text: a new one starts at an [Event] line, or at any header line that follows move text.
+   * A line inside a { comment } is part of the comment, whatever it looks like; only an [Event] line after an
+   * empty line starts a new game there (the comment was never closed, and the games after it are still games). */
   function splitGames(text) {
-    var isHeader = /^\s*\[\w+\s+"(?:[^"\\]|\\.)*"\]\s*$/, chunks = [], cur = [], moves = false;
+    // A result and the next game's first header on one line, or two headers on one: each header starts a line of its own.
+    text = text.replace(/((?:^|[ \t\n])(?:1-0|0-1|1\/2-1\/2|\*)|"[ \t]*\])[ \t]+(?=\[[ \t]*[A-Za-z0-9_+#=:-]+[ \t]*")/g, "$1\n");
+    var chunks = [], cur = [], moves = false, inComment = false, blank = true;
     text.split("\n").forEach(function (ln) {
-      var head = isHeader.test(ln);
-      if (head && cur.length && (moves || /^\s*\[Event\s/.test(ln))) { chunks.push(cur.join("\n")); cur = []; moves = false; }
-      if (!head && ln.trim()) moves = true;
+      var head = !!headerOf(ln), event = head && /^[ \t]*\[[ \t]*Event[ \t]*"/.test(ln), empty = !trimWs(ln);
+      if (inComment && !(event && blank)) head = false;
+      if (head && cur.length && (moves || event)) { chunks.push(cur.join("\n")); cur = []; moves = false; }
+      if (head) inComment = false;
+      else {
+        if (!empty) moves = true;
+        for (var i = 0; i < ln.length; i++) {
+          var c = ln[i];
+          if (inComment) { if (c === "}") inComment = false; }
+          else if (c === "{") inComment = true;
+          else if (c === ";") break;
+        }
+      }
+      blank = empty;
       cur.push(ln);
     });
     if (cur.length) chunks.push(cur.join("\n"));
     return chunks;
   }
+  /* The header lines a game starts with, and the move text after them. */
+  function splitChunk(chunk) {
+    var lines = chunk.split("\n"), headers = {}, i = 0, h;
+    for (; i < lines.length; i++) {
+      if (!trimWs(lines[i])) continue;
+      h = headerOf(lines[i]);
+      if (!h) break;
+      headers[h[0]] = h[1];
+    }
+    return { headers: headers, body: lines.slice(i).join("\n") };
+  }
   function plyLabel(startFen, done, tok) {
     var parts = startFen.split(" "), black = parts[1] === "b", no = parseInt(parts[5], 10) || 1, k = done + (black ? 1 : 0);
     return (no + Math.floor(k / 2)) + (k % 2 ? "..." : ".") + tok;
   }
+  /* One written move, matched against the legal moves of the position. The text has to name exactly one of
+   * them: "Nf3", "Ngf3", "N1f3", "Ng1f3", "g1f3", "exd5", "ed5", "e8=Q", "e8Q", "e8q", "O-O", "0-0", each with
+   * or without x, +, #, ! and ?. A pawn move written without its file is a push. A piece has a capital letter
+   * (b is the b-pawn, B a bishop), castling is written with O or 0, and a promotion names its piece. */
+  var SAN = /^([KQRBN]?)([a-h]?)([1-8]?)([x-]?)([a-h][1-8])(?:=?([QRBNqrbn]))?$/;
+  function matchSan(ch, tok) {
+    var t = tok.replace(/[!?+#]+$/, ""), ms = legal(ch), i, found = null, count = 0;
+    var castle = /^(O-O-O|0-0-0)$/.test(t) ? "q" : /^(O-O|0-0)$/.test(t) ? "k" : null;
+    if (castle) {
+      for (i = 0; i < ms.length; i++) if (ms[i].flags.indexOf(castle) >= 0) return ms[i];
+      return null;
+    }
+    var m = SAN.exec(t);
+    if (!m) return null;
+    var full = !!(m[2] && m[3]), piece = m[1] ? m[1].toLowerCase() : full ? null : "p", promo = m[6] ? m[6].toLowerCase() : null;
+    for (i = 0; i < ms.length; i++) {
+      var x = ms[i], castles = x.flags.indexOf("k") >= 0 || x.flags.indexOf("q") >= 0;
+      if (x.to !== m[5] || (piece && x.piece !== piece)) continue;
+      if (m[2] && x.from[0] !== m[2]) continue;
+      if (m[3] && x.from[1] !== m[3]) continue;
+      if ((x.promotion || null) !== promo) continue;
+      // Castling is written as castling, or square to square ("e1g1"); "Kg1" is a king move of one square.
+      if (castles && !(full && !m[1])) continue;
+      if (x.piece === "p" && !m[2] && isCapture(x)) continue;
+      found = x; count++;
+    }
+    return count === 1 ? found : null;
+  }
+  var RESULT = /^(1-0|0-1|1\/2-1\/2|½-½|\*)$/, NULL_MOVE = /^(--|Z0|0000|@@@@)$/;
+  var MOVE_SHAPED = /^(?:[KQRBN]?[a-h]?[1-8]?[x-]?[a-h][1-8](?:=?[QRBNqrbn])?|O-O(?:-O)?|0-0(?:-0)?)[!?+#]*$/;
   /* Every game in a PGN string, and what was left out and why:
    * { games: [{headers, sans, ucis, clocks, startFen, tc, pgn}], variants: how many games of a chess variant,
-   *   broken: [{white, black, move}] games with a move that cannot be played where it stands }.
+   *   broken: [{white, black, move, why}] games that cannot be read }.
+   * `why` is "move" (`move` cannot be played where it stands), "null_move" (a move left out: "--"),
+   * "after_result" (a move after the result: two games run together), "side_line" or "comment" (opened and
+   * never closed, so what follows is lost) or "fen" (no start position); `move` is the place, where there is one.
    * A game is taken whole or not at all: the part before an unreadable move is not a game the player played. */
   function readGamesReport(text) {
-    text = String(text || "").replace(/\r\n?/g, "\n").replace(/^﻿/, "").trim();
+    text = trimWs(cleanText(text));
     var chunks = splitGames(text), out = [], variants = 0, broken = [];
     chunks.forEach(function (chunk) {
-      chunk = chunk.trim();
+      chunk = trimWs(chunk);
       if (!chunk) return;
-      var headers = {}, re = /^\s*\[(\w+)\s+"((?:[^"\\]|\\.)*)"\]\s*$/gm, h;
-      while ((h = re.exec(chunk))) headers[h[1]] = h[2].replace(/\\"/g, '"');
+      var part = splitChunk(chunk), headers = part.headers, body = part.body, white = headers.White || "?", black = headers.Black || "?";
       if (!standardVariant(headers.Variant)) { variants++; return; }
-      var body = chunk.replace(/^\s*\[\w+\s+"(?:[^"\\]|\\.)*"\]\s*$/gm, "");
-      var startFen = headers.FEN || START_FEN, ch = board(startFen);
-      if (!ch) return;
-      if (chess960Start(startFen)) { variants++; return; }
-      var sans = [], ucis = [], clocks = [], i = 0, depth = 0, n = body.length, bad = null, ended = false;
-      while (i < n && !bad) {
+      var start = headers.FEN != null && trimWs(String(headers.FEN)) ? readStart(headers.FEN) : { fen: START_FEN };
+      if (!start) { if (trimWs(body)) broken.push({ white: white, black: black, move: null, why: "fen" }); return; }
+      if (start.variant) { variants++; return; }
+      var ch = board(start.fen), sans = [], ucis = [], clocks = [], i = 0, depth = 0, n = body.length, bad = null, why = null, ended = false;
+      while (i < n && !why) {
         var c = body[i];
         if (c === "{") {
           var end = body.indexOf("}", i);
-          if (end < 0) end = n;
+          if (end < 0) { why = "comment"; break; }
           if (depth === 0 && sans.length && clocks[sans.length - 1] == null) clocks[sans.length - 1] = parseClock(body.slice(i, end));
           i = end + 1;
         } else if (c === "(") { depth++; i++; }
         else if (c === ")") { depth = Math.max(0, depth - 1); i++; }
+        else if (c === "}") i++;
         else if (c === ";") { var nl = body.indexOf("\n", i); i = nl < 0 ? n : nl + 1; }
-        else if (/\s/.test(c)) i++;
+        else if (WS.indexOf(c) >= 0) i++;
         else {
           var j = i;
-          while (j < n && !/[\s{}();]/.test(body[j])) j++;
-          var tok = body.slice(i, j);
+          while (j < n && WS.indexOf(body[j]) < 0 && "{}();".indexOf(body[j]) < 0) j++;
+          var tok = body.slice(i, j).replace(/^[0-9]+\.+/, "");
           i = j;
           if (depth > 0) continue;
-          tok = tok.replace(/^\d+\.+/, "");
-          // Not moves: annotation glyphs, results, bare move numbers, "e.p.", evaluation signs.
-          if (/^(1-0|0-1|1\/2-1\/2|½-½|\*)$/.test(tok)) { ended = true; continue; }
-          if (!tok || /^\$\d+$/.test(tok) || /^\d+\.*$/.test(tok) || /^[!?]+$/.test(tok) || /^e\.?p\.?$/i.test(tok) || /^[-+=\/~∞±∓]+$/.test(tok)) continue;
-          // A move after the result: two games run together, not one game.
-          if (ended) { bad = plyLabel(startFen, sans.length, tok); break; }
-          // Castling written with zeros.
-          var san = tok.replace(/[!?]+$/, "").replace(/^0-0-0/, "O-O-O").replace(/^0-0/, "O-O");
-          var mv = ch.move(san, { sloppy: true });
-          if (!mv) { bad = plyLabel(startFen, sans.length, tok); break; }
+          if (RESULT.test(tok)) { ended = true; continue; }
+          // A move that was left out is not a move of chess: the game cannot be followed past it.
+          if (NULL_MOVE.test(tok)) { bad = plyLabel(start.fen, sans.length, tok); why = "null_move"; break; }
+          // Not moves: annotation glyphs, bare move numbers, "e.p.", evaluation signs.
+          if (!tok || /^\$[0-9]+$/.test(tok) || /^[0-9]+\.*$/.test(tok) || /^[!?]+$/.test(tok) || /^[eE]\.?[pP]\.?$/.test(tok) || /^[-+=\/~∞±∓]+$/.test(tok)) continue;
+          // After the result a move means two games run together. Any other word there is a note, not a game.
+          if (ended) { if (MOVE_SHAPED.test(tok)) { bad = plyLabel(start.fen, sans.length, tok); why = "after_result"; } continue; }
+          var mv = matchSan(ch, tok);
+          if (!mv) { bad = plyLabel(start.fen, sans.length, tok); why = "move"; break; }
+          mv = push(ch, mv);
           sans.push(mv.san); ucis.push(uciOf(mv)); clocks.push(null);
         }
       }
-      // Text with no headers and no first move is not a game at all, rather than a game with a bad move.
-      if (bad && !sans.length && !Object.keys(headers).length) return;
-      if (bad) { broken.push({ white: headers.White || "?", black: headers.Black || "?", move: bad }); return; }
+      if (!why && depth > 0) why = "side_line";
+      // Text with no headers and no first move is not a game at all, rather than a game that cannot be read.
+      if (why && !sans.length && !Object.keys(headers).length) return;
+      if (why) { broken.push({ white: white, black: black, move: bad, why: why }); return; }
       if (!sans.length) return;
-      out.push({ headers: headers, sans: sans, ucis: ucis, clocks: clocks, startFen: startFen, tc: parseTimeControl(headers.TimeControl), pgn: chunk, white: headers.White || "?", black: headers.Black || "?" });
+      out.push({ headers: headers, sans: sans, ucis: ucis, clocks: clocks, startFen: start.fen, tc: parseTimeControl(headers.TimeControl), pgn: chunk, white: white, black: black });
     });
     return { games: out, variants: variants, broken: broken };
+  }
+  /* Why a game was left out, in words (the same words in both twins). */
+  function brokenReason(b) {
+    var w = b.why || "move";
+    return w === "fen" ? "its starting position (the FEN line) cannot be read"
+      : w === "comment" ? "a comment is opened with { and never closed"
+      : w === "side_line" ? "a side line is opened with ( and never closed"
+      : w === "null_move" ? b.move + " stands for a move that was left out"
+      : w === "after_result" ? b.move + " comes after the result, as if two games ran together"
+      : b.move + " cannot be played where it stands";
   }
   function readGames(text) { return readGamesReport(text).games; }
   function hashStr(s) {
@@ -413,8 +549,8 @@
   }
   function gameId(pg) {
     var link = pg.headers.Link || pg.headers.Site || "", m;
-    if ((m = /chess\.com\/game\/(?:live|daily)\/(\d+)/.exec(link))) return "cc-" + m[1];
-    if ((m = /lichess\.org\/(?:game\/)?(\w{8})/.exec(link))) return "li-" + m[1];
+    if ((m = /chess\.com\/game\/(?:live|daily)\/([0-9]+)/.exec(link))) return "cc-" + m[1];
+    if ((m = /lichess\.org\/(?:game\/)?([A-Za-z0-9_]{8})/.exec(link))) return "li-" + m[1];
     return "g-" + hashStr(pg.startFen + pg.ucis.join(" ") + (pg.headers.Date || "") + pg.white + pg.black);
   }
   function gameDate(headers) {
@@ -1097,7 +1233,7 @@
   }
 
   return {
-    init: init, ANALYSIS_VERSION: ANALYSIS_VERSION, readGames: readGames, readGamesReport: readGamesReport, usableGame: usableGame, puzzlesOf: puzzlesOf, primePuzzles: primePuzzles, looksLikeFen: looksLikeFen, resolveSide: resolveSide, gameId: gameId, analyseGame: analyseGame,
+    init: init, ANALYSIS_VERSION: ANALYSIS_VERSION, readGames: readGames, readGamesReport: readGamesReport, brokenReason: brokenReason, usableGame: usableGame, puzzlesOf: puzzlesOf, primePuzzles: primePuzzles, looksLikeFen: looksLikeFen, resolveSide: resolveSide, gameId: gameId, analyseGame: analyseGame,
     buildView: buildView, buildProfile: buildProfile, buildPuzzles: buildPuzzles, slimGame: slimGame, gameLessons: gameLessons, headline: headline, coachBrief: coachBrief,
     // exposed for tests
     _: { findThreats: findThreats, olderThreat: olderThreat, ratingPoints: ratingPoints, catOf: catOf, webLink: webLink, sortGames: sortGames, playedAt: playedAt, see: see, lineMaterial: lineMaterial, settle: settle, detectMotif: detectMotif, hangingPieces: hangingPieces, board: board, findMove: findMove, variationSan: variationSan, winPct: winPct, parseTimeControl: parseTimeControl, termination: termination, openingName: openingName, openingFamily: openingFamily, passTurn: passTurn, GENERIC_NAMES: GENERIC_NAMES,

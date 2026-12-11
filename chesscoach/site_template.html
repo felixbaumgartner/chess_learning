@@ -2303,12 +2303,13 @@ function addText(text, label) {
   const games = rep.games, left = [], bad = rep.broken[0];
   // A game is reviewed whole or not at all, and the player is told what was left out.
   if (rep.variants) left.push(rep.variants + (rep.variants === 1 ? " game of a chess variant was" : " games of a chess variant were") + " left out: the review only knows the rules of chess.");
-  if (bad) left.push((rep.broken.length === 1 ? "One game was" : rep.broken.length + " games were") + " left out because a move could not be read (" + bad.white + " vs " + bad.black + ": " + bad.move + ").");
+  if (bad) left.push(rep.broken.length === 1 ? "One game was left out because it could not be read (" + bad.white + " vs " + bad.black + ": " + Core.brokenReason(bad) + ")."
+    : rep.broken.length + " games were left out because they could not be read (the first: " + bad.white + " vs " + bad.black + ", " + Core.brokenReason(bad) + ").");
   if (!Add.running) Add.note = "";
   if (!games.length) {
     Add.err = true;
     Add.msg = Core.looksLikeFen(text || "") ? "That is a FEN, which is a single position. A review needs the whole game: export the PGN instead."
-      : bad && rep.broken.length === 1 && !rep.variants && bad.white === "?" && bad.black === "?" ? "That text could not be read as a game: " + bad.move + " is not a move that can be played there. A PGN contains the moves, like 1. e4 e5 2. Nf3 ..."
+      : bad && rep.broken.length === 1 && !rep.variants && bad.why === "move" && bad.white === "?" && bad.black === "?" ? "That text could not be read as a game: " + bad.move + " is not a move that can be played there. A PGN contains the moves, like 1. e4 e5 2. Nf3 ..."
       : left.length ? left.join(" ") + " Nothing was added."
       : "No game found in " + (label || "that text") + ". A PGN contains the moves, like 1. e4 e5 2. Nf3 ...";
     return renderAddLive();
