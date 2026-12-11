@@ -30,11 +30,37 @@ def load_game(game_id: str) -> dict:
     return json.loads(p.read_text())
 
 
+def played_at(game: dict) -> str:
+    """When a game was played, from its own record (UTCDate and UTCTime, else the end stamp chess.com writes).
+
+    "" when it does not say. The browser twin is `playedAt` in docs/app/core.js.
+    """
+    pgn = game.get("pgn") or ""
+    d = re.search(r'\[UTCDate\s+"(\d{4})\.(\d{2})\.(\d{2})"\]', pgn)
+    t = re.search(r'\[UTCTime\s+"(\d{1,2}):(\d{2}):(\d{2})"\]', pgn)
+    if not d or not t:
+        d = re.search(r'\[EndDate\s+"(\d{4})\.(\d{2})\.(\d{2})"\]', pgn)
+        t = re.search(r'\[EndTime\s+"(\d{1,2}):(\d{2}):(\d{2})', pgn)
+    if not d or not t:
+        return ""
+    return f"{d.group(1)}-{d.group(2)}-{d.group(3)}T{int(t.group(1)):02d}:{t.group(2)}:{t.group(3)}"
+
+
+def sort_games(games: list[dict]) -> list[dict]:
+    """Oldest first. Games of one day go by the time they were played, not by when they were analysed:
+    a download hands over the newest game first, and the latest rating must come from the last game played.
+    Same order as `sortGames` in docs/app/core.js."""
+
+    def key(g: dict):
+        at = played_at(g)
+        return (g.get("date") or (at[:10] if at else ""), at or "~", g.get("analysed_at") or "", g["id"])
+
+    return sorted(games, key=key)
+
+
 def load_all() -> list[dict]:
     """Every analysed game, oldest first."""
-    games = [json.loads(p.read_text()) for p in sorted(games_dir().glob("*.json"))]
-    games.sort(key=lambda g: (g.get("date") or "", g.get("analysed_at") or "", g["id"]))
-    return games
+    return sort_games([json.loads(p.read_text()) for p in sorted(games_dir().glob("*.json"))])
 
 
 def save_pgn(game_id: str, date: str | None, pgn_text: str) -> str:

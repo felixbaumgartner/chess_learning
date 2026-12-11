@@ -210,8 +210,14 @@ def read_games_report(text: str) -> tuple[list[ParsedGame], int, list[dict]]:
         for game in found:
             headers = dict(game.headers)
             named = {k: v for k, v in headers.items() if v not in ("?", "????.??.??", "*")}
-            start = game.board()
-            if not standard_variant(headers.get("Variant")) or type(start) is not chess.Board or start.chess960:
+            # The header is looked at first: for a variant it does not know, python-chess cannot even set up the board.
+            start = None
+            if standard_variant(headers.get("Variant")):
+                try:
+                    start = game.board()
+                except ValueError:
+                    start = None
+            if start is None or type(start) is not chess.Board or start.chess960:
                 variants += 1
                 continue
             moves, clocks = [], []

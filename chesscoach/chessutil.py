@@ -98,11 +98,16 @@ def hanging_pieces(board: chess.Board, color: chess.Color) -> list[dict]:
 
 
 def is_quiet(board: chess.Board, next_move: chess.Move | None) -> bool:
-    """Nothing forcing is going on: no check, no capture coming, no profitable capture threatened."""
+    """Nothing forcing is going on: no check, no capture, promotion or check coming next in the line,
+    no profitable capture on either side.
+
+    A check that comes next belongs to the play before it: Bxf7+ Rxf7, Qd4 Nd3+ and the knight takes a
+    second bishop. Stopping the count in front of that check made it a loss of two.
+    """
     if board.is_check():
         return False
     if next_move is not None and next_move in board.legal_moves:
-        if board.is_capture(next_move) or next_move.promotion:
+        if board.is_capture(next_move) or next_move.promotion or board.gives_check(next_move):
             return False
     # A winning capture is available to the side to move, even if the line plays
     # something else first (an in-between check, for instance).

@@ -36,6 +36,10 @@ const first = a => { assert(a.errors.length, "expected an error to be flagged");
     assert.strictEqual(_.see(b, _.findMove(b, "e1e5")), -2);
     assert.strictEqual(_.lineMaterial("6k1/pp3ppp/8/4n3/8/6P1/PP3P1P/3Q2K1 w - - 0 1", ["d1d4", "e5f3", "g1g2", "f3d4"], "w"), -9);
     assert.strictEqual(_.lineMaterial("6k1/5ppp/8/8/3n4/8/3Q1PPP/R5K1 w - - 0 1", ["h2h3", "d4b3", "d2e3", "b3a1"], "w"), -5);
+    // A check that comes next is part of the play: Bxf7+ Rxf7, Qd4 Nd3+ and the knight takes the second bishop.
+    // (From a real game. The count used to stop in front of the check, at two points.)
+    const desperado = _.settle("r2q1rk1/p1p1ppbp/1p4p1/2n1P3/2B1QB2/2P2P2/PP4PP/R3K1NR w KQ - 1 15", ["c4f7", "f8f7", "e4d4", "c5d3", "e1f1", "d3f4", "g2g3", "d8d4", "c3d4"], "w");
+    assert.deepStrictEqual(desperado, { mat: -5, plies: 6, quiet: true });
     assert.strictEqual(_.detectMotif("6k1/pp3ppp/8/4n3/3Q4/6P1/PP3P1P/6K1 b - - 0 1", "e5f3"), "fork");
     assert.strictEqual(_.detectMotif("4r1k1/5ppp/8/8/8/8/3R1PPP/6K1 b - - 0 1", "e8e1"), "back_rank_mate");
     assert.strictEqual(_.detectMotif("4k3/8/2n5/8/8/8/8/4KB2 w - - 0 1", "f1b5"), "pin");
@@ -290,6 +294,9 @@ const first = a => { assert(a.errors.length, "expected an error to be flagged");
     assert.deepStrictEqual([bare960.games.length, bare960.variants, bare960.broken.length], [0, 1, 0]);
     const std = Core.readGamesReport(HEAD('[SetUp "1"]\n[FEN "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1"]\n', "1. O-O O-O-O *"));
     assert.deepStrictEqual([std.games.map(g => g.sans.join(" ")), std.variants], [["O-O O-O-O"], 0]);
+    // Variants the Python reader's library has no board for (it raised on them): the same count on both sides.
+    const odd = Core.readGamesReport(HEAD('[Variant "Bughouse"]\n', "1. e4 e5 *") + "\n" + HEAD("", "1. c4 c5 *") + "\n" + HEAD('[Variant "Duck Chess"]\n', "1. d4 *"));
+    assert.deepStrictEqual([odd.games.map(g => g.sans.join(" ")), odd.variants, odd.broken.length], [["c4 c5"], 2, 0]);
   });
 
   await test("PGN reader: castling written with zeros is castling", async () => {
@@ -379,9 +386,49 @@ const first = a => { assert(a.errors.length, "expected an error to be flagged");
     [null, 7, "game", [], {}, { id: a.id }, Object.assign({}, a, { plies: null }), Object.assign({}, a, { errors: {} }), Object.assign({}, a, { time_control: null }),
       Object.assign({}, a, { opening_review: {} }), Object.assign({}, a, { player: "both" }), Object.assign({}, a, { id: 12 }), Object.assign({}, a, { story: undefined })]
       .forEach((bad, i) => assert.strictEqual(Core.usableGame(bad), false, "damaged record " + i));
+    // One entry of the wrong shape inside a list stopped the whole page ("The app could not start").
+    const err = { ply: 1, "class": "blunder", fen: a.start_fen, flags: [], solutions: ["e2e4"] }, thr = { ply: 2, fen: a.start_fen, accept: ["e2e4"] };
+    const whole = Object.assign({}, a, { errors: [err], threats: [thr] });
+    assert.strictEqual(Core.usableGame(whole), true, "a record with an error and a threat");
+    assert.strictEqual(Core.usableGame(Object.assign({}, a, { threats: undefined })), true, "the first version stored no threats");
+    const inside = {
+      "plies [null]": { plies: [null] }, "plies [{}]": { plies: [{}] }, "a ply without its position": { plies: [Object.assign({}, a.plies[0], { fen: undefined })] },
+      "errors [null]": { errors: [null] }, "errors [{}]": { errors: [{}] }, "an error without flags": { errors: [Object.assign({}, err, { flags: undefined })] },
+      "an error without solutions": { errors: [Object.assign({}, err, { solutions: null })] }, "an error whose position is a number": { errors: [Object.assign({}, err, { fen: 7 })] },
+      "threats 'x'": { threats: "x" }, "threats [null]": { threats: [null] }, "threats [{}]": { threats: [{}] },
+      "an empty summary": { player_summary: {} }, "an empty summary of the opponent": { opponent_summary: {} }, "time control as a list": { time_control: [] }
+    };
+    Object.keys(inside).forEach(k => assert.strictEqual(Core.usableGame(Object.assign({}, whole, inside[k])), false, k));
     // A list with entries of the wrong shape does not stop the ratings being read.
     assert.doesNotThrow(() => Core._.ratingPoints({ ratings: "1200" }, [a], "rapid"));
     assert.deepStrictEqual(Core._.ratingPoints({ ratings: [null, { date: "2026-12-01", category: "rapid", rating: 1100 }] }, [], "rapid").map(p => p.rating), [1100]);
+  });
+  // These three come last on purpose: the tests above were written against the lines the engine gives with the
+  // searches before them, and a search added in the middle changes what is left in its hash table.
+  await test("a pawn taken en passant is named on the square it stood on", async () => {
+    // 1.f4 gxf3: the pawn that is lost stood on f4; f3 is only where the capturing pawn lands.
+    const e = first(await run("8/5pk1/8/8/4p1p1/6P1/5P1P/6K1 w - - 0 1", "1. f4 gxf3 2. Kf2 Kg6", "w"));
+    assert.strictEqual(e.theme, "hung_piece_moved"); assert.strictEqual(e.victim_square, "f4");
+    assert(e.explanation.includes("pawn on f4") && e.explanation.includes("en passant") && !e.explanation.includes("on f3"), e.explanation);
+    // Here the pawn that lands on f3 forks queen and rook: the pawn is the least of it, so the line is printed with its count.
+    const fork = first(await run("3q2k1/ppp2ppp/3p4/4n3/6p1/8/PPP1QPRP/7K w - - 0 1", "1. f4 gxf3 2. Qxf3 Nxf3", "w"));
+    assert.strictEqual(fork.theme, "allowed_tactic");
+    assert(fork.explanation.includes("gxf3") && !/pawn on f[34]|wins the pawn/.test(fork.explanation) && fork.material_played <= -4, fork.explanation);
+  });
+  await test("the first capture is not the story when the line wins far more", async () => {
+    // 17...Qd4 puts the queen in front of the rook. The engine may take a pawn with check first (18.Qxh7+ Kf8 19.Rxd4):
+    // whichever line it prints, the text is about the queen, never about that pawn.
+    const e = first(await run("2b1r1k1/2pn1p1p/2pp1q2/p7/4P1PQ/P1N5/1PP1BP2/2KR3R b - - 0 17", "17... Qd4 18. Qxh7+ Kf8 19. Rxd4", "b"));
+    assert(!/wins the pawn/.test(e.explanation) && /queen on d4|wins (8|9|10) points/.test(e.explanation), e.explanation);
+    assert(e.theme === "hung_piece_moved" || e.theme === "allowed_tactic", e.theme);
+    assert(e.material_played <= -8);
+  });
+  await test("a mate that was there is said, also when the move's own story is what it lost", async () => {
+    const e = first(await run("7k/6pp/1p6/1rp3P1/p4R1P/P3P3/1P4P1/6K1 w - - 3 31", "31. g6 hxg6", "w"));
+    assert(e.flags.includes("missed_mate"), JSON.stringify(e.flags));
+    assert(e.explanation.includes("You also had checkmate in one move: 31.Rf8#."), e.explanation);
+    const q = first(await run("r3k3/p2q2pr/1p1np3/3p3p/2P5/5Q2/PP4PP/R1B2R1K w q - 1 22", "22. Qe4 Nxe4", "w"));
+    assert(q.explanation.includes("queen on e4") && q.explanation.includes("You also had checkmate in one move: 22.Qf8#."), q.explanation);
   });
 
   engine.quit();

@@ -108,6 +108,42 @@ def test_missed_mate(engine):
     assert e["best_san"] == "Re1#"
 
 
+def test_pawn_taken_en_passant_is_named_where_it_stood(engine):
+    # 1.f4 gxf3: the pawn that is lost stood on f4; f3 is only where the capturing pawn lands.
+    a = run(engine, "8/5pk1/8/8/4p1p1/6P1/5P1P/6K1 w - - 0 1", "1. f4 gxf3 2. Kf2 Kg6", chess.WHITE)
+    e = first_error(a)
+    assert e["theme"] == "hung_piece_moved"
+    assert e["victim_square"] == "f4"
+    assert "pawn on f4" in e["explanation"] and "en passant" in e["explanation"] and "on f3" not in e["explanation"]
+    # Here the pawn that lands on f3 forks queen and rook: the pawn is the least of it.
+    a = run(engine, "3q2k1/ppp2ppp/3p4/4n3/6p1/8/PPP1QPRP/7K w - - 0 1", "1. f4 gxf3 2. Qxf3 Nxf3", chess.WHITE)
+    e = first_error(a)
+    assert e["theme"] == "allowed_tactic"
+    assert "gxf3" in e["explanation"] and not re.search(r"pawn on f[34]|wins the pawn", e["explanation"])
+    assert e["material_played"] <= -4
+
+
+def test_first_capture_is_not_the_story_when_the_line_wins_far_more(engine):
+    # 17...Qd4 puts the queen in front of the rook. The engine may take a pawn with check first
+    # (18.Qxh7+ Kf8 19.Rxd4): whichever line it prints, the text is about the queen, never that pawn.
+    fen = "2b1r1k1/2pn1p1p/2pp1q2/p7/4P1PQ/P1N5/1PP1BP2/2KR3R b - - 0 17"
+    e = first_error(run(engine, fen, "17... Qd4 18. Qxh7+ Kf8 19. Rxd4", chess.BLACK))
+    assert "wins the pawn" not in e["explanation"]
+    assert re.search(r"queen on d4|wins (8|9|10) points", e["explanation"]), e["explanation"]
+    assert e["theme"] in ("hung_piece_moved", "allowed_tactic")
+    assert e["material_played"] <= -8
+
+
+def test_a_mate_that_was_there_is_said_with_what_the_move_lost(engine):
+    e = first_error(run(engine, "7k/6pp/1p6/1rp3P1/p4R1P/P3P3/1P4P1/6K1 w - - 3 31", "31. g6 hxg6", chess.WHITE))
+    assert "missed_mate" in e["flags"]
+    assert "You also had checkmate in one move: 31.Rf8#." in e["explanation"]
+    fen = "r3k3/p2q2pr/1p1np3/3p3p/2P5/5Q2/PP4PP/R1B2R1K w q - 1 22"
+    e = first_error(run(engine, fen, "22. Qe4 Nxe4", chess.WHITE))
+    assert "queen on e4" in e["explanation"]
+    assert "You also had checkmate in one move: 22.Qf8#." in e["explanation"]
+
+
 def test_scholars_mate_from_blacks_side(engine):
     pgn = '[White "Opp"]\n[Black "Me"]\n[Result "1-0"]\n\n1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# 1-0\n'
     (pg,) = read_games(pgn)
@@ -172,7 +208,9 @@ def test_desperado_capture_counts_everything_lost(engine):
     assert e["label"] == "15.Bxf7+"
     assert e["theme"] == "bad_capture"
     assert e["class"] == "blunder"
-    assert e["material_played"] <= -5
+    # Two bishops (six points) for the f7 pawn and at most one more pawn, whichever line the engine prints.
+    # (The exact count on one fixed line is pinned in test_chessutil.)
+    assert e["material_played"] <= -4, (e["refutation"], e["explanation"])
     assert "while_winning" in e["flags"]
 
 
@@ -191,7 +229,7 @@ def test_threat_positions(engine):
     t = next(x for x in a["threats"] if x["ply"] == 6)
     assert t["mate"] and t["accept"] == ["h5f7"] and t["outcome"] == "missed"
     assert not any(x["ply"] == 4 for x in a["threats"])  # 2.Qh5 only attacks a pawn
-    assert a["v"] == 3
+    assert a["v"] == 4
 
 
 def test_no_threat_drill_when_the_engine_has_something_stronger(engine):
@@ -262,6 +300,27 @@ def test_pgn_reader_leaves_out_variant_games():
     assert (len(games), variants, broken) == (0, 1, [])
     games, variants, broken = read_games_report(head('[SetUp "1"]\n[FEN "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1"]\n', "1. O-O O-O-O *"))
     assert ([sans(g) for g in games], variants) == (["O-O O-O-O"], 0)
+    # A variant python-chess has no board for (it raised on it) is left out like any other, and the rest of the file is read.
+    text = "\n".join([head('[Variant "Bughouse"]\n', "1. e4 e5 *"), head("", "1. c4 c5 *"), head('[Variant "Duck Chess"]\n', "1. d4 *")])
+    games, variants, broken = read_games_report(text)
+    assert ([sans(g) for g in games], variants, broken) == (["c4 c5"], 2, [])
+    assert read_games_report(head('[Variant "Bughouse"]\n', "1. e4 e5 *"))[1] == 1
+
+
+def test_games_of_one_day_go_by_the_time_they_were_played():
+    from chesscoach.store import played_at, sort_games
+
+    def game(gid, date, analysed, tags=""):
+        return {"id": gid, "date": date, "analysed_at": analysed, "pgn": tags + "\n1. e4 e5 *\n"}
+
+    # An import analyses the newest game first: the evening game was analysed before the morning one.
+    evening = game("b", "2026-12-09", "2026-12-10T08:00:00", '[UTCDate "2026.12.09"]\n[UTCTime "19:30:05"]\n')
+    morning = game("a", "2026-12-09", "2026-12-10T08:00:09", '[UTCDate "2026.12.09"]\n[UTCTime "7:15:00"]\n')
+    chesscom = game("c", "2026-12-09", "2026-12-10T08:00:20", '[EndDate "2026.12.09"]\n[EndTime "12:00:00 PST"]\n')
+    untimed = game("d", "2026-12-09", "2026-12-01T00:00:00")
+    earlier = game("e", "2026-12-08", "2026-12-11T00:00:00")
+    assert played_at(morning) == "2026-12-09T07:15:00" and played_at(chesscom) == "2026-12-09T12:00:00" and played_at(untimed) == ""
+    assert [g["id"] for g in sort_games([evening, untimed, chesscom, morning, earlier])] == ["e", "a", "c", "b", "d"]
 
 
 def test_pgn_reader_castling_written_with_zeros():

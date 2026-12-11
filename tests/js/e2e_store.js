@@ -405,6 +405,10 @@ const SETTINGS = { usernames: ["Tester"], start_rating: 1050, target_rating: 150
     await h.page.route("https://api.chess.com/**", route => {
       const u = route.request().url(), cors = { "access-control-allow-origin": "*" };
       if (/\/player\/limited\//.test(u)) return route.fulfill({ status: 429, headers: cors, contentType: "application/json", body: "{}" });
+      // "partial": the newest month is refused, the one before it arrives with a game.
+      if (/\/player\/partial\/games\/archives$/.test(u)) return route.fulfill({ headers: cors, contentType: "application/json", body: JSON.stringify({ archives: ["https://api.chess.com/pub/player/partial/games/2026/11", "https://api.chess.com/pub/player/partial/games/2026/12"] }) });
+      if (/\/player\/partial\/games\/2026\/11$/.test(u)) return route.fulfill({ headers: cors, contentType: "application/json", body: JSON.stringify({ games: [{ url: "https://www.chess.com/game/live/555000111", end_time: 1795000000, rules: "chess", time_class: "rapid",
+        pgn: '[Event "Live Chess"]\n[Site "Chess.com"]\n[Date "2026.11.20"]\n[White "partial"]\n[Black "Rival"]\n[Result "0-1"]\n[TimeControl "600"]\n[Link "https://www.chess.com/game/live/555000111"]\n\n1. e4 e5 2. Bc4 Nf6 3. Ba6 bxa6 0-1\n' }] }) });
       if (/\/games\/archives$/.test(u)) return route.fulfill({ headers: cors, contentType: "application/json", body: JSON.stringify({ archives: ["https://api.chess.com/pub/player/tester/games/2026/12"] }) });
       month++;
       return route.fulfill({ status: 429, headers: cors, contentType: "application/json", body: "{}" });
@@ -417,6 +421,9 @@ const SETTINGS = { usernames: ["Tester"], start_rating: 1050, target_rating: 150
     await h.page.fill("#imp-user", "tester"); await h.page.click("#imp-go");
     await h.page.waitForFunction(() => /not handing over|No new games|Could not reach/.test(document.querySelector("#imp-note").textContent) && !document.querySelector("#imp-go").disabled, null, { timeout: 20000 });
     check(month >= 1 && /not handing over your games just now/.test(await h.text("#imp-note")), "a month of games that was not handed over is not reported as \"no new games\"");
+    await h.page.fill("#imp-user", "partial"); await h.page.click("#imp-go");
+    await h.page.waitForFunction(() => /game from chess\.com|not handing over|No new games|Could not reach/.test(document.querySelector("#imp-note").textContent), null, { timeout: 20000 });
+    check(/1 game from chess\.com/.test(await h.text("#imp-note")) && /One month was not handed over/.test(await h.text("#imp-note")), "games from the months that did arrive are taken, and the month that did not is mentioned: " + (await h.text("#imp-note")).slice(0, 200));
     await h.close();
   }
 
@@ -458,6 +465,183 @@ const SETTINGS = { usernames: ["Tester"], start_rating: 1050, target_rating: 150
     check(asked === 0 && names === "Anna, Boris, Clara", "the other two games are analysed without another question: " + names + (asked ? " (asked again)" : ""));
     const sides = await page.evaluate(() => Array.from(document.querySelectorAll("#view-games tbody tr")).map(tr => tr.children[1].textContent.replace(/\s*\(.*$/, "").trim() + ":" + tr.children[3].textContent.trim().toLowerCase()).sort().join(", "));
     check(sides === "Anna:white, Boris:black, Clara:white", "each with the right colour: " + sides);
+    await h.close();
+  }
+
+  // ---- a coach review is never replaced by nothing ----
+  {
+    // A device that was open before the game existed uploads the same game: the review written meanwhile stays.
+    const acc = account();
+    const two = await open([], null, { before: acc.before });
+    await two.ready(); await two.page.waitForTimeout(800);
+    acc.put("games/" + A.id, Object.assign({}, A, { coach_notes: "Keep this review." }));
+    await two.add(SHORT(0, "OldRival"));
+    check(await until(() => (acc.get("games/" + A.id) || {}).analysed_at !== A.analysed_at), "a second device uploads a game the account already holds");
+    check((acc.get("games/" + A.id) || {}).coach_notes === "Keep this review.", "and the coach review written on the first device is still in the account");
+    check(await until(async () => ((await two.idb()).find(g => g.id === A.id) || {}).coach_notes === "Keep this review."), "the second device has the review too");
+    await two.close();
+    // The same analysis on both sides, the review only here.
+    const acc2 = account();
+    acc2.put("games/" + A.id, A);
+    const mine = Object.assign({}, A, { coach_notes: "Written here." });
+    const h = await open([mine], { [LS.sync]: { sent: { [A.id]: 1 }, gone: {}, cfg: false } }, { before: acc2.before });
+    await h.ready();
+    check(await until(() => (acc2.get("games/" + A.id) || {}).coach_notes === "Written here."), "a review only this device holds goes up to the account");
+    check(((await h.idb()).find(g => g.id === A.id) || {}).coach_notes === "Written here.", "and the account's copy without one does not wipe it here");
+    await h.close();
+    // A newer analysis in the account, without a review: it is taken, and the review moves into it.
+    const acc3 = account();
+    acc3.put("games/" + A.id, Object.assign({}, A, { analysed_at: "2026-12-05T10:00:00.000Z" }));
+    const k = await open([mine], { [LS.sync]: { sent: { [A.id]: 1 }, gone: {}, cfg: false } }, { before: acc3.before });
+    await k.ready();
+    check(await until(async () => { const g = (await k.idb()).find(x => x.id === A.id) || {}; return g.analysed_at === "2026-12-05T10:00:00.000Z" && g.coach_notes === "Written here."; }), "a newer analysis from the account keeps the review this device held");
+    check(await until(() => (acc3.get("games/" + A.id) || {}).coach_notes === "Written here."), "and the account gets it");
+    await k.close();
+  }
+
+  // ---- this browser keeps nothing and the account does not take the game: said, and tried again ----
+  {
+    const refuse = { on: true };
+    const acc = account((op, p) => refuse.on && op === "set" && p.indexOf("games/") === 0 ? "fail" : null);
+    const h = await open([], null, { before: async ctx => {
+      await acc.before(ctx);
+      await ctx.addInitScript(() => {
+        Storage.prototype.setItem = function () { throw new DOMException("The quota has been exceeded.", "QuotaExceededError"); };
+        IDBObjectStore.prototype.put = function () { throw new DOMException("The quota has been exceeded.", "QuotaExceededError"); };
+      });
+    } });
+    await h.ready(); await h.page.waitForTimeout(800);
+    check(!(await h.page.locator("#store-banner").isVisible()), "with the account connected, a browser that stores nothing is no reason for a warning");
+    await h.paste(SHORT(1, "NewRival"));
+    check(await until(async () => (await h.page.locator("#store-banner").isVisible()) && /not saved yet/.test(await h.text("#store-banner")), 300000), "a game that neither the browser nor the account has taken is said to be unsaved");
+    await h.page.click("#tab-today");
+    check(await h.page.locator("#store-banner").isVisible(), "on every tab");
+    refuse.on = false;
+    check(await until(() => acc.games() === ID(1), 40000), "the app keeps trying, and the account takes the game without the page being touched");
+    check(await until(async () => !(await h.page.locator("#store-banner").isVisible())), "and the warning goes away");
+    check(!h.errs.length, "no page errors" + (h.errs.length ? ": " + h.errs[0] : ""));
+    await h.close();
+  }
+
+  // ---- settings saved while the account did not answer do not undo a goal set on another device ----
+  {
+    const refuse = { on: false };
+    const acc = account((op, p) => refuse.on && p === "state/settings" ? "fail" : null);
+    const h = await open([], null, { before: acc.before });
+    await h.ready(); await h.page.waitForTimeout(800);
+    refuse.on = true;
+    await h.page.click("#tab-add"); await h.page.waitForSelector("#set-save");
+    await h.page.fill("#set-users", "Tester, SecondName"); await h.page.click("#set-save");
+    await h.page.waitForTimeout(800);
+    check(!!(await h.ls(LS.sync)).cfg && ((await h.ls(LS.sync)).base || {}).target_rating === 1500, "a change the account did not take is on record, with what the two last agreed on");
+    // Meanwhile the goal is raised on another device.
+    acc.put("state/settings", Object.assign({}, SETTINGS, { target_rating: 1700 }));
+    refuse.on = false;
+    await h.again();
+    check(await until(() => ((acc.get("state/settings") || {}).usernames || []).join(",") === "Tester,SecondName"), "at the next visit the change made here reaches the account");
+    check((acc.get("state/settings") || {}).target_rating === 1700, "and the goal set on the other device is not put back to the old one");
+    await h.page.click("#tab-add"); await h.page.waitForSelector("#set-save");
+    check(await until(async () => (await h.page.inputValue("#set-target")) === "1700"), "this device shows the new goal");
+    await h.close();
+  }
+
+  // ---- a stored game the reader now refuses is removed, and the player is told ----
+  {
+    const fischer = Object.assign({}, A, { id: ID(5), v: 3, opponent_name: "FischerRival",
+      pgn: SHORT(5, "FischerRival", '[Variant "Chess960"]\n[SetUp "1"]\n[FEN "bnrqkrnb/pppppppp/8/8/8/8/PPPPPPPP/BNRQKRNB w KQkq - 0 1"]\n').replace("1. e4 e5 2. Bc4 Nf6 3. Ba6 bxa6", "1. e4 e5 2. Nf3 Nc6") });
+    const h = await open([A, fischer]);
+    await h.ready();
+    check(await until(async () => (await h.page.locator("#work-banner").isVisible()) && /One stored game was removed/.test(await h.text("#work-banner"))), "a Chess960 game an earlier version reviewed as chess is removed, and every tab says so");
+    check((await h.listed()) === "OldRival" && ids(await h.idb()) === A.id, "it is no longer listed or stored; the game of chess stays");
+    await h.page.click("#tab-add"); await h.page.waitForSelector("#add-note");
+    check(/removed/.test(await h.text("#add-note")) && /FischerRival/.test(await h.text("#add-note")), "the Add tab names it");
+    await h.page.click("#tab-today");
+    check(!(await h.page.locator("#work-banner").isVisible()), "once that has been read, the banner is gone");
+    await h.close();
+  }
+
+  // ---- a game deleted while it waits to be analysed again does not come back ----
+  {
+    const long = fs.readFileSync(path.join(__dirname, "../fixtures/lichess_blitz.pgn"), "utf8");
+    const first = Object.assign({}, A, { v: 3, pgn: long }), second = Object.assign({}, Bg, { v: 3 });
+    const third = Object.assign({}, A, { id: ID(3), v: 3, opponent_name: "LateRival", pgn: SHORT(3, "LateRival") });
+    const h = await open([first, second, third]);
+    await h.ready();
+    await h.page.click("#tab-games");
+    await h.page.locator("#view-games tr[data-g]", { hasText: "LateRival" }).locator("button").click();
+    await h.page.waitForSelector("#del-game"); await h.page.click("#del-game"); await h.page.click("#del-game");
+    const waiting = /Updating your earlier games/.test(await h.text("#work-banner"));
+    check(waiting, "a game is deleted while the earlier games are still being analysed again");
+    check(await until(async () => { const all = await h.idb(); return all.length === 2 && all.every(g => g.v === Core.ANALYSIS_VERSION) && !(await h.page.locator("#work-banner").isVisible()); }, 400000), "the other two are brought up to date");
+    const names = await h.listed(), kept = await h.idb();
+    check(kept.length === 2 && !kept.some(g => g.id === ID(3)) && names.split(", ").length === 2 && names.indexOf("LateRival") < 0, "and the deleted game has not come back (" + names + ")");
+    await h.close();
+  }
+
+  // ---- two files chosen at once: what was left out of the first is still said ----
+  {
+    const h = await open([]);
+    await h.ready();
+    await h.page.click("#tab-add"); await h.page.waitForSelector("#pgn-file", { state: "attached" });
+    await h.page.setInputFiles("#pgn-file", [
+      { name: "one.pgn", mimeType: "text/plain", buffer: Buffer.from(SHORT(7, "GoodRival") + "\n" + SHORT(8, "HillRival", '[Variant "King of the Hill"]\n')) },
+      { name: "two.pgn", mimeType: "text/plain", buffer: Buffer.from(SHORT(9, "OtherFile")) }
+    ]);
+    check(await until(async () => ids(await h.idb()) === ID(7) + ", " + ID(9) && !(await h.has("#add-status")), 400000), "the games of chess of both files are reviewed");
+    check(/1 game of a chess variant was left out/.test(await h.text("#add-note")), "and the page still says what was left out of the first file");
+    await h.close();
+  }
+
+  // ---- a damaged copy in the account ----
+  {
+    const acc = account();
+    acc.put("games/" + A.id, { id: A.id, pgn: A.pgn, player: "white", plies: "cut off" });
+    const h = await open([A], { [LS.sync]: { sent: { [A.id]: 1 }, gone: {}, cfg: false } }, { before: acc.before });
+    await h.ready(); await h.page.waitForTimeout(800);
+    check((await h.listed()) === "OldRival" && ids(await h.idb()) === A.id, "a damaged copy in the account does not make this device delete its good one");
+    check(await until(() => Core.usableGame(acc.get("games/" + A.id))), "the good copy replaces the damaged one in the account");
+    await h.close();
+    // No device holds a good copy: the game is analysed again from the moves the damaged record still has.
+    const acc2 = account();
+    acc2.put("games/" + Bg.id, Object.assign({}, Bg, { errors: [null], coach_notes: "Review of the damaged record." }));
+    const k = await open([], null, { before: acc2.before });
+    await k.ready();
+    check(await until(async () => Core.usableGame(acc2.get("games/" + Bg.id)) && (await k.idb()).some(g => g.id === Bg.id), 300000), "a damaged game in the account that no device holds whole is analysed again from its moves");
+    check((await k.listed()) === "MidRival" && (acc2.get("games/" + Bg.id) || {}).coach_notes === "Review of the damaged record.", "it is listed, and the review it carried is kept");
+    check(!k.errs.length, "no page errors" + (k.errs.length ? ": " + k.errs[0] : ""));
+    await k.close();
+  }
+
+  // ---- a deletion one tab is waiting to pass on is not forgotten by another tab that was open all along ----
+  {
+    const acc = account((op, p) => op === "del" ? "fail" : null);
+    acc.put("games/" + A.id, A); acc.put("games/" + Bg.id, Bg);
+    const one = await open([A, Bg], { [LS.sync]: { sent: { [A.id]: 1, [Bg.id]: 1 }, gone: {}, cfg: false } }, { before: acc.before });
+    await one.ready(); await one.page.waitForTimeout(800);
+    const two = await open(null, null, { ctx: one.ctx });
+    await two.ready(); await two.page.waitForTimeout(800);
+    await one.page.click("#tab-games");
+    await one.page.locator("#view-games tr[data-g]", { hasText: "MidRival" }).locator("button").click();
+    await one.page.waitForSelector("#del-game"); await one.page.click("#del-game"); await one.page.click("#del-game");
+    await one.page.waitForTimeout(500);
+    await two.add(SHORT(1, "NewRival"));
+    check(await until(() => acc.games().indexOf(ID(1)) >= 0), "the other tab uploads a game of its own");
+    const rec = await two.ls(LS.sync);
+    check(!!(rec.gone || {})[ID(2)] && !(rec.sent || {})[ID(2)] && !!(rec.sent || {})[ID(1)], "and the deletion is still on record as not delivered");
+    // The other tab still shows the deleted game; looking at it again must not send the game back up.
+    acc.db.delete("games/" + ID(2));
+    await two.look(); await two.page.waitForTimeout(1500);
+    check(acc.games() === ID(0) + ", " + ID(1), "a tab that still shows a game deleted in another tab does not upload it again");
+    await two.close(); await one.close();
+  }
+
+  // ---- a newer copy in IndexedDB is not replaced by an older one left in localStorage ----
+  {
+    const h = await open([A]);
+    await h.ready();
+    await h.page.evaluate(({ key, old }) => { localStorage.setItem(key, JSON.stringify({ [old.id]: old })); }, { key: LS.games, old: Object.assign({}, A, { analysed_at: "2026-11-01T10:00:00.000Z", opponent_name: "StaleCopy" }) });
+    await h.again();
+    check((await h.listed()) === "OldRival", "an older copy of a game left in localStorage does not replace the newer one in IndexedDB");
     await h.close();
   }
 

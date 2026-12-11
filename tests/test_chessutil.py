@@ -5,6 +5,7 @@ from chesscoach.chessutil import (
     detect_motif,
     hanging_pieces,
     line_material,
+    settle,
     pass_turn,
     phase_of,
     see,
@@ -67,6 +68,14 @@ def test_line_material_follows_a_quiet_fork():
     b = chess.Board("6k1/5ppp/8/8/3n4/8/3Q1PPP/R5K1 w - - 0 1")
     line = [chess.Move.from_uci(u) for u in ("h2h3", "d4b3", "d2e3", "b3a1")]
     assert line_material(b, line, chess.WHITE) == -5
+
+
+def test_line_material_follows_a_check_that_comes_next():
+    # From a real game: Bxf7+ Rxf7, Qd4 Nd3+ and the knight takes the second bishop. The count used to
+    # stop in front of the check, at two points.
+    b = chess.Board("r2q1rk1/p1p1ppbp/1p4p1/2n1P3/2B1QB2/2P2P2/PP4PP/R3K1NR w KQ - 1 15")
+    line = [chess.Move.from_uci(u) for u in ("c4f7", "f8f7", "e4d4", "c5d3", "e1f1", "d3f4", "g2g3", "d8d4", "c3d4")]
+    assert settle(b, line, chess.WHITE) == (-5, 6, True)
 
 
 def test_motif_fork():

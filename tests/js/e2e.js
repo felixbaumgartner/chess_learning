@@ -243,8 +243,10 @@ const storedGames = page => page.evaluate(() => new Promise(res => { const rq = 
   await page.click("#p-hint");
   await page.waitForSelector("#pboard .sq.hint", { timeout: 20000 });
   check(true, "a hint marks the piece the engine would move");
-  await page.click("#p-resign"); await page.click("#p-resign");
+  await page.click("#p-hint"); await page.waitForTimeout(400);
+  await page.click("#p-resign"); await page.waitForTimeout(600); await page.click("#p-resign");
   check(/You stopped this game/.test(await text("#over-card")) && /stopped you 1 time/.test(await text("#over-card")), "the game summary counts the stops: " + (await text("#over-card")).slice(0, 120));
+  check(/Hints used: 1\./.test(await text("#over-card")), "asking twice about the same move is one hint: " + (await text("#over-card")).slice(0, 160));
   await page.click("#play-back");
 
   // Endgame gym: a basic mate against the engine's best defence.
@@ -254,7 +256,7 @@ const storedGames = page => page.evaluate(() => new Promise(res => { const rq = 
   await yourMove();
   const kings = (await placement("#pboard")).replace(/[^KkR]/g, "").split("").sort().join("");
   check(kings === "KRRk" && /Checkmate the king/.test(await text("#view-play .panel .card")), "two-rook mate starts from a fresh position");
-  await page.click("#p-resign"); await page.click("#p-resign");
+  await page.click("#p-resign"); await page.waitForTimeout(600); await page.click("#p-resign");
   const gaveUp = await text("#over-card");
   check(/You stopped this game/.test(gaveUp) && !/XP/.test(gaveUp) && !/[1-3] of 3/.test(gaveUp), "giving up before a move earns nothing and does not count towards learning it: " + gaveUp.slice(0, 100));
   await page.click("#play-back");

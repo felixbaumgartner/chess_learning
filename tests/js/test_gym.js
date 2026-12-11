@@ -189,6 +189,16 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
     assert.strictEqual(Gym.blockDays(G, "endgame", "2026-12-14"), 1); assert.strictEqual(Gym.blockDays(G, "endgame", "2026-12-07"), 0);
   });
 
+  await test("daily workout: a card promises what its run holds", async () => {
+    const G = Gym.newState(), plan = n => Gym.dailyPlan({ day: "2026-12-08", hasGames: true, due: 0, counts: { punish: n, leaks: 3 }, focus: [], packThemes: {}, G, endgame: null }).blocks.find(b => b.key === "punish");
+    assert.strictEqual(Gym.weekday("2026-12-08"), 2, "a punish day");
+    assert.strictEqual(plan(5).count, 5); assert(/Five of them\./.test(plan(5).detail), plan(5).detail);
+    assert.strictEqual(plan(4).count, 4); assert(/Four of them\./.test(plan(4).detail));
+    assert.strictEqual(plan(40).count, 6); assert(/Six of them\./.test(plan(40).detail));
+    const leak = Gym.dailyPlan({ day: "2026-12-06", hasGames: true, due: 0, counts: { leaks: 3 }, focus: [], packThemes: {}, G, endgame: null }).blocks.find(b => b.key === "leaks");
+    assert(leak && !/keep/.test(leak.detail), "a slip made once is not something the player 'keeps' doing: " + (leak && leak.detail));
+  });
+
   await test("daily workout: a theme with nothing left to ask gives way to another, then to a mixed set", async () => {
     const recs = [];
     for (let i = 0; i < 24; i++) recs.push({ ...FORK, id: "f" + i }, { ...MATE, id: "m" + i });
@@ -215,6 +225,39 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
     Gym.logAttempt(G, "2026-12-09", "pack", true, 2, true);
     assert.deepStrictEqual(Gym.skillAcc(G, "pack"), { n: 1, recent: 1, pct: 100 });
     assert.strictEqual(G.days["2026-12-09"].n, 3); assert.strictEqual(G.xp, 13);
+  });
+
+  await test("daily workout: reviews that are due do not hold the theme, and a missed puzzle rides along", async () => {
+    // From a review of the app: with hung pieces as the focus, the misses and the 1/3/7/16/35-day reviews kept four
+    // puzzles of that theme due every day. The plan took "something is left to ask" as its test, so it was "free
+    // material" for ever: no new puzzle after day 16 and 492 of 582 never shown.
+    const recs = [];
+    for (let i = 0; i < 24; i++) recs.push({ ...FORK, id: "f" + i, t: "hanging" }, { ...MATE, id: "m" + i }, { ...FORK, id: "k" + i });
+    const pack = Gym.splitPack(recs), today = 100, srs = {};
+    for (let i = 0; i < 24; i++) srs["f" + i] = i < 6 ? { box: 0, due: today, seen: 2 } : { box: 2, due: today + 5, seen: 1 };   // all met, six missed and due
+    const G = Gym.newState(), plan = focus => Gym.dailyPlan({ day: "2026-12-09", hasGames: true, due: 0, counts: {}, focus, packThemes: pack.themes,
+      packLeft: Gym.packLeft(pack, srs, today), packFresh: Gym.packFresh(pack, srs), G, endgame: null }).blocks.find(b => b.key === "pack");
+    assert.deepStrictEqual(Gym.packFresh(pack, srs), { mate1: 24, fork: 24 });
+    assert.strictEqual(Gym.packLeft(pack, srs, today).hanging, 6);
+    const b = plan(["hung_piece_ignored"]);
+    assert.strictEqual(b.theme, "mate1", "the focus theme has nothing new: the rotation goes on with a theme that has");
+    assert(!/errors that cost you most/.test(b.detail), "and the card does not claim it was chosen for the player's errors: " + b.detail);
+    assert.strictEqual(plan(["hung_piece_ignored", "allowed_tactic"]).theme, "fork", "another focus theme with new puzzles comes first");
+    // The misses are not forgotten: up to a third of the run, whatever its theme, in the workout.
+    const run = Gym.pickPack(pack, { themes: ["mate1"], rating: 900, n: 8, srs, today, seed: "s", guests: true });
+    const back = run.filter(p => /^f/.test(p.id));
+    assert.strictEqual(run.length, 8); assert.strictEqual(back.length, 3, "three of the six missed ones sit in");
+    assert(back.every(p => /^You missed this one last time\. /.test(p.context)), back[0].context);
+    assert(run.filter(p => /^m/.test(p.id)).every(p => !/missed/.test(p.context)));
+    // A set the player picked on the Train tab stays what they picked.
+    assert(Gym.pickPack(pack, { themes: ["mate1"], rating: 900, n: 8, srs, today, seed: "s" }).every(p => /^m/.test(p.id)));
+    // Everything met: the theme with reviews due is better than no tactics at all.
+    for (let i = 0; i < 24; i++) { srs["m" + i] = { box: 3, due: today + 9, seen: 1 }; srs["k" + i] = { box: 3, due: today + 9, seen: 1 }; }
+    assert.strictEqual(plan(["hung_piece_ignored"]).theme, "hanging");
+    // Three new ones in each of two themes: too few for a themed run, enough for a mixed one of new puzzles.
+    for (let i = 0; i < 3; i++) { delete srs["m" + i]; delete srs["k" + i]; }
+    const mixed = plan(["hung_piece_ignored"]);
+    assert(mixed && !mixed.theme && mixed.title === "Tactics: mixed", JSON.stringify(mixed));
   });
 
   await test("two copies of the training state merge without losing what either recorded", async () => {
@@ -247,6 +290,62 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
     assert.strictEqual(Gym.merge(cur, old, "2026-12-08").xp, 85);
     assert.strictEqual(Gym.merge(Gym.merge(cur, old, "2026-12-08"), old, "2026-12-08").xp, 85);
     assert.strictEqual(laptop.days["2026-12-08"].blocks.vision, undefined, "the inputs are left alone");
+
+    // From a review of the app. Two devices, the same day, a different block on each, and they had not met in between
+    // (one was offline): both blocks count. The larger counter alone gave 120 XP and 8 answers for 230 and 16.
+    const base = Gym.newState(); Gym.completeBlock(base, "2026-12-07", "vision", 20);
+    const ph = JSON.parse(JSON.stringify(base)), lp = JSON.parse(JSON.stringify(base));
+    for (let i = 0; i < 8; i++) Gym.logAttempt(ph, "2026-12-08", "safe", true);
+    Gym.completeBlock(ph, "2026-12-08", "safe", 30);
+    for (let i = 0; i < 8; i++) Gym.logAttempt(lp, "2026-12-08", "pack", true);
+    Gym.completeBlock(lp, "2026-12-08", "pack", 40);
+    const both = Gym.merge(ph, lp, "2026-12-08"), day = both.days["2026-12-08"];
+    assert.strictEqual(day.xp, 110 + 120); assert.strictEqual(day.n, 16); assert.strictEqual(day.ok, 16); assert.strictEqual(both.xp, 20 + 230);
+    assert.deepStrictEqual(Gym.merge(lp, ph, "2026-12-08"), both); assert.deepStrictEqual(Gym.merge(both, ph, "2026-12-08"), both); assert.deepStrictEqual(Gym.merge(both, both, "2026-12-08"), both);
+    // A third device that only saw the phone's copy and then repeated the phone's block: nothing is counted twice, in any order.
+    const third = JSON.parse(JSON.stringify(ph));
+    Gym.logAttempt(third, "2026-12-08", "safe", false);
+    const all = Gym.merge(Gym.merge(ph, lp, "2026-12-08"), third, "2026-12-08");
+    assert.strictEqual(all.days["2026-12-08"].xp, 233); assert.strictEqual(all.days["2026-12-08"].n, 17);
+    assert.deepStrictEqual(Gym.merge(ph, Gym.merge(lp, third, "2026-12-08"), "2026-12-08"), all, "the order of merging does not matter");
+    // A day stored before the parts were kept: the same points may be in both copies, so the larger total stands
+    // and only what the parts prove is added. Never more than was earned (100 + 110 + 120).
+    const oldDay = () => { const g = Gym.newState(); g.days["2026-12-08"] = { xp: 100, n: 10, ok: 9, sec: 0, blocks: { vision: 1 } }; g.xp = 100; return g; };
+    const o1 = oldDay(), o2 = oldDay();
+    for (let i = 0; i < 8; i++) Gym.logAttempt(o1, "2026-12-08", "safe", true);
+    Gym.completeBlock(o1, "2026-12-08", "safe", 30);
+    for (let i = 0; i < 8; i++) Gym.logAttempt(o2, "2026-12-08", "pack", true);
+    Gym.completeBlock(o2, "2026-12-08", "pack", 40);
+    const om = Gym.merge(o1, o2, "2026-12-08");
+    assert(om.days["2026-12-08"].xp >= 230 && om.days["2026-12-08"].xp <= 330, "between the larger copy and the truth: " + om.days["2026-12-08"].xp);
+    assert.strictEqual(om.xp, om.days["2026-12-08"].xp); assert.deepStrictEqual(Gym.merge(om, o1, "2026-12-08"), om);
+    assert.strictEqual(Gym.merge(oldDay(), oldDay(), "2026-12-08").xp, 100, "the same old day twice is itself");
+
+    // A win is never taken back. Won on the laptop, tried twice without winning on the phone: it is won.
+    const c1 = Gym.newState(), c2 = Gym.newState();
+    c1.convert.spot = { tries: 2, won: 0 }; c1.updated = 5; c2.convert.spot = { tries: 1, won: 1 }; c2.updated = 4;
+    assert.deepStrictEqual(Gym.merge(c1, c2, "2026-12-08").convert.spot, { tries: 2, won: 1 });
+    assert.deepStrictEqual(Gym.merge(c2, c1, "2026-12-08").convert.spot, { tries: 2, won: 1 });
+    // An ending learned on the phone, against an older copy with more tries and no streak.
+    const e1 = Gym.newState(), e2 = Gym.newState();
+    for (let i = 0; i < 3; i++) Gym.recordEndgame(e1, "kqk", true, true, 9 - i);
+    for (let i = 0; i < 4; i++) Gym.recordEndgame(e2, "kqk", i < 2, false, 12);
+    assert(Gym.endgameMastered(e1, "kqk") && !Gym.endgameMastered(e2, "kqk"));
+    const em = Gym.merge(e1, e2, "2026-12-08");
+    assert(Gym.endgameMastered(em, "kqk"), "learned on one device is learned: " + JSON.stringify(em.endgames.kqk));
+    assert.strictEqual(em.endgames.kqk.tries, 4); assert.strictEqual(em.endgames.kqk.wins, 3); assert.strictEqual(em.endgames.kqk.best, 7);
+    assert.deepStrictEqual(Gym.merge(e2, e1, "2026-12-08"), em);
+    // Practising a learned ending again with a hint does not unlearn it, and the workout moves on to the next one.
+    Gym.recordEndgame(e1, "kqk", true, false, 8);
+    assert.strictEqual(e1.endgames.kqk.streak, 0); assert(Gym.endgameMastered(e1, "kqk"), "still learned after a win with a hint");
+    assert.notStrictEqual(Gym.nextEndgame(e1, "2026-12-08").id, "kqk");
+    // What a round of "safe or blunder?" showed is remembered on both devices, the later day for each item.
+    const s1 = Gym.newState(), s2 = Gym.newState();
+    Gym.noteShown(s1, "2026-12-01", "sf-a"); Gym.noteShown(s1, "2026-12-07", "sf-b"); Gym.noteShown(s2, "2026-12-08", "sf-a"); Gym.noteShown(s2, "2026-10-01", "sf-old");
+    const sm = Gym.merge(s1, s2, "2026-12-08");
+    assert.deepStrictEqual(Object.keys(Gym.recentShown(sm, "2026-12-08")).sort(), ["sf-a", "sf-b"]);
+    assert.strictEqual(sm.shown["sf-old"], undefined, "what was shown long ago is dropped");
+    assert.deepStrictEqual(Object.keys(Gym.recentShown(sm, "2026-12-14")), ["sf-a"], "a week on, an item may come back");
   });
 
   await test("chess.com archive: newest standard games that are not known yet", async () => {
@@ -479,6 +578,52 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
     assert(!Gym.judge({ cp: 1500, mate: null, pv: ["a1a2"] }, { cp: 1000, mate: null, pv: ["h8h7"] }, "e1e8", "w", up).stop, "still far ahead afterwards: no stop");
   });
 
+  await test("safety net: behind already, a mate walked into and a piece simply taken are still stopped", async () => {
+    const after = (fen, uci) => { const ch = Core._.board(fen); ch.move({ from: uci.slice(0, 2), to: uci.slice(2, 4) }); return ch.fen(); };
+    const both = async (fen, uci, d) => [(await engine.analyse(fen, d || DEPTH, 1))[0], (await engine.analyse(after(fen, uci), d || DEPTH, 1))[0]];
+    // A rook down, the queen leaves the back rank and Re1 is mate. Few winning chances were left to lose; the game is.
+    const mate = "q3r1k1/pp3ppp/2p5/8/8/8/PP3PPP/3Q2K1 w - - 0 1", [b1, a1] = await both(mate, "d1d5");
+    const j1 = Gym.judge(b1, a1, "d1d5", "w", mate);
+    assert(j1.loss < 18 && j1.win_before > 8, "not a blunder by winning chances: " + JSON.stringify(j1));
+    assert(j1.stop && j1.mated === 1, JSON.stringify(j1));
+    const x1 = Gym.explain(mate, "d1d5", b1, a1, S);
+    assert(x1.theme === "allowed_mate" && x1.text.includes("Re1#"), x1.text);
+    // Already being mated before the move: nothing new to stop for.
+    assert(!Gym.judge({ cp: null, mate: -4, pv: ["g1h1"] }, { cp: null, mate: -2, pv: ["e8e1"] }, "d1d5", "w", mate).stop);
+    // A bishop put where a pawn takes it, in a game that is going badly anyway. A first reading that sees next to
+    // nothing in it is still sent for the second look by the board, and the second look stops it.
+    const piece = "1r2r1k1/3bq2p/p1p3pP/3p1pP1/4pP2/P3Q3/1PP1B3/2K3R1 w - - 0 30";
+    const shallow = Gym.judge({ cp: -380, mate: null, pv: ["e3d4"] }, { cp: -410, mate: null, pv: ["d5c4"] }, "e2c4", "w", piece);
+    assert(!shallow.stop && shallow.look, JSON.stringify(shallow));
+    const [b2, a2] = await both(piece, "e2c4", DEPTH + 3), j2 = Gym.judge(b2, a2, "e2c4", "w", piece);
+    assert(j2.stop && j2.gave >= 3 && !j2.look, JSON.stringify(j2));
+    const x2 = Gym.explain(piece, "e2c4", b2, a2, S);
+    assert(x2.theme === "hung_piece_moved" && x2.text.includes("bishop on c4"), x2.text);
+    // The browser's engine prices that bishop at under a pawn here: its scores flatten in a position this far gone
+    // (these are its readings at depth 13). The line still loses the piece and the score still drops: a stop.
+    const flatB = { cp: -450, mate: null, pv: ["g1d1", "d7e6", "e3c3", "b8d8"] }, flatA = { cp: -537, mate: null, pv: ["d5c4", "e3c3", "d7e6", "g1d1", "e6d5", "c1d2", "e4e3", "d2e2"] };
+    const j2b = Gym.judge(flatB, flatA, "e2c4", "w", piece);
+    assert(j2b.stop && j2b.gave >= 3 && j2b.loss < 10, JSON.stringify(j2b));
+    // The same line with a score that hardly moves is a sacrifice the engine believes in, or noise: no stop.
+    assert(!Gym.judge(flatB, Object.assign({}, flatA, { cp: -490 }), "e2c4", "w", piece).stop, "40 points is not enough anywhere");
+    // Near level the full pawn and a half is still asked for: a piece on the line and 100 points is not a stop.
+    const level = "r1bq1rk1/ppp2ppp/2np1n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQ1RK1 w - - 0 7";
+    const jl = Gym.judge({ cp: 26, mate: null, pv: ["c3a4"] }, { cp: -74, mate: null, pv: ["b7a6"] }, "c4a6", "w", level);
+    assert(!jl.stop && !jl.gave && jl.look, JSON.stringify(jl));
+    assert(Gym.judge({ cp: 26, mate: null, pv: ["c3a4"] }, { cp: -430, mate: null, pv: ["b7a6"] }, "c4a6", "w", level).stop);
+    // The engine's check before the capture changes nothing: the knight on a5 is lost all the same.
+    const knight = "R7/6k1/5p2/3p2p1/p1nN2P1/P1nBP3/5PK1/8 b - - 0 37", [b3, a3] = await both(knight, "c4a5", DEPTH + 3);
+    assert(Gym.judge({ cp: 585, mate: null, pv: ["c4b2"] }, { cp: 640, mate: null, pv: ["d4f5"] }, "c4a5", "b", knight).look, "the board asks, whatever the reply");
+    assert(Gym.judge(b3, a3, "c4a5", "b", knight).stop, "and the deeper reading stops it");
+    // The look is a question, not a verdict: a queen left to be taken that mates (Qe8+ Rxe8 Rxe8#) is not stopped.
+    const sac = "r5k1/5ppp/8/8/8/8/4QPPP/4R1K1 w - - 0 1", aSac = (await engine.analyse(after(sac, "e2e8"), DEPTH, 1))[0];
+    const j4 = Gym.judge({ cp: null, mate: 2, pv: ["e2e7"] }, aSac, "e2e8", "w", sac);
+    assert(j4.look && !j4.stop && !j4.gave, JSON.stringify(j4));
+    // Nothing left where it can be taken: no look, no second search.
+    const [b5, a5] = await both(piece, "c1b1");
+    assert(!Gym.judge(b5, a5, "c1b1", "w", piece).look);
+  });
+
   await test("drills from a real game: punish, safe or blunder, leaks, convert, insights", async () => {
     const pgn = fs.readFileSync(path.join(__dirname, "../fixtures/lichess_blitz.pgn"), "utf8");
     const [pg] = Core.readGames(pgn);
@@ -515,6 +660,22 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
     const cold = Gym.safeItems([], pack, 4, 1);
     assert(cold.length >= 2 && cold.every(x => x.src === "pack"), "works from the pack alone before the first game");
     assert(cold.find(x => x.answer === "blunder").explanation.includes("is a blunder."));
+
+    // From a review of the app: with a few games the same three blunders were in two of every three daily rounds,
+    // and every item that came from the pack was a blunder. A month of rounds, each noted as shown the way the page
+    // notes an answered item.
+    if (fs.existsSync(PACK_FILE)) {
+      const big = Gym.splitPack(JSON.parse(fs.readFileSync(PACK_FILE, "utf8"))), G2 = Gym.newState(), times = {}, from = { game: { blunder: 0, safe: 0 }, pack: { blunder: 0, safe: 0 } };
+      for (let d = 0; d < 30; d++) {
+        const dayKey = Gym.addDays("2026-12-01", d), recent = Gym.recentShown(G2, dayKey), round = Gym.safeItems([w], big, 8, dayKey + ":safe:" + d, recent);
+        assert.strictEqual(round.length, 8); assert.strictEqual(new Set(round.map(x => x.id)).size, 8, "no item twice in a round");
+        assert(!round.some(x => recent[x.id]), "day " + d + ": nothing that was shown in the last seven days");
+        round.forEach(x => { times[x.id] = (times[x.id] || 0) + 1; from[x.src][x.answer]++; Gym.noteShown(G2, dayKey, x.id); });
+      }
+      assert(Math.max(...Object.values(times)) <= 5, "no item more than once a week: " + Math.max(...Object.values(times)));
+      assert(from.pack.safe >= 30 && from.pack.blunder >= 30, "the pack gives sound moves as well as blunders: " + JSON.stringify(from));
+      assert(from.game.safe >= 10 && from.game.blunder >= 2, "and the player's games give both: " + JSON.stringify(from));
+    }
 
     assert(Gym.visionPositions([w], pack).length >= 20);
     const spots = Gym.convertSpots([w]);
@@ -636,6 +797,63 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
     assert(run.length >= 1 && run.every(x => Array.isArray(x.answer)));
   });
 
+  await test("board vision: a count the engine does not agree with is not asked", async () => {
+    const names = xs => xs.map(Core._.sqName);
+    const vet = async (fen, color) => {
+      const it = Gym.visionItem(fen, "hanging", color, "v"), cap = Gym.visionCaptures(it);
+      const lines = cap.moves.length ? await engine.analyse(cap.fen, 10, cap.moves.length, cap.moves) : [], calm = cap.moves.length && cap.quiet.length ? (await engine.analyse(cap.fen, 10, 1, cap.quiet))[0] : null;
+      return { it, cap, lines, calm, holds: Gym.visionHolds(it, cap, lines, calm) };
+    };
+    // The g5 pawn counts as hanging (hxg5 wins it on that square), but the h-pawn is pinned to the rook on h1: hxg5 Rxh1+.
+    const pinnedTaker = await vet("2b1q1kr/2p1npb1/1pP4p/6pr/p2pP2P/3P1NP1/PRNQBP2/2B1K2R w K - 1 21", "b");
+    assert(names(pinnedTaker.it.answer).includes("g5") && pinnedTaker.cap.moves.includes("h4g5"));
+    assert.strictEqual(pinnedTaker.holds, false);
+    // Nothing counts as hanging here, and yet a capture wins everything: Nxf6+ gxf6 Qxh7#.
+    const mating = await vet("r1bq1rk1/pp3ppp/3p1b2/2pP3Q/3nN3/3B4/PPP2PPP/R1B2KR1 w - - 0 1", "b");
+    assert.deepStrictEqual(mating.it.answer, []);
+    assert.strictEqual(mating.holds, false);
+    // A plain loose knight holds, whoever is to move (the engine is asked about the position with the taker to move).
+    for (const turn of ["w", "b"]) {
+      const plain = await vet("r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 " + turn + " - - 0 1", "b");
+      assert.deepStrictEqual(names(plain.it.answer), ["e5"]);
+      assert.strictEqual(plain.cap.taker, "w");
+      assert.strictEqual(plain.holds, true);
+      // What the engine did not report on is a no, never a yes.
+      assert.strictEqual(Gym.visionHolds(plain.it, plain.cap, [], plain.calm), false);
+      assert.strictEqual(Gym.visionHolds(plain.it, plain.cap, [{ cp: 300, mate: null, pv: ["g1g2"] }], plain.calm), false);
+      assert.strictEqual(Gym.visionHolds(plain.it, plain.cap, plain.lines, null), false, "no reading of the quiet moves");
+      assert.strictEqual(Gym.visionHolds(plain.it, plain.cap, plain.lines, { cp: 0, mate: null, pv: [plain.cap.moves[0]] }), false, "the quiet reading must be of a quiet move");
+      // The knight can be taken, but the engine rates taking it well below leaving it: something is wrong with taking it.
+      const takeCp = plain.lines[0].cp;
+      assert.strictEqual(Gym.visionHolds(plain.it, plain.cap, plain.lines, Object.assign({}, plain.calm, { cp: takeCp + 100 })), false, "taking is rated a pawn below the best quiet move");
+      assert.strictEqual(Gym.visionHolds(plain.it, plain.cap, plain.lines, Object.assign({}, plain.calm, { cp: takeCp + 90 })), true);
+    }
+    // An even trade is not on the list, and stays off it; unless the engine rates the trade far above every quiet move.
+    const trade = Gym.visionItem("3r2k1/5ppp/8/3r4/8/8/5PPP/3RR1K1 w - - 0 1", "hanging", "b", "v"), tcap = Gym.visionCaptures(trade);
+    assert.deepStrictEqual([trade.answer, tcap.moves, tcap.taker], [[], ["d1d5"], "w"]);
+    const tline = [{ cp: 30, mate: null, pv: ["d1d5", "d8d5"] }];
+    assert.strictEqual(Gym.visionHolds(trade, tcap, tline, { cp: 20, mate: null, pv: ["g2g3"] }), true);
+    assert.strictEqual(Gym.visionHolds(trade, tcap, tline, { cp: -120, mate: null, pv: ["g2g3"] }), false, "the trade is worth a pawn and a half more than any quiet move");
+    assert.strictEqual(Gym.visionHolds(trade, tcap, tline, { cp: null, mate: 3, pv: ["g2g3"] }), true, "a quiet mate does not make a trade a win");
+    assert.strictEqual(Gym.visionHolds(trade, tcap, [{ cp: null, mate: 2, pv: ["d1d5", "d8d5"] }], { cp: 20, mate: null, pv: ["g2g3"] }), false, "a capture that mates is not left off the list");
+    // No capture at all: nothing to ask the engine, and an empty answer stands.
+    const quiet = Gym.visionItem("6k1/5ppp/8/8/8/8/5PPP/6K1 w - - 0 1", "hanging", "b", "v"), none = Gym.visionCaptures(quiet);
+    assert.deepStrictEqual(none.moves, []);
+    assert.strictEqual(Gym.visionHolds(quiet, none, [], null), true);
+    // Spare boards for a run: other positions than the run's own, each of the kind it is kept for.
+    const fens = ["r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w - - 0 1", "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 b - - 0 1", "6k1/5ppp/8/8/8/8/5PPP/3RQ1K1 w - - 0 1", "4r1k1/6p1/p1n3pp/1p1R4/2p2qPb/P1N1B2P/1PQ1BPR1/4K3 b - - 0 24",
+      "r1bq1rk1/pp3ppp/3p1b2/2pP3Q/3nN3/3B4/PPP2PPP/R1B2KR1 w - - 0 1", "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"];
+    const items = Gym.visionItems(fens, 2, "s"), spare = Gym.visionSpares(fens, items, "s");
+    assert(spare.hanging.length >= 1 && spare.hanging.every(x => x.task === "hanging") && spare.loose.every(x => x.task === "loose"));
+    const usedTwice = spare.hanging.concat(spare.loose).map(x => x.fen).filter((f, i, all) => all.indexOf(f) !== i || items.some(it => it.fen === f));
+    assert.deepStrictEqual(usedTwice, []);
+    // A pawn that promotes with check is one way to give check, whatever it becomes.
+    const promo = Gym.visionItem("4k3/P7/8/8/8/8/8/4K3 w - - 0 1", "checks", "w", "c");
+    assert.strictEqual(promo.count, 1);
+    assert(promo.prompt.includes("counts once"), promo.prompt);
+    assert.deepStrictEqual(Gym.checkMoves(Core._.board(promo.fen)).map(m => m.san), ["a8=Q+"]);
+  });
+
   await test("opening leaks: the same slip twice becomes a drill", async () => {
     const play = async (tail, id) => {
       const [pg] = Core.readGames(`[White "Me"]\n[Black "Opp"]\n[Date "2026.12.0${id}"]\n[Result "0-1"]\n\n1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. a3 axb5 ${tail} 0-1`);
@@ -650,6 +868,12 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
     const pz = Gym.leakPuzzles(games).find(p => p.played_san === "a3");
     assert(pz && pz.kind === "move" && pz.verify && pz.prompt.includes("2 times") && pz.legal.includes(pz.solutions[0]) && pz.explanation.includes("each time"));
     assert.strictEqual(Gym.leaks(games.slice(0, 1)).filter(r => r.played_san === "a3").length, 1, "a single costly slip counts as well");
+    // A slip made once that the mistake deck already holds with the same answer is not drilled twice under two names;
+    // made twice, it is what this drill is for.
+    const deck = [{ id: "leak1-7", fen: row.fen, solutions: [row.best_uci] }];
+    assert(!Gym.leakPuzzles(games.slice(0, 1), deck).some(p => p.played_san === "a3"), "once, and already in the deck: left out");
+    assert(Gym.leakPuzzles(games.slice(0, 1), [{ id: "x", fen: row.fen, solutions: ["h2h3"] }]).some(p => p.played_san === "a3"), "another answer in the deck: kept");
+    assert(Gym.leakPuzzles(games, deck).some(p => p.played_san === "a3"), "twice: kept");
     assert(!rows.some(r => r.played_san === "e4"), "sound opening moves are not leaks");
     // A deeper search can take back a few points: a repeated move only counts from 6 points a time.
     const mild = JSON.parse(JSON.stringify(games));
@@ -688,6 +912,14 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
     const r = Gym.cleanSettings({ usernames: ["Tester", "", 5, null, " Second "], ratings: [null, { date: "2026-12-05", category: "rapid", rating: 1100 }, { date: "2026-12-06", category: "rapid", rating: 0 }, "x", { rating: 1200 }], "import": { site: "lichess", user: "t" } }, D);
     assert.deepStrictEqual(r.usernames, ["Tester", " Second "]); assert.deepStrictEqual(r.ratings, [{ date: "2026-12-05", category: "rapid", rating: 1100 }]); assert.deepStrictEqual(r["import"], { site: "lichess", user: "t" });
     assert.deepStrictEqual(D.usernames, [], "the defaults themselves are not written to");
+  });
+
+  await test("stored state of the wrong shape: the parts of a day and the shown list", async () => {
+    const g = Gym.normalise({ xp: 30, days: { "2026-12-08": { xp: 30, n: 3, ok: 2, by: { "a:safe": [30, "3", null], junk: "x" } }, "2026-12-07": { xp: 5, by: "no" } }, shown: { a: 20000, b: "soon", c: -1 } });
+    assert.deepStrictEqual(g.days["2026-12-08"].by, { "a:safe": [30, 3, 0], junk: [0, 0, 0] });
+    assert.strictEqual(g.days["2026-12-07"].by, undefined); assert.deepStrictEqual(g.shown, { a: 20000 });
+    assert.deepStrictEqual(Gym.normalise({ shown: [1, 2] }).shown, {});
+    assert.doesNotThrow(() => Gym.merge(g, { days: { "2026-12-08": { xp: 10, by: { "a:safe": 7 } } } }, "2026-12-08"));
   });
 
   await test("settings changed in two places: each change is kept, nothing comes back from the dead", async () => {

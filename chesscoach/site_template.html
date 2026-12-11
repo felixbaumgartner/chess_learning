@@ -307,9 +307,20 @@ const isObj = x => !!x && typeof x === "object" && !Array.isArray(x);
 /* The same settings, whatever order their fields are in. */
 const stable = o => JSON.stringify(Object.keys(o || {}).sort().map(k => [k, o[k]]));
 /* Nothing may be lost without a word: when neither this browser nor the account kept something, every tab says so. */
-function saveFailed() {
-  if (Store.db) return;
+function saveFailed() { Store.local = false; storeBanner(); }
+/* A write to this browser's storage went through again: the warning no longer holds. */
+function saveWorked() { if (Store.local === false) { Store.local = true; storeBanner(); } }
+function storeBanner() {
   const b = $("#store-banner");
+  if (Store.db) {
+    // The account keeps what the browser does not, but only once it has answered: a game it has not taken yet
+    // lives in this tab alone.
+    const n = Object.keys(Store.loose).filter(id => App.games[id] && Store.pending[id]).length;
+    if (n) b.textContent = (n === 1 ? "One game is" : n + " games are") + " not saved yet: this browser keeps nothing for this page, and your Claude account has not taken " + (n === 1 ? "it" : "them") + " so far. Keep this tab open: the app keeps trying.";
+    b.hidden = !n;
+    return;
+  }
+  if (Store.local !== false) { b.hidden = true; return; }
   b.textContent = "This browser is not saving your games and progress: its storage is full or switched off for this page. What you do from here on will be gone when the page closes. Free some space or allow site data for this page, then reload.";
   b.hidden = false;
 }
@@ -614,7 +625,7 @@ function mergeSrs(items) {
 function saveSrs() {
   // Another tab of this browser may have answered positions since this one read the store: its work is kept.
   mergeSrs(lsGet(SRS_KEY, null));
-  if (!lsSet(SRS_KEY, srs)) saveFailed();
+  if (!lsSet(SRS_KEY, srs)) saveFailed(); else saveWorked();
   Store.saveSrs();
 }
 let G = Gym.normalise(lsGet(LS.gym, null)), PACK = Gym.splitPack([]);
@@ -637,13 +648,13 @@ function saveGym() {
   const raw = lsRaw(LS.gym);
   if (raw && raw !== gymSeen) adoptGym(safely(() => JSON.parse(raw), null));
   Gym.prune(G, dayNow());
-  if (!lsSet(LS.gym, G)) saveFailed();
+  if (!lsSet(LS.gym, G)) saveFailed(); else saveWorked();
   gymSeen = lsRaw(LS.gym);
   Store.saveGym(); renderBadge();
 }
 function refreshGym() {
   const games = D.sample ? [] : Object.keys(App.games).map(id => App.games[id]);
-  X = { games: games, punish: safely(() => Gym.punishPuzzles(games), []), leakRows: safely(() => Gym.leaks(games), []), leaks: safely(() => Gym.leakPuzzles(games), []), convert: safely(() => Gym.convertSpots(games), []), visionN: null, safeN: null };
+  X = { games: games, punish: safely(() => Gym.punishPuzzles(games), []), leakRows: safely(() => Gym.leaks(games), []), leaks: safely(() => Gym.leakPuzzles(games, D.puzzles || []), []), convert: safely(() => Gym.convertSpots(games), []), visionN: null, safeN: null };
 }
 /* How much the two drills that also run without games have to work with. Counted once, and the games only when the pack is missing. */
 function drillStock() {
@@ -656,7 +667,7 @@ function todayPlan() {
   const stock = drillStock();
   return Gym.dailyPlan({ day: dayNow(), hasGames: X.games.length > 0, due: D.puzzles.filter(isDue).length,
     counts: { punish: X.punish.length, leaks: X.leaks.length, convert: X.convert.filter(s => !(G.convert[s.id] || {}).won).length, vision: stock.vision, safe: stock.safe },
-    focus: P.focus.map(f => f.key), packThemes: PACK.themes, packLeft: PACK.puzzles.length ? Gym.packLeft(PACK, srs, today()) : null, G: G, endgame: Gym.nextEndgame(G, dayNow()) });
+    focus: P.focus.map(f => f.key), packThemes: PACK.themes, packLeft: PACK.puzzles.length ? Gym.packLeft(PACK, srs, today()) : null, packFresh: PACK.puzzles.length ? Gym.packFresh(PACK, srs) : null, G: G, endgame: Gym.nextEndgame(G, dayNow()) });
 }
 /* A finished run or game ticks off today's workout block of the same kind, wherever it was started from.
  * The block is looked up when the run or game starts (openBlock) and ticked when it ends (blockDone):
@@ -715,11 +726,11 @@ function runItems(key, o) {
       .sort((a, b) => ((srs[a.id] || {}).box || 0) - ((srs[b.id] || {}).box || 0) || b.win_loss - a.win_loss);
     return o.count ? list.slice(0, o.count) : list;
   }
-  if (key === "pack") return Gym.pickPack(PACK, { themes: o.pack ? [o.pack] : null, rating: G.rating, n: o.count || 8, srs: srs, today: today(), seed: seed });
+  if (key === "pack") return Gym.pickPack(PACK, { themes: o.pack ? [o.pack] : null, rating: G.rating, n: o.count || 8, srs: srs, today: today(), seed: seed, guests: !!o.guests });
   if (key === "punish") return pickDue(X.punish, o.count || 6, seed);
   if (key === "leaks") return pickDue(X.leaks, o.count || 6, seed);
   if (key === "threats") return pickDue(D.spotted || [], o.count || 6, seed);
-  if (key === "safe") return Gym.safeItems(X.games, PACK, o.count || 8, seed);
+  if (key === "safe") return Gym.safeItems(X.games, PACK, o.count || 8, seed, Gym.recentShown(G, dayNow()));
   if (key === "vision") return Gym.visionItems(Gym.visionPositions(X.games, PACK), o.count || 6, seed);
   return [];
 }
@@ -731,7 +742,44 @@ function startRun(key, o) {
   // A round narrowed to one error type can be a single position: that is not the day's review. The block stays open until a round covers what it asked for.
   if (R.block && key === "deck" && items.length < (R.block.count || 0)) R.block = null;
   if (items.length) G.runs++;
+  if (key === "vision" && items.length) primeVision(R);
   loadItem();
+}
+/* "What can be taken?" boards rest on a count, one square at a time, and the board can disagree with a count.
+ * Each is shown only after the engine has played out every capture and agrees (Gym.visionHolds). The checks
+ * start with the run, in the order the boards come up. A board the engine turns down gives its place to a spare
+ * that passed; where the engine cannot be asked, a "nothing defends it" board comes instead, which needs none. */
+function vetVision(p) {
+  const cap = Gym.visionCaptures(p);
+  if (!cap || cap.moves.length > 12) return Promise.resolve(false);
+  if (!cap.moves.length) return Promise.resolve(Gym.visionHolds(p, cap, [], null));
+  // Two questions: a line for every capture, and the best move that takes nothing, which the captures are measured against.
+  const ask = liveAnalyse(cap.fen, 10, cap.moves.length, cap.moves).then(lines => (cap.quiet.length ? liveAnalyse(cap.fen, 10, 1, cap.quiet) : Promise.resolve([])).then(calm => [lines, (calm || [])[0] || null]));
+  return withTimeout(ask, 9000).then(r => Gym.visionHolds(p, cap, r[0], r[1]), () => null);
+}
+function primeVision(run) {
+  const spare = run.spare = safely(() => Gym.visionSpares(Gym.visionPositions(X.games, PACK), run.queue, dayNow() + ":vision:" + G.runs), { hanging: [], loose: [] });
+  let chain = Promise.resolve();
+  run.queue.filter(p => p.task === "hanging").forEach(p => {
+    p.ready = chain = chain.then(async () => {
+      for (let cand = p, k = 0; cand && k < 4 && R === run; k++, cand = spare.hanging.shift()) {
+        const holds = await vetVision(cand);
+        if (holds) return cand;
+        if (holds === null) return null;   // the engine could not be asked: no point in asking it about the spares
+      }
+      return null;
+    }).then(q => { if (!p.settled) { p.settled = true; p.swap = q; } return q; });
+  });
+}
+/* The board is not checked yet: the run waits for it, but not for long. */
+function waitVision(p) {
+  const run = R;
+  R.cur = { p: p, wait: true, busy: true, solved: false, picked: new Set() };
+  Promise.race([p.ready, pause(6000)]).then(() => {
+    if (R !== run || !R.cur || R.cur.p !== p) return;
+    if (!p.settled) { p.settled = true; p.swap = null; }
+    loadItem(); renderTrainer();
+  });
 }
 function freshen() {
   const v = $("#view-trainer");
@@ -741,6 +789,12 @@ function freshen() {
 function loadItem() {
   const p = R.queue[0];
   freshen();
+  if (p && p.kind === "vision" && p.task === "hanging" && !p.cleared) {
+    if (p.ready && !p.settled) return waitVision(p);
+    const q = p.swap || (R.spare && R.spare.loose.shift());
+    if (q) { q.cleared = true; R.queue[0] = q; } else { R.queue.shift(); R.total--; R.steps--; }
+    return loadItem();
+  }
   if (!p) { R.cur = null; return finishRun(); }
   R.cur = { p: p, pos: parsePlacement(p.placement), sel: null, failed: false, solved: false, stage: 0, busy: false, step: 0, msg: "", tone: "", hint: null, promo: null,
     last: p.kind === "move" || p.kind === "threat" ? uciSquares(p.last_move) : null, picked: new Set(), ok: false, checked: {} };
@@ -795,7 +849,7 @@ function renderHub(el) {
   h += hubCard({ label: accText("safe"), title: "Safe or blunder?", text: "A move is about to be played" + (has ? ", yours or your opponent's" : "") + ". Decide whether it loses something before you see the answer. This is the blunder check, drilled on its own.", run: "safe" });
   h += hubCard({ label: accText("vision"), title: "Board vision", text: "Tap the pieces nothing defends, count the checks. One minute. Seeing these at a glance is what stops one-move blunders.", run: "vision" });
   h += hubCard({ label: X.punish.length ? nPos(X.punish.length) : "needs your games", title: "Punish it", text: "Moments from your own games where your opponent went wrong. Find the move that makes them pay.", run: "punish", disabled: !X.punish.length });
-  h += hubCard({ label: X.leaks.length ? nPos(X.leaks.length) : has ? "none found so far" : "needs your games", title: "Opening leaks", text: "Positions from your openings where you keep losing ground, and the move the engine plays instead.", run: "leaks", disabled: !X.leaks.length });
+  h += hubCard({ label: X.leaks.length ? nPos(X.leaks.length) : has ? "none found so far" : "needs your games", title: "Opening leaks", text: "Positions from your openings where the move you played lost ground, and the move the engine plays instead.", run: "leaks", disabled: !X.leaks.length });
   h += "</div></div>";
   const themes = Object.keys(Gym.PACK_THEMES).filter(t => PACK.themes[t] >= Gym.MIN_THEME).sort((a, b) => Gym.PACK_THEMES[a].order - Gym.PACK_THEMES[b].order);
   if (PACK.puzzles.length) {
@@ -890,6 +944,7 @@ function visionMarks(c) {
 }
 function visionHTML(c) {
   const p = c.p, count = p.task === "checks";
+  if (c.wait) return '<div class="card"><div class="label">Board vision</div><h3>' + VISION_TITLE[p.task] + '</h3><p class="muted" role="status">Checking the next board with the engine. One moment.</p></div>';
   let h = '<div class="split"><div><div class="board' + (c.solved || count ? "" : " play") + '" id="tboard">' + boardHTML(c.pos, { flip: p.side === "b", marks: visionMarks(c) }) + '</div></div><div class="panel"><div class="card"><div class="label">Board vision</div><h3>' + VISION_TITLE[p.task] + "</h3><p>" + esc(p.prompt) + "</p></div>";
   if (!c.solved) {
     return h + (count ? '<div class="nums">' + [0, 1, 2, 3, 4, 5, 6].map(n => '<button class="btn" data-count="' + n + '">' + n + (n === 6 ? "+" : "") + "</button>").join("") + "</div>"
@@ -897,11 +952,11 @@ function visionHTML(c) {
   }
   let fact;
   if (count) {
-    const sans = U.legal(U.board(p.fen)).map(m => m.san).filter(s => /[+#]/.test(s));
+    const sans = Gym.checkMoves(U.board(p.fen)).map(m => m.san);
     fact = sans.length ? (sans.length === 1 ? "The one check: " : "The " + sans.length + " checks: ") + sans.join(", ") + "." : "There is no check in this position.";
   } else {
     const names = p.answer.map(i => PIECE_NAME[c.pos[i].toLowerCase()] + " on " + sqName(i));
-    fact = names.length ? (p.task === "loose" ? "Defended by nothing: " : "Can be taken with a gain on that square: ") + names.join(", ") + "." : p.task === "loose" ? "Every piece is defended." : "Nothing can be taken with a gain: every capture loses material or only trades.";
+    fact = names.length ? (p.task === "loose" ? "Defended by nothing: " : "Can be taken with a gain on that square: ") + names.join(", ") + "." : p.task === "loose" ? "Every piece is defended." : "No capture comes out ahead: each one loses material or only trades.";
   }
   return h + '<p class="feedback c-' + c.tone + '" role="status">' + esc(c.msg) + '</p><div class="card ' + (c.ok ? "good" : "warn") + '"><p>' + esc(fact) + "</p>" +
     (count ? "" : '<p class="muted" style="font-size:.85rem">Filled green: found. Green outline: missed. Red: not one of them.</p>') + "</div>" + nextBtn() + "</div></div>";
@@ -1037,6 +1092,7 @@ function answerSafe(choice) {
   c.solved = true; c.ok = ok; c.step = 1; c.tone = ok ? "good" : "bad";
   c.pos = applyMove(parsePlacement(p.placement), p.mv); c.last = uciSquares(p.mv);
   c.msg = (ok ? "Right. " : "No. ") + (p.answer === "blunder" ? "This move is a blunder." : "This move is sound.");
+  Gym.noteShown(G, dayNow(), p.id);
   record(p, ok); answered();
   renderTrainer();
 }
@@ -1088,7 +1144,7 @@ function startBlock(key) {
   if (key === "convert") { const spot = X.convert.find(s => !(G.convert[s.id] || {}).won) || X.convert[0]; if (spot) return startConvert(spot); }
   if (key === "spar" || key === "convert") { if (Play && Play.status === "over") Play = null; return go("play"); }
   T.theme = "all";
-  startRun(key, { pack: b.theme || null, count: b.count || null });
+  startRun(key, { pack: b.theme || null, count: b.count || null, guests: true });
   if (R) R.arrive = true;
   go("trainer");
 }
@@ -1182,8 +1238,8 @@ async function userMove(uci) {
   }
   if (before && after.length) {
     let j = Gym.judge(before, after[0], uci, me.color, fen0);
-    if (j.stop) {
-      // Look again, deeper, before interrupting the game.
+    if (j.stop || j.look) {
+      // Look again, deeper, before interrupting the game. (`look`: the reply takes a piece; the first reading may be too shallow to say what that costs.)
       let b2 = before, a2 = after[0];
       try {
         b2 = (await liveAnalyse(fen0, me.depth + 4, 1))[0] || before;
@@ -1288,7 +1344,7 @@ function goalReached(me, lines) {
   if (me.cp0 == null) me.cp0 = cp;
   if (me.mode === "endgame") {
     const eg = me.eg;
-    if (eg.goal === "draw" && me.mine >= eg.hold && w >= 40) return { type: "goal", text: "Held. " + eg.hold + " moves without a slip: this is a draw." };
+    if (eg.goal === "draw" && me.mine >= eg.hold && w >= 40) return { type: "goal", text: me.stops ? "Held for " + eg.hold + " moves: this is a draw." : "Held. " + eg.hold + " moves without a slip: this is a draw." };
     if (eg.until === "material" && U.balance(me.ch, me.color) >= me.mat0 + 4 && w >= 97) return { type: "goal", text: "Won. The extra material decides it: from here it is a basic checkmate." };
   }
   if (me.mode === "convert" && me.mine >= 6 && ((mate != null && mate > 0) || cp >= Math.max(1000, me.cp0 + 400))) return { type: "goal", text: "Converted. The engine sees no defence left." };
@@ -1321,10 +1377,14 @@ async function botTurn(me, lines) {
   me.status = "you"; prepare(me);
   renderPlay();
 }
-const ARM_MS = 4000, armed = me => !!me.arm && Date.now() - me.arm < ARM_MS;
+const ARM_MS = 4000, ARM_GAP = 500, armed = me => !!me.arm && Date.now() - me.arm < ARM_MS;
 function playOver(me, end) {
   if (me.status === "over") return;
-  const day = dayNow(), eg = me.eg, clean = me.stops === 0 && me.hints === 0, quit = end.type === "resign";
+  const day = dayNow(), eg = me.eg, quit = end.type === "resign";
+  // A won ending finished a piece or more short of what it began with was won, but not cleanly: the net does not
+  // stop a giveaway that leaves the win in place, so it is counted here.
+  me.gave = me.mode === "endgame" && eg.goal === "win" && U.balance(me.ch, me.color) <= me.mat0 - 3;
+  const clean = me.stops === 0 && me.hints === 0 && !me.gave;
   const won = end.type === "goal" || (end.type === "checkmate" && end.winner === me.color), draw = !won && end.type !== "checkmate" && !quit;
   me.status = "over"; me.over = end; me.sel = null; me.stop = null; me.promo = null; me.hint = null; me.won = won; me.draw = draw;
   // Giving up is not finishing: it never ticks the workout block, it earns nothing before the third move,
@@ -1372,7 +1432,9 @@ async function playHint() {
   if (me.status !== "you") return;
   const ev = await me.beforeP;
   if (Play !== me || me.status !== "you" || !ev) return;
-  me.hints++; me.hint = sqIndex(ev.pv[0].slice(0, 2)); me.sel = null; me.msg = "The engine would move the highlighted piece.";
+  // Asking twice about the same move is one hint.
+  if (me.hintAt !== me.moves.length) { me.hints++; me.hintAt = me.moves.length; }
+  me.hint = sqIndex(ev.pv[0].slice(0, 2)); me.sel = null; me.msg = "The engine would move the highlighted piece.";
   renderPlay();
 }
 function playClick(i) {
@@ -1456,6 +1518,7 @@ function overCard(me) {
   else if (me.mine >= 5) facts.push("The safety net did not have to step in.");
   if (me.gifts) facts.push("Your opponent gave something away " + me.gifts + (me.gifts === 1 ? " time" : " times") + "; you made use of it " + me.punished + (me.punished === 1 ? " time." : " times."));
   if (me.hints) facts.push("Hints used: " + me.hints + ".");
+  if (me.gave) facts.push("You gave material away on the way, so this one does not count as a clean one.");
   if (me.mode === "endgame") { const r = G.endgames[me.eg.id]; if (r) facts.push(Gym.endgameMastered(G, me.eg.id) ? "Learned: three clean ones in a row." : "Clean ones in a row: " + r.streak + " of 3."); }
   const pl = todayPlan(), next = pl.blocks.find(b => !b.done && !b.manual);
   return '<div class="card ' + (good ? "good" : "warn") + '" id="over-card"><div class="label">Game over · ' + me.mine + (me.mine === 1 ? " move" : " moves") + "</div><h3>" + esc(head) + "</h3>" + (facts.length ? '<ul class="plain">' + facts.map(f => "<li>" + esc(f) + "</li>").join("") + "</ul>" : "") +
@@ -1528,7 +1591,7 @@ function show(view) {
   if (view === "play") renderPlay();
   if (view === "games") renderGames();
   if (view === "progress") renderProgress();
-  if (view === "add") renderAdd();
+  if (view === "add") { renderAdd(); if (Add.removed) { Add.removed = ""; if (!Add.running) $("#work-banner").hidden = true; } }
 }
 const currentView = () => (location.hash || "#today").slice(1);
 window.addEventListener("hashchange", () => show(currentView()));
@@ -1622,6 +1685,8 @@ $("#view-play").addEventListener("click", e => {
   if (t.closest("#p-again")) return playAgain();
   if (t.closest("#p-resign")) {
     // One tap is easy to make by accident on a phone, and a game that is stopped cannot be taken up again.
+    // So is a double tap: the second tap has to come as an answer to the question, not with the first.
+    if (me.arm && Date.now() - me.arm < ARM_GAP) return;
     if (armed(me)) return playOver(me, { type: "resign" });
     me.arm = Date.now();
     setTimeout(() => { if (Play === me && me.status !== "over" && !armed(me) && currentView() === "play") renderPlay(); }, ARM_MS + 50);
@@ -1682,23 +1747,44 @@ const Idb = {
 };
 /* What the account is known to hold. `sent`: games whose current copy has reached the account. `gone`: games
  * deleted here whose deletion has not. `cfg`: settings changed here that have not. Without this record a game
- * that never reached the account looked the same as one deleted on another device, and was removed here too. */
+ * that never reached the account looked the same as one deleted on another device, and was removed here too.
+ * `base`: the settings this device and the account last agreed on, which is what "changed here" is measured against. */
 const Sync = {
-  state: { sent: {}, gone: {}, cfg: false }, first: true,
+  state: { sent: {}, gone: {}, cfg: false, base: null }, first: true,
+  read(st) { return { sent: isObj(st) && isObj(st.sent) ? st.sent : {}, gone: isObj(st) && isObj(st.gone) ? st.gone : {}, cfg: isObj(st) && !!st.cfg, base: isObj(st) && isObj(st.base) ? st.base : null }; },
   load() {
     const st = lsGet(LS.sync, null);
     // Before this record existed, a game found on both sides was taken from the account: do the same once more.
     this.first = !isObj(st);
-    this.state = { sent: isObj(st) && isObj(st.sent) ? st.sent : {}, gone: isObj(st) && isObj(st.gone) ? st.gone : {}, cfg: isObj(st) && !!st.cfg };
+    this.state = this.read(st);
   },
-  save() { lsSet(LS.sync, this.state); },
-  sent(id) { this.state.sent[id] = 1; delete this.state.gone[id]; this.save(); },
-  unsent(id) { if (this.state.sent[id]) { delete this.state.sent[id]; this.save(); } },
-  gone(id) { delete this.state.sent[id]; this.state.gone[id] = 1; this.save(); },
-  forget(id) { delete this.state.sent[id]; delete this.state.gone[id]; this.save(); }
+  /* Another tab writes this record too. What it noted is taken over before this tab changes anything: a record
+   * written back from memory would forget a deletion, or a change of settings, that the other tab is still
+   * waiting to pass on. (Not while this browser refuses to store the record: then memory is all there is.) */
+  fresh() {
+    if (this.kept === false) return;
+    const st = lsGet(LS.sync, null);
+    if (!isObj(st)) return;
+    const theirs = this.read(st);
+    // The same two objects are filled again: sync() holds on to them while it works.
+    ["sent", "gone"].forEach(k => { const mine = this.state[k]; Object.keys(mine).forEach(x => { delete mine[x]; }); Object.assign(mine, theirs[k]); });
+    if (theirs.cfg && !this.state.cfg) { this.state.cfg = true; if (!isObj(this.state.base) && theirs.base) this.state.base = theirs.base; }
+  },
+  save() { this.kept = lsSet(LS.sync, this.state); },
+  sent(id) { this.fresh(); this.state.sent[id] = 1; delete this.state.gone[id]; this.save(); },
+  unsent(id) { this.fresh(); if (this.state.sent[id]) { delete this.state.sent[id]; this.save(); } },
+  gone(id) { this.fresh(); delete this.state.sent[id]; this.state.gone[id] = 1; this.save(); },
+  forget(id) { this.fresh(); delete this.state.sent[id]; delete this.state.gone[id]; this.save(); },
+  /* The settings to measure "changed here" against when a change made on this device never reached the account:
+   * the copy last agreed on, and on a device that never agreed on one, the settings the app starts with. */
+  agreed() { return isObj(this.state.base) ? plain(this.state.base) : Gym.cleanSettings(null, B.cfg); }
 };
 const Store = {
   db: null, chain: Promise.resolve(), srsTimer: null, gymTimer: null, rev: {}, flight: {}, drills: {}, drillTimer: null,
+  local: true, loose: {}, retryTimer: null,
+  // Games this tab has handed to the account and not had confirmed. Only these are sent again: a game that merely
+  // has no "sent" mark may be one another tab deleted while this tab was open, and must not go back up.
+  pending: {},
   /* One request to the account at a time. One that never answers is given up on after 20 seconds, so that the
    * requests behind it still go out. The promise returned rejects when the request failed. */
   write(fn) {
@@ -1713,6 +1799,18 @@ const Store = {
     box[g.id] = g;
     return lsSet(LS.games, box);
   },
+  /* A game this browser did not keep, with the account connected: the account's answer is all there is, so it is
+   * asked again every quarter of a minute until it has taken the game, and the banner says so meanwhile. */
+  unkept(id) {
+    this.loose[id] = 1;
+    if (!this.flight[id]) storeBanner();
+    if (this.retryTimer) return;
+    this.retryTimer = setInterval(() => {
+      const left = Object.keys(this.loose).filter(k => App.games[k] && this.pending[k]);
+      if (!left.length) { clearInterval(this.retryTimer); this.retryTimer = null; this.loose = {}; return storeBanner(); }
+      this.resend();
+    }, 15000);
+  },
   async drop(id) {
     delete this.drills[id]; Idb.del(id, "drills");
     await Idb.del(id);
@@ -1726,8 +1824,11 @@ const Store = {
     rows.forEach(g => { if (g && g.id) out[g.id] = g; });
     if (isObj(old)) {
       const ids = Object.keys(old).filter(id => isObj(old[id]) && old[id].id === id);
-      ids.forEach(id => { out[id] = old[id]; });
-      if (Idb.db && (await Promise.all(ids.map(id => Idb.put(old[id])))).every(Boolean)) { try { localStorage.removeItem(LS.games); } catch (e) { /* it stays where it is */ } }
+      // The copy in localStorage is the fallback of a write IndexedDB once refused. A newer analysis that has
+      // reached IndexedDB since is not replaced by it.
+      const newer = (a, b) => !b || !Core.usableGame(b) || (Core.usableGame(a) && String(a.analysed_at || "") >= String(b.analysed_at || ""));
+      ids.forEach(id => { if (newer(old[id], out[id])) out[id] = old[id]; else if (old[id].coach_notes && !out[id].coach_notes) out[id].coach_notes = old[id].coach_notes; });
+      if (Idb.db && (await Promise.all(ids.map(id => Idb.put(out[id])))).every(Boolean)) { try { localStorage.removeItem(LS.games); } catch (e) { /* it stays where it is */ } }
     }
     ((await Idb.all("drills")) || []).forEach(r => { if (isObj(r) && typeof r.id === "string") this.drills[r.id] = r; });
     return out;
@@ -1758,17 +1859,34 @@ const Store = {
   /* A game on its way to the account. It counts as sent only when the account has answered for this very copy. */
   sendGame(g) {
     const id = g.id, rev = this.rev[id] = (this.rev[id] || 0) + 1;
-    this.flight[id] = rev;
-    this.write(() => this.db.doc("games/" + id).set(plain(g))).then(() => { if (this.rev[id] === rev) Sync.sent(id); }, () => {}).then(() => { if (this.flight[id] === rev) delete this.flight[id]; });
+    let carried = false;
+    this.pending[id] = 1; this.flight[id] = rev;
+    this.write(async () => {
+      // The account may hold a coach review this copy has never seen: written on another device, or by the coach,
+      // while the game was analysed (again) here. It is carried over. An upload never replaces a review with nothing.
+      const cur = await this.db.doc("games/" + id).get(), theirs = cur.exists ? cur.data() : null;
+      if (isObj(theirs) && typeof theirs.coach_notes === "string" && theirs.coach_notes && !g.coach_notes) { g.coach_notes = theirs.coach_notes; carried = true; }
+      return this.db.doc("games/" + id).set(plain(g));
+    }).then(() => {
+      if (this.rev[id] === rev) { Sync.sent(id); delete this.pending[id]; }
+      if (carried && App.games[id] === g) { this.keep(g); App.rebuild(); }
+    }, () => {}).then(() => {
+      if (this.flight[id] === rev) delete this.flight[id];
+      if (this.loose[id]) storeBanner();
+    });
   },
   /* Resolves false when the game was kept nowhere: not in this browser and not in the account. */
   saveGame(g) {
     if (inClaude()) Sync.unsent(g.id);
     if (this.db) this.sendGame(g);
-    return this.keep(g).then(ok => { if (!ok) saveFailed(); return ok || !!this.db; });
+    return this.keep(g).then(ok => {
+      if (ok) saveWorked(); else if (this.db) this.unkept(g.id); else saveFailed();
+      return ok || !!this.db;
+    });
   },
   deleteGame(id) {
     if (inClaude()) Sync.gone(id);
+    delete this.pending[id]; delete this.loose[id];
     this.rev[id] = (this.rev[id] || 0) + 1;
     this.drop(id);
     if (this.db) this.write(() => this.db.doc("games/" + id)["delete"]()).then(() => Sync.forget(id), () => {});
@@ -1776,7 +1894,7 @@ const Store = {
   /* Games and deletions the account has not confirmed (a request failed or never answered) go out again. */
   resend() {
     if (!this.db) return;
-    Object.keys(App.games).forEach(id => { const g = App.games[id]; if (g.source === "app" && !Sync.state.sent[id] && !this.flight[id]) this.sendGame(g); });
+    Object.keys(this.pending).forEach(id => { const g = App.games[id]; if (g && g.source === "app" && !this.flight[id]) this.sendGame(g); });
     Object.keys(Sync.state.gone).forEach(id => { this.write(() => this.db.doc("games/" + id)["delete"]()).then(() => Sync.forget(id), () => {}); });
   },
   /* Settings live in three places: this tab, this browser's storage and the account. App.cfgBase is the copy
@@ -1786,8 +1904,13 @@ const Store = {
     const stored = lsGet(LS.settings, null);
     if (isObj(stored)) adoptSettings(Gym.cleanSettings(Gym.mergeSettings(App.cfgBase, App.cfg, stored), B.cfg));
     const ok = lsSet(LS.settings, App.cfg);
-    if (!ok) saveFailed();
-    if (inClaude()) { Sync.state.cfg = true; Sync.save(); }
+    if (!ok) saveFailed(); else saveWorked();
+    if (inClaude()) {
+      // The first change the account has not heard of: what the two agreed on until now is written down, so that
+      // after a reload only this change counts as made here, not every field this device happens to hold.
+      if (!Sync.state.cfg && !isObj(Sync.state.base)) Sync.state.base = plain(App.cfgBase);
+      Sync.state.cfg = true; Sync.save();
+    }
     // What the account held may differ from what this tab showed (another device changed it): show the outcome.
     if (this.db) this.write(() => this.pushSettings()).then(ch => { if (ch) App.rebuild(); }, () => {});
     else App.cfgBase = plain(App.cfg);
@@ -1798,9 +1921,9 @@ const Store = {
     const cur = snap || await this.db.doc("state/settings").get(), theirs = cur.exists ? cur.data() : null, before = JSON.stringify(App.cfg);
     const merged = Gym.cleanSettings(Gym.mergeSettings(App.cfgBase, App.cfg, theirs), B.cfg);
     if (!isObj(theirs) || stable(plain(merged)) !== stable(theirs)) await this.db.doc("state/settings").set(plain(merged));
-    App.cfgBase = plain(merged);
+    App.cfgBase = plain(merged); Sync.state.base = plain(merged);
     // Changed here while the account was answering: the save that change queued carries it over.
-    if (JSON.stringify(App.cfg) !== before) return false;
+    if (JSON.stringify(App.cfg) !== before) { Sync.save(); return false; }
     const changed = stable(merged) !== stable(App.cfg);
     adoptSettings(merged); lsSet(LS.settings, App.cfg);
     Sync.state.cfg = false; Sync.save();
@@ -1876,7 +1999,7 @@ const App = {
   async init() {
     Sync.load();
     this.cfg = Gym.cleanSettings(lsGet(LS.settings, null), B.cfg);
-    this.cfgBase = Sync.state.cfg ? {} : plain(this.cfg);
+    this.cfgBase = Sync.state.cfg ? Sync.agreed() : plain(this.cfg);
     const local = await Store.load(), ids = Object.keys(local);
     // Bundled example games step aside as soon as there is a real one.
     if (!(B.sample && ids.length)) (B.games_full || []).forEach(g => { this.games[g.id] = g; });
@@ -1888,16 +2011,31 @@ const App = {
   },
   /* Games analysed by an older version of the app get the new drills: re-run them quietly. */
   upgrade() {
-    const queue = (g, id, side) => {
+    const refused = [];
+    const queue = (g, id, side, stored) => {
       if (Add.items.some(it => it.id === id)) return;
-      let pg = null;
-      try { pg = Core.readGames(g.pgn)[0]; } catch (e) { pg = null; }
-      if (pg) Add.items.push({ pg: pg, id: id, side: side || Core.resolveSide(pg, this.cfg.usernames), upgrade: true, notes: g.coach_notes || "" });
+      let rep = null;
+      try { rep = Core.readGamesReport(g.pgn); } catch (e) { rep = null; }
+      const pg = rep && rep.games[0];
+      if (pg) Add.items.push({ pg: pg, id: id, side: side || Core.resolveSide(pg, this.cfg.usernames), upgrade: true, stored: !!stored, notes: g.coach_notes || "" });
+      // An earlier version reviewed games this one refuses: a chess variant, or a game cut short at a move it
+      // could not read. Such a review is about a game that was never played, so it goes, and the player is told.
+      else if (stored && rep && (rep.variants || rep.broken.length)) refused.push(g);
     };
     Object.keys(this.games).forEach(id => {
       const g = this.games[id];
-      if (g.source === "app" && g.pgn && (g.v || 1) < Core.ANALYSIS_VERSION) queue(g, id, g.player === "white" ? "w" : "b");
+      if (g.source === "app" && g.pgn && (g.v || 1) < Core.ANALYSIS_VERSION) queue(g, id, g.player === "white" ? "w" : "b", true);
     });
+    if (refused.length) {
+      refused.forEach(g => { delete this.games[g.id]; Store.deleteGame(g.id); });
+      const one = refused.length === 1, g0 = refused[0];
+      // Said on every tab until the Add tab, where it stays written, has been opened.
+      Add.removed = (one ? "One stored game was" : refused.length + " stored games were") + " removed: " + (one ? "it is" : "they are") + " not standard chess, or a move in " + (one ? "it" : "them") + " cannot be read, so the review shown for " + (one ? "it" : "them") +
+        " was not about the game that was played (" + (g0.player_name || "?") + " vs " + (g0.opponent_name || "?") + (one ? "" : " and others") + ").";
+      Add.note = [Add.note, Add.removed].filter(Boolean).join(" ");
+      workIdle();
+      this.rebuild();
+    }
     this.redo.splice(0).forEach(g => { if (!this.games[g.id]) queue(g, g.id, g.player === "white" ? "w" : g.player === "black" ? "b" : null); });
     if (Add.items.length) { Add.total = Add.done + Add.items.length; runQueue(); }
   },
@@ -1914,6 +2052,8 @@ const App = {
     } catch (e) { /* the account store is unreachable just now: carry on with this browser's copy; the next look at this tab asks again */ }
     this.connecting = false;
     if (synced || first) this.rebuild();
+    // The first connection is followed by upgrade() from init; a later one brings its own repairs with it.
+    if (synced && !first && this.redo.length) this.upgrade();
   },
   /* Bring this device and the account to the same state. Nothing is dropped on one side because the other side
    * did not have it: only a game the account once held and no longer holds is taken to be deleted (on another
@@ -1921,9 +2061,11 @@ const App = {
   async sync(db) {
     const [gs, st, sr, gy] = await withTimeout(Promise.all([db.collection("games").limit(1000).get(), db.doc("state/settings").get(), db.doc("state/srs").get(), db.doc("state/gym").get()]), 20000);
     Store.db = db;
-    $("#store-banner").hidden = true;
-    const remote = {}, sent = Sync.state.sent, complete = gs.docs.length < 1000, keep = [], drop = [];
-    gs.docs.forEach(d => { const g = d.data(); if (Core.usableGame(g)) remote[g.id] = g; });
+    storeBanner();
+    Sync.fresh();
+    const remote = {}, broken = {}, sent = Sync.state.sent, complete = gs.docs.length < 1000, keep = [], drop = [];
+    // A document that is there but cannot be read as a game is not a deleted game: this device's copy of it stands.
+    gs.docs.forEach(d => { const g = d.data(); if (Core.usableGame(g)) remote[g.id] = g; else { const id = isObj(g) && typeof g.id === "string" ? g.id : d.id; if (id) broken[id] = g; } });
     // Deleted here while the account could not be told: tell it now, and do not take the game back.
     Object.keys(Sync.state.gone).forEach(id => {
       if (!remote[id]) return Sync.forget(id);
@@ -1934,7 +2076,7 @@ const App = {
       const g = this.games[id], r = remote[id];
       if (g.source !== "app") return;
       if (r && (sent[id] || Sync.first)) return;                                           // the account's copy is the current one: it may carry a newer coach review
-      if (!r && sent[id] && complete) { delete this.games[id]; drop.push(id); return; }    // the account held it and no longer does: deleted on another device
+      if (!r && sent[id] && complete && !broken[id]) { delete this.games[id]; drop.push(id); return; }    // the account held it and no longer does: deleted on another device
       // Never confirmed by the account, or changed here since it was: this device's copy stands and goes up.
       if (r && r.coach_notes && !g.coach_notes) g.coach_notes = r.coach_notes;
       delete remote[id];
@@ -1947,18 +2089,25 @@ const App = {
       sent[id] = 1;
       // The same analysis on both sides: this tab's record stays (what was made from it is still good), with the account's review.
       if (g && g.analysed_at === r.analysed_at && (g.v || 1) === (r.v || 1)) {
-        if ((g.coach_notes || "") !== (r.coach_notes || "")) { g.coach_notes = r.coach_notes || ""; keep.push(g); }
+        // A review only this device holds goes up. It is never replaced by the account's nothing.
+        if (g.coach_notes && !r.coach_notes) { delete sent[id]; Store.sendGame(g); }
+        else if ((g.coach_notes || "") !== (r.coach_notes || "")) { g.coach_notes = r.coach_notes || ""; keep.push(g); }
         return;
       }
       keep.push(r); this.games[id] = r; Store.primeDrills(r);
+      if (g && g.source === "app" && g.coach_notes && !r.coach_notes) { r.coach_notes = g.coach_notes; delete sent[id]; Store.sendGame(r); }
     });
+    // A damaged document this device has no copy of: its moves are analysed again, and the new record replaces it.
+    Object.keys(broken).forEach(id => { const b = broken[id]; if (!this.games[id] && !Sync.state.gone[id] && isObj(b) && typeof b.pgn === "string" && !this.redo.some(x => x.id === id)) this.redo.push(Object.assign({}, b, { id: id })); });
     Sync.first = false; Sync.save();
     drop.forEach(id => { Store.drop(id); });
     keep.forEach(g => { Store.keep(g); });
     // Settings: what was changed here and never reached the account still counts as changed.
-    if (Sync.state.cfg) this.cfgBase = {};
+    if (Sync.state.cfg) this.cfgBase = Sync.agreed();
     if (st.exists || lsRaw(LS.settings)) { try { await withTimeout(Store.pushSettings(st), 20000); } catch (e) { /* the next save or look at this tab tries again */ } }
     if (sr.exists && mergeSrs((sr.data() || {}).items)) lsSet(SRS_KEY, srs);
+    // What was reviewed on this device while the account could not be reached goes up now, not at the next drill.
+    if (Object.keys(srs).some(k => !(sr.exists && isObj((sr.data() || {}).items) && JSON.stringify(sr.data().items[k]) === JSON.stringify(srs[k])))) Store.saveSrs();
     // Training progress: the two copies are merged, so neither device loses what the other recorded.
     const hadGym = !!G.updated;
     if (gy.exists) { adoptGym(gy.data()); lsSet(LS.gym, G); gymSeen = lsRaw(LS.gym); }
@@ -1992,6 +2141,9 @@ const App = {
   },
   deleteGame(id) {
     delete this.games[id];
+    // A stored game that waits to be analysed again (an update re-runs them all) must not come back when its turn
+    // comes. The one being analysed right now is dropped by the queue when it is done.
+    for (let i = Add.items.length - 1; i >= (Add.running ? 1 : 0); i--) if (Add.items[i].stored && Add.items[i].id === id) { Add.items.splice(i, 1); Add.total--; }
     Store.deleteGame(id);
     review = null;
     this.rebuild();
@@ -2028,7 +2180,13 @@ const Coach = {
 };
 
 /* ---------- add a game ---------- */
-const Add = { items: [], running: false, pending: null, resolve: null, msg: "", err: false, done: 0, total: 0, pct: 0, text: "", last: null, saved: "", note: "" };
+const Add = { items: [], running: false, pending: null, resolve: null, msg: "", err: false, done: 0, total: 0, pct: 0, text: "", last: null, saved: "", note: "", removed: "" };
+/* The banner above the tabs when no analysis is running: empty, unless stored games were removed and the player
+ * has not been to the Add tab since, where that is written down. */
+function workIdle() {
+  const wb = $("#work-banner");
+  if (Add.removed && currentView() !== "add") { wb.hidden = false; wb.textContent = Add.removed; } else { wb.hidden = true; if (currentView() === "add") Add.removed = ""; }
+}
 const Imp = { busy: false, msg: "", err: false };
 const inClaude = () => !!(window.claude && window.claude.use);
 function renderImport() {
@@ -2046,7 +2204,7 @@ async function importGames(quiet) {
   try {
     const known = {};
     Object.keys(App.games).forEach(id => { if (App.games[id].source === "app") known[id] = 1; });
-    let pgn = "", count = 0;
+    let pgn = "", count = 0, missed = 0;
     if (src.site === "lichess") {
       const res = await fetch(Gym.lichessUrl(src.user, n), { headers: { Accept: "application/x-chess-pgn" } });
       if (res.status === 404) throw { nouser: true };
@@ -2061,7 +2219,7 @@ async function importGames(quiet) {
       if (res.status === 429) throw { busy: true };
       if (!res.ok) throw new Error("status " + res.status);
       const urls = ((await res.json()).archives || []).slice(-4).reverse(), months = [];
-      let pick = { pgn: "", count: 0 }, missed = 0;
+      let pick = { pgn: "", count: 0 };
       for (const u of urls) {
         const r = await fetch(u);
         if (r.ok) months.push(await r.json()); else missed++;
@@ -2078,7 +2236,8 @@ async function importGames(quiet) {
     c["import"] = { site: src.site, user: src.user, n: n, auto: !!src.auto };
     Store.saveSettings();
     Imp.busy = false;
-    Imp.msg = count ? count + (count === 1 ? " game" : " games") + " from " + site + ". The analysis takes about half a minute each: you can train meanwhile." : quiet ? "" : "No new games found for " + src.user + " on " + site + ".";
+    Imp.msg = count ? count + (count === 1 ? " game" : " games") + " from " + site + ". The analysis takes about half a minute each: you can train meanwhile." +
+      (missed ? " One month was not handed over just now, so some games may be missing: import again in a minute for the rest." : "") : quiet ? "" : "No new games found for " + src.user + " on " + site + ".";
     renderImport();
     if (count) addText(pgn, site);
   } catch (e) {
@@ -2145,7 +2304,7 @@ function addText(text, label) {
   // A game is reviewed whole or not at all, and the player is told what was left out.
   if (rep.variants) left.push(rep.variants + (rep.variants === 1 ? " game of a chess variant was" : " games of a chess variant were") + " left out: the review only knows the rules of chess.");
   if (bad) left.push((rep.broken.length === 1 ? "One game was" : rep.broken.length + " games were") + " left out because a move could not be read (" + bad.white + " vs " + bad.black + ": " + bad.move + ").");
-  Add.note = "";
+  if (!Add.running) Add.note = "";
   if (!games.length) {
     Add.err = true;
     Add.msg = Core.looksLikeFen(text || "") ? "That is a FEN, which is a single position. A review needs the whole game: export the PGN instead."
@@ -2161,7 +2320,7 @@ function addText(text, label) {
     Add.items.push({ pg: pg, id: id, side: Core.resolveSide(pg, App.cfg.usernames) });
   });
   Add.total = Add.done + Add.items.length; Add.err = false;
-  Add.note = left.join(" ");
+  Add.note = [Add.note, left.join(" ")].filter(Boolean).join(" ");
   Add.msg = skipped ? skipped + (skipped === 1 ? " game was" : " games were") + " already analysed." : "";
   if (!Add.items.length) return renderAddLive();
   runQueue();
@@ -2172,6 +2331,8 @@ async function runQueue() {
   try {
     while (Add.items.length) {
       const it = Add.items[0];
+      // Deleted while it waited to be analysed again.
+      if (it.stored && !App.games[it.id]) { Add.items.shift(); Add.total--; continue; }
       // A file with many games: the answer for the first one names the player, and that settles the rest.
       if (!it.side) it.side = Core.resolveSide(it.pg, App.cfg.usernames);
       if (!it.side) {
@@ -2200,6 +2361,7 @@ async function runQueue() {
         if (App.engine) { App.engine.terminate(); App.engine = null; }
         continue;
       }
+      if (it.stored && !App.games[it.id]) { Add.items.shift(); Add.total--; continue; }
       // A review written while this game waited in the queue is the one to keep.
       if (it.upgrade) g.coach_notes = (App.games[it.id] && App.games[it.id].coach_notes) || it.notes || "";
       const kept = await App.addGame(g);
@@ -2210,7 +2372,7 @@ async function runQueue() {
       if (!kept) { Add.err = true; Add.msg = "The game was analysed but could not be saved in this browser, so it will be gone when the page closes."; }
     }
     Add.running = false; Add.text = "";
-    $("#work-banner").hidden = true;
+    workIdle();
     if (!Add.last) { Add.done = 0; Add.total = 0; Add.msg = ""; return App.rebuild(); }
     if (Add.last) {
       const id = Add.last, many = Add.done > 1; Add.last = null; Add.done = 0; Add.total = 0;
@@ -2230,7 +2392,7 @@ async function runQueue() {
     Add.err = true; Add.items = []; Add.pending = null;
     Add.msg = "The analysis could not finish: " + (e && e.message ? e.message : "unknown error") + ".";
     if (App.engine) { App.engine.terminate(); App.engine = null; }
-    $("#work-banner").hidden = true;
+    workIdle();
   }
   Add.running = false;
   renderAddLive();

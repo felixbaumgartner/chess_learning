@@ -39,7 +39,7 @@ from .pgnio import (
 )
 
 BLUNDER, MISTAKE, INACCURACY = 20.0, 10.0, 5.0  # win% given away
-ANALYSIS_VERSION = 3  # same number as docs/app/core.js; bump both when the output changes
+ANALYSIS_VERSION = 4  # same number as docs/app/core.js; bump both when the output changes
 PHASES = ("opening", "middlegame", "endgame")
 OPENING_TOLERANCE_MOVES = 8
 
@@ -144,6 +144,15 @@ def _describe(
             return f"wins the {NAMES[victim_type]}"
         return f"wins {_points(points)} in the exchange on {square}"
 
+    # A mate the player had is said in every case, also when the story of the move is what it lost.
+    mate_also = ""
+    if had_mate:
+        mate_also = (
+            f" You also had checkmate in one move: {best_l}."
+            if mate_for_me == 1
+            else f" You also had a forced mate in {mate_for_me} starting with {best_l}."
+        )
+
     if allows_mate:
         theme = "allowed_mate"
         n = abs(mate_vs_me)
@@ -163,17 +172,30 @@ def _describe(
                 f"{played_l} allows a winning attack on your king starting with {reply_l} "
                 f"(the engine sees a forced mate in {n}): {refutation}."
             )
+        if had_mate:
+            flags.append("missed_mate")
+            text += mate_also
     elif had_mate and not lost_material:
         theme = "missed_mate"
         motif = "checkmate"
         text = f"You had a forced mate in {mate_for_me} starting with {best_l}: {best_line}."
     elif lost_material and reply is not None:
         reply_see = see(after, reply) if after.is_capture(reply) else 0
-        if after.is_capture(reply) and reply_see >= 1:
+        # An en passant capture takes the pawn beside the square it lands on: the pawn that has just moved.
+        ep = after.is_en_passant(reply)
+        taken_on = (
+            chess.square(chess.square_file(reply.to_square), chess.square_rank(reply.from_square)) if ep else reply.to_square
+        )
+        takes_moved = after.is_capture(reply) and taken_on == played.to_square
+        # The first capture is the story only while it is most of what is lost. Where the line goes on to win
+        # a piece or more beyond it (a pawn taken with check, then the queen), naming the pawn would hide the
+        # point: then the whole line is printed with its count.
+        more = loss >= reply_see + 3 and not (takes_moved and before.is_capture(played))
+        if after.is_capture(reply) and reply_see >= 1 and not more:
             victim_type = captured_piece_type(after, reply)
             victim = NAMES[victim_type]
-            victim_sq = chess.square_name(reply.to_square)
-            if reply.to_square == played.to_square and not after.is_en_passant(reply):
+            victim_sq = chess.square_name(taken_on)
+            if takes_moved:
                 if before.is_capture(played):
                     theme = "bad_capture"
                     text = (
@@ -183,8 +205,9 @@ def _describe(
                     )
                 else:
                     theme = "hung_piece_moved"
+                    how = " en passant" if ep else ""
                     text = (
-                        f"{played_l} puts your {victim} on {victim_sq}, where it can be taken: "
+                        f"{played_l} puts your {victim} on {victim_sq}, where it can be taken{how}: "
                         f"{reply_l} {won(reply_see, victim_type, victim_sq)}."
                     )
             else:
@@ -222,6 +245,7 @@ def _describe(
             text = f"{played_l} allows {reply_l}, {what} wins {lost_pts}: {ref_shown}."
         if had_mate:
             flags.append("missed_mate")
+            text += mate_also
         elif could_win and mat_best >= 2:
             flags.append("missed_win")
             text += f" You also had {best_l}, which wins {won_pts}."

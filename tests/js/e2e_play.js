@@ -69,7 +69,7 @@ const server = http.createServer((req, res) => {
         await page.click("#tab-games"); await page.waitForSelector("#view-games [data-g]", { timeout: 15000 });
         await page.locator("#view-games [data-g]", { hasText: opp }).first().locator("button").first().click();
         await page.waitForSelector("#play-here");
-        await page.click("[data-go=start]");
+        if (await page.locator("[data-go=start]").isEnabled()) await page.click("[data-go=start]");
         for (let k = 0; k < (ply || 0); k++) await page.click("[data-go=next]");
         await page.click("#play-here");
         await page.waitForSelector("#pboard", { timeout: 10000 });
@@ -79,6 +79,32 @@ const server = http.createServer((req, res) => {
       close: () => ctx.close()
     };
     return h;
+  }
+
+  // ---------- the safety net in a game that is already going badly ----------
+  {
+    // A rook down, the queen leaves the back rank and Re1 is mate. Few winning chances were left to lose, so the
+    // loss in chances alone would not stop it; the mate does.
+    const mate = await makeGame("q3r1k1/pp3ppp/2p5/8/8/8/PP3PPP/3Q2K1 w - - 0 1", "1. h3 h6", "w", "matebehind");
+    // A bishop put where a pawn takes it, a knight behind already: by winning chances an inaccuracy, on the
+    // board a piece given away.
+    const piece = await makeGame("r1bq1rk1/ppp2ppp/2np1n2/2b1p3/2B1P3/3P1N2/PPP2PPP/R1BQ1RK1 w - - 0 7", "7. h3 h6", "w", "giveaway");
+    const h = await open([mate, piece]), { page } = h;
+    await h.playHere("matebehind", 0);
+    await h.move("d1", "g4"); await h.ready();
+    const c1 = (await h.has("#stop-card")) ? await h.text("#stop-card") : "no stop: " + await h.text("#view-play");
+    check(/Stop\. 1\.Qg4 is a blunder/.test(c1), "behind already, a move that walks into mate in one is stopped: " + c1.slice(0, 110));
+    await page.click("#p-show");
+    const told1 = await h.text("#stop-card");
+    check(/forced mate in 1/.test(told1) && /Re1#/.test(told1), "and the card says it is mate: " + told1.slice(0, 160));
+    await h.playHere("giveaway", 0);
+    await h.move("c4", "a6"); await h.ready();
+    const c2 = (await h.has("#stop-card")) ? await h.text("#stop-card") : "no stop: " + await h.text("#view-play");
+    check(/Stop\. 7\.Ba6 is a (blunder|mistake)/.test(c2), "behind already, a piece put where it is simply taken is stopped: " + c2.slice(0, 110));
+    await page.click("#p-show");
+    const told2 = await h.text("#stop-card");
+    check(/bishop on a6/.test(told2), "and the card names the piece: " + told2.slice(0, 160));
+    await h.close();
   }
 
   // ---------- the safety net: "find the better move" ----------
@@ -121,7 +147,7 @@ const server = http.createServer((req, res) => {
       const card = await h.has("#stop-card") ? await h.text("#stop-card") : "";
       await h.move(a, b); await h.ready();
       check(/find it/.test(card) && !(await h.has("#stop-card")) && (await h.text("#p-moves")).includes(san), san + " is accepted as the better move and played: " + (await h.has("#stop-card") ? await h.text("#stop-card") : await h.text("#p-moves")).slice(0, 80));
-      await page.click("#p-resign"); await page.click("#p-resign"); await page.click("#p-again"); await h.ready();
+      await page.click("#p-resign"); await page.waitForTimeout(600); await page.click("#p-resign"); await page.click("#p-again"); await h.ready();
     }
     await h.close();
   }
@@ -151,9 +177,12 @@ const server = http.createServer((req, res) => {
     await page.waitForFunction(() => /Tactics/.test(document.querySelector("#view-today").textContent), null, { timeout: 15000 });
     // Resign while the move is still being checked: the game is over and stays over.
     await page.click("#tab-play"); await page.click("#spar-go"); await page.waitForSelector("#pboard"); await h.ready();
+    // The second tap has to come half a second after the first, and the engine may be done by then. So the
+    // page's clock is moved on instead of waited for: both taps land while the move is being checked.
+    await page.evaluate(() => { const real = Date.now.bind(Date); let skew = 0; Date.now = () => real() + skew; window.__later = ms => { skew += ms; }; });
     await h.move("e2", "e4");
     const busy = await h.text("#p-status");
-    await page.click("#p-resign"); await page.click("#p-resign");
+    await page.click("#p-resign"); await page.evaluate(() => window.__later(600)); await page.click("#p-resign");
     await page.waitForTimeout(5000);
     check(/Checking your move|thinking/.test(busy) && await h.has("#over-card") && !(await h.has("#p-status")) && (await h.text("#p-moves")) === "1. e4", "resigning while \"" + busy + "\" ends the game for good: " + (await h.text("#p-moves")));
     const g1 = await h.gym();
@@ -164,6 +193,10 @@ const server = http.createServer((req, res) => {
     await page.click("#p-resign");
     const hintBox = await page.locator("#p-hint").boundingBox(), stopBox = await page.locator("#p-resign").boundingBox();
     check(!(await h.has("#over-card")) && /Really stop/.test(await h.text("#p-resign")) && stopBox.x - (hintBox.x + hintBox.width) > 40, "one tap on Give up only asks, and the button stands away from Hint: " + (await h.text("#p-resign")));
+    // A double tap is one tap made twice: the second half of it is not an answer to the question.
+    await page.evaluate(() => { const b = document.querySelector("#p-resign"); b.click(); document.querySelector("#p-resign").click(); });
+    check(!(await h.has("#over-card")) && /Really stop/.test(await h.text("#p-resign")), "a double tap on Give up does not end the game");
+    await page.waitForTimeout(600);
     await page.click("#p-resign");
     const over = await h.text("#over-card"), g2 = await h.gym();
     check(/You stopped this game/.test(over) && !/XP/.test(over) && g2.endgames.krrk.tries === 2 && g2.endgames.krrk.streak === 2 && !Object.keys(g2.days).some(d => g2.days[d].blocks.endgame || g2.days[d].xp), "giving up before the first move earns and records nothing: " + over.slice(0, 80));
@@ -206,7 +239,7 @@ const server = http.createServer((req, res) => {
     check(open1 && !(await h.has("[data-promo=q]")) && (await h.placement()) === "8/4P1k1/8/8/8/8/6K1/8", "a click on the board withdraws the promotion");
     await h.move("e7", "e8"); await page.click("#p-promo-x");
     check(!(await h.has("[data-promo=q]")) && /Your move/.test(await h.text("#p-status")), "so does Cancel");
-    await h.move("e7", "e8"); await page.click("#p-resign"); await page.click("#p-resign");
+    await h.move("e7", "e8"); await page.click("#p-resign"); await page.waitForTimeout(600); await page.click("#p-resign");
     check(await h.has("#over-card") && !(await h.has("[data-promo]")), "no promotion choice is left on a finished game");
     await page.click("#p-again"); await h.ready();
     await h.move("e7", "e8"); await page.click("[data-promo=q]"); await h.ready();

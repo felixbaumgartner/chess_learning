@@ -22,7 +22,7 @@
   var PHASES = ["opening", "middlegame", "endgame"];
   var OPENING_TOLERANCE_MOVES = 8;
   var MAJOR = { blunder: 1, mistake: 1 };
-  var ANALYSIS_VERSION = 3; // bump when stored games should be re-analysed (new fields, better rules)
+  var ANALYSIS_VERSION = 4; // bump when stored games should be re-analysed (new fields, better rules)
   var GENERIC_NAMES = { "": 1, "?": 1, anonymous: 1, anon: 1, white: 1, black: 1, player: 1 };
 
   /* ------------------------------------------------------------ evaluation maths */
@@ -169,11 +169,14 @@
     });
     return Object.keys(out).map(function (k) { return out[k]; }).sort(function (a, b2) { return b2.wins - a.wins; });
   }
+  /* Nothing forcing is going on: no check, no capture, promotion or check coming next in the line, no profitable
+   * capture on either side. (A check that comes next belongs to the play before it: Bxf7+ Rxf7, Qd4 Nd3+ and the
+   * knight takes a second bishop. Stopping the count in front of that check made it a loss of two.) */
   function isQuiet(ch, nextUci) {
     if (ch.in_check()) return false;
     if (nextUci) {
       var nm = findMove(ch, nextUci);
-      if (nm && (isCapture(nm) || nm.promotion)) return false;
+      if (nm && (isCapture(nm) || nm.promotion || /[+#]$/.test(nm.san))) return false;
     }
     if (bestCaptureSee(ch) > 0) return false;
     var flipped = passTurn(ch);
@@ -491,6 +494,8 @@
     var couldWin = gain > 0 && gain > loss && matBest > matPlayed;
     var threatIgnored = !!(reply && threatUci && uciOf(reply) === threatUci && threatReal);
     function won(pts, victimType, square) { return pts >= VAL[victimType] ? "wins the " + NAME[victimType] : "wins " + points(pts) + " in the exchange on " + square; }
+    // A mate the player had is said in every case, also when the story of the move is what it lost.
+    var mateAlso = !hadMate ? "" : mateForMe === 1 ? " You also had checkmate in one move: " + bestL + "." : " You also had a forced mate in " + mateForMe + " starting with " + bestL + ".";
 
     if (allowsMate) {
       theme = "allowed_mate";
@@ -504,21 +509,29 @@
       }
       text = n <= 3 ? playedL + " allows a forced mate in " + n + ": " + refutation + "."
         : playedL + " allows a winning attack on your king starting with " + replyL + " (the engine sees a forced mate in " + n + "): " + refutation + ".";
+      if (hadMate) { flags.push("missed_mate"); text += mateAlso; }
     } else if (hadMate && !lostMaterial) {
       theme = "missed_mate"; motif = "checkmate";
       text = "You had a forced mate in " + mateForMe + " starting with " + bestL + ": " + bestLine + ".";
     } else if (lostMaterial && reply) {
       var replySee = isCapture(reply) ? see(after, reply) : 0;
-      if (isCapture(reply) && replySee >= 1) {
+      // An en passant capture takes the pawn beside the square it lands on: the pawn that has just moved.
+      var ep = reply.flags.indexOf("e") >= 0, takenOn = ep ? reply.to.charAt(0) + reply.from.charAt(1) : reply.to;
+      var takesMoved = isCapture(reply) && takenOn === played.to;
+      // The first capture is the story only while it is most of what is lost. Where the line goes on to win a
+      // piece or more beyond it (a pawn taken with check, then the queen), naming the pawn would hide the point:
+      // then the whole line is printed with its count.
+      var more = loss >= replySee + 3 && !(takesMoved && isCapture(played));
+      if (isCapture(reply) && replySee >= 1 && !more) {
         var victimType = reply.captured, victim = NAME[victimType];
-        victimSq = reply.to;
-        if (reply.to === played.to && reply.flags.indexOf("e") < 0) {
+        victimSq = takenOn;
+        if (takesMoved) {
           if (isCapture(played)) {
             theme = "bad_capture";
             text = lostPts !== "material" ? playedL + " loses material: after " + refShown + " you come out " + lostPts + " worse off." : playedL + " loses material: " + refutation + ".";
           } else {
             theme = "hung_piece_moved";
-            text = playedL + " puts your " + victim + " on " + victimSq + ", where it can be taken: " + replyL + " " + won(replySee, victimType, victimSq) + ".";
+            text = playedL + " puts your " + victim + " on " + victimSq + ", where it can be taken" + (ep ? " en passant" : "") + ": " + replyL + " " + won(replySee, victimType, victimSq) + ".";
           }
         } else {
           var existed = threatIgnored, nb = passTurn(before);
@@ -540,7 +553,7 @@
         motif = detectMotif(fenAfter, uciOf(reply));
         text = playedL + " allows " + replyL + ", " + (MOTIF_LABELS[motif] ? "a " + MOTIF_LABELS[motif] + " that" : "which") + " wins " + lostPts + ": " + refShown + ".";
       }
-      if (hadMate) flags.push("missed_mate");
+      if (hadMate) { flags.push("missed_mate"); text += mateAlso; }
       else if (couldWin && matBest >= 2) { flags.push("missed_win"); text += " You also had " + bestL + ", which wins " + wonPts + "."; }
     } else if (couldWin && best) {
       if (isCapture(best) && see(before, best) >= 1) {
@@ -873,8 +886,15 @@
   /* A stored game the views can show. A record that is cut off or of a shape no version of the app wrote is left out,
    * so that one damaged game cannot take the whole page down. */
   function usableGame(g) {
-    return !!(g && typeof g === "object" && typeof g.id === "string" && Array.isArray(g.plies) && Array.isArray(g.errors) && g.time_control && typeof g.time_control === "object" &&
-      g.player_summary && g.opponent_summary && g.story && g.opening_review && Array.isArray(g.opening_review.issues) && typeof g.start_fen === "string" && (g.player === "white" || g.player === "black"));
+    var rec = function (x) { return !!x && typeof x === "object" && !Array.isArray(x); }, str = function (x) { return typeof x === "string"; };
+    if (!(rec(g) && str(g.id) && Array.isArray(g.plies) && Array.isArray(g.errors) && rec(g.time_control) && rec(g.player_summary) && rec(g.opponent_summary) && rec(g.story) &&
+      rec(g.opening_review) && Array.isArray(g.opening_review.issues) && str(g.start_fen) && (g.player === "white" || g.player === "black"))) return false;
+    if (!rec(g.player_summary.by_phase) || !rec(g.opponent_summary.by_phase) || (g.threats != null && !Array.isArray(g.threats))) return false;
+    // One entry of the wrong shape inside a list stops the page as surely as a missing list does. Every version of
+    // the app wrote these fields, so a record without them was damaged on the way, not written by an older version.
+    return g.plies.every(function (p) { return rec(p) && typeof p.ply === "number" && str(p.san) && str(p.uci) && str(p.fen); }) &&
+      g.errors.every(function (e) { return rec(e) && typeof e.ply === "number" && str(e["class"]) && str(e.fen) && Array.isArray(e.flags) && Array.isArray(e.solutions); }) &&
+      (g.threats || []).every(function (t) { return rec(t) && typeof t.ply === "number" && str(t.fen) && Array.isArray(t.accept); });
   }
   /* When a game was played, from its own record (UTCDate and UTCTime, else the end stamp chess.com writes): "" when it does not say. */
   function playedAt(g) {
