@@ -2,9 +2,13 @@ import chess
 
 from chesscoach.chessutil import (
     balance,
+    closed_counts,
+    countable_prefix,
     detect_motif,
+    find_threats,
     hanging_pieces,
     line_material,
+    motif_pays,
     settle,
     pass_turn,
     phase_of,
@@ -114,3 +118,68 @@ def test_phase():
     assert phase_of(chess.Board()) == "opening"
     assert phase_of(chess.Board("4r1k1/5ppp/8/8/8/8/3R1PPP/6K1 b - - 0 30")) == "endgame"
     assert phase_of(chess.Board("r1bq1rk1/ppp2ppp/2n2n2/3p4/3P4/2N2N2/PPP2PPP/R1BQ1RK1 w - - 0 15")) == "middlegame"
+
+
+def line(fen, ucis):
+    return chess.Board(fen), [chess.Move.from_uci(u) for u in ucis.split()]
+
+
+def test_see_two_men_of_one_value_can_take_back():
+    """Which of two equal men takes back is the capturer's choice, and the better one counts. (The two twins
+    used to take whichever came first in their own move list, and gave different answers.)"""
+    # ...Nd4: the bishop takes, and the e5 pawn is then pinned to the king by the rook behind it.
+    fen = "r3k2r/1p3pb1/B4npp/q1Pppn2/8/1N2B2P/PP3PP1/R3R1K1 b kq - 0 21"
+    b = chess.Board(fen)
+    assert see(b, chess.Move.from_uci("f5d4")) == -3
+    assert see(b, chess.Move.from_uci("d5d4")) == -1
+    b = chess.Board("r4n1r/2q1k3/p1pNp1pb/3P1QNp/8/B2B3b/PP5P/2KRR3 w - - 2 27")
+    assert see(b, chess.Move.from_uci("d3b5")) == -3
+    b = chess.Board("r1bq1r1k/ppp1b3/n3pp1p/7Q/3P3P/2PBP3/P4PP1/R3K1NR w KQ - 4 13")
+    assert see(b, chess.Move.from_uci("h5g5")) == -9
+
+
+def test_equal_hanging_pieces_and_tied_threats_come_in_one_order():
+    # Two knights, each attacked by a pawn; the one on d4 by two. Listed by square, taken by the first in name.
+    h = hanging_pieces(chess.Board("4k3/8/8/2p1p3/1N1N4/8/8/4K3 w - - 0 1"), chess.WHITE)
+    assert [(x["square"], x["taken_by"], x["wins"]) for x in h] == [("b4", "cxb4", 3), ("d4", "cxd4", 3)]
+    cur = chess.Board("1r1qr1k1/ppp3p1/3bb2p/1Q2ppn1/4N2B/8/PPB2PPP/2KR3R w - f6 0 19")
+    prev = chess.Board("1r1qr1k1/ppp2pp1/3bb2p/1Q2p1n1/4N2B/8/PPB2PPP/2KR3R b - - 9 18")
+    assert [t["uci"] for t in find_threats(cur, prev)] == ["f5e4", "g5e4"]
+
+
+def test_a_motif_is_named_only_when_the_line_cashes_it_in():
+    def pays(fen, ucis):
+        b, moves = line(fen, ucis)
+        motif = detect_motif(b, moves[0])
+        return motif, motif_pays(b, moves, motif)
+
+    fork = "6k1/pp3ppp/8/4n3/3Q4/6P1/PP3P1P/6K1 b - - 0 1"
+    assert pays(fork, "e5f3 g1g2 f3d4") == ("fork", True)
+    assert pays(fork, "e5f3 g1g2") == ("fork", False)  # too short to show anything
+    assert pays("6k1/pp3ppp/8/4n3/3Q4/6P1/PP3PBP/6K1 b - - 0 1", "e5f3 g2f3 h7h6") == ("fork", False)  # the knight is taken
+    # From a review of the app: "18...Rd1+, a skewer that wins 9 points". The queen is taken by the g-pawn.
+    assert pays("3r2k1/ppp1bp2/2n3p1/3r1Q2/4p3/P3B2N/1PP2PPP/4KB1R b K - 4 18", "d5d1 e1e2 g6f5") == ("skewer", False)
+    # "17...Rxe1 was a pin winning a pawn": the rook that pins is taken on the next move.
+    assert pays("r1bqr1k1/1p1n1pb1/p1p3pp/P2P4/8/1N3P2/1PP3PP/R1BQRBK1 b - - 0 17", "e8e1 d1e1 c6d5") == ("pin", False)
+    assert pays("4k3/8/2n5/8/8/8/8/4KB2 w - - 0 1", "f1b5 e8e7 b5c6") == ("pin", True)  # the pinned knight is taken
+    assert pays("3q4/8/8/3k4/8/8/8/R3K3 w - - 0 1", "a1d1 d5e6 d1d8") == ("skewer", True)
+    disc = "3q3k/8/8/8/3N4/8/8/3R2K1 w - - 0 1"
+    assert pays(disc, "d4b5 h8g8 d1d8") == ("discovered_attack", True)
+    assert pays(disc, "d4b5 d8d1 g1f2") == ("discovered_attack", False)  # the rook is taken first
+    b, moves = line(fork, "e5f3 g1g2")
+    assert motif_pays(b, moves, "checkmate") and motif_pays(b, moves, None)  # nothing to cash in
+
+
+def test_where_a_count_of_material_can_stop():
+    """33.Nxg6 Rg8 34.Bxe6 Rde8 35.d5 Bxd5 36.Qxb6+ Qxb6 37.Rxb6+: White is two pawns up after 34...Rde8, and
+    the printed eight moves end with White's queen taken. The print may stop after move 34 and nowhere later."""
+    fen = "1k1r1r2/1bq5/pp2ppp1/4N2p/P1BP3P/4Q1R1/2P2PP1/1R4K1 w - - 0 33"
+    b, moves = line(fen, "e5g6 f8g8 c4e6 d8e8 d4d5 b7d5 e3b6 c7b6 b1b6")
+    assert closed_counts(b, moves, chess.WHITE, 8) == [(1, 1), (3, 2), (4, 2)]
+    assert countable_prefix(b, moves, chess.WHITE, 1) == 4
+    assert countable_prefix(b, moves, chess.WHITE, -1) == 0
+    assert countable_prefix(b, moves, chess.BLACK, -1) == 4
+    # A capture answered by a check is no place to stop: Nxf5 Qa5+ wins the knight back (Caro-Kann).
+    b, moves = line("rn1qkbnr/pp2pppp/2p5/5b2/3P4/6N1/PPP2PPP/R1BQKBNR w KQkq - 0 6", "g3f5 d8a5")
+    assert closed_counts(b, moves, chess.WHITE, 10) == []
+

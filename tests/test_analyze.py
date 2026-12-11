@@ -1,12 +1,14 @@
 """End-to-end classification checks on positions where the right diagnosis is known."""
 
+import json
 import re
 from pathlib import Path
 
 import chess
 import pytest
 
-from chesscoach.analyze import analyse_game, classify
+from chesscoach.analyze import _describe, analyse_game, classify, round1
+from chesscoach.engine import Eval, fixed1
 from chesscoach.chessutil import balance, older_threat
 from chesscoach.pgnio import cat_of, read_games, read_games_report, site_category
 from chesscoach.profile import build_puzzles
@@ -129,7 +131,7 @@ def test_first_capture_is_not_the_story_when_the_line_wins_far_more(engine):
     fen = "2b1r1k1/2pn1p1p/2pp1q2/p7/4P1PQ/P1N5/1PP1BP2/2KR3R b - - 0 17"
     e = first_error(run(engine, fen, "17... Qd4 18. Qxh7+ Kf8 19. Rxd4", chess.BLACK))
     assert "wins the pawn" not in e["explanation"]
-    assert re.search(r"queen on d4|wins (8|9|10) points", e["explanation"]), e["explanation"]
+    assert re.search(r"queen on d4|wins (8|9|10) points|wins material: .*Rxd4", e["explanation"]), e["explanation"]
     assert e["theme"] in ("hung_piece_moved", "allowed_tactic")
     assert e["material_played"] <= -8
 
@@ -230,6 +232,54 @@ def test_threat_positions(engine):
     assert t["mate"] and t["accept"] == ["h5f7"] and t["outcome"] == "missed"
     assert not any(x["ply"] == 4 for x in a["threats"])  # 2.Qh5 only attacks a pawn
     assert a["v"] == 4
+
+
+def test_threat_drill_has_one_answer_and_it_is_the_engines(engine):
+    """From a review of the app. 18...f5 attacks the knight on e4 with a pawn and a knight. ...fxe4 wins it;
+    ...Nxe4 unguards d8 and the bishop on h4 takes the queen. The drill accepted both and said both win."""
+    fen = "1r1qr1k1/ppp2pp1/3bb2p/1Q2p1n1/4N2B/8/PPB2PPP/2KR3R b - - 9 18"
+    a = run(engine, fen, "18... f5 19. Nc5 Bxa2", chess.WHITE)
+    t = next(x for x in a["threats"] if x["ply"] == 2)
+    assert t["accept"] == ["f5e4"] and t["threat_san"] == "fxe4"
+    assert t["text"].startswith("fxe4 ") and "the knight on e4" in t["text"] and "Nxe4" not in t["text"]
+    (d,) = [p for p in build_puzzles([a]) if p["kind"] == "threat" and p["id"].endswith("-t2")]
+    assert d["solutions"] == ["f5e4"]
+    assert d["prompt"] == "Your opponent just played 18...f5. What is the threat? Play the move they want to make next."
+
+
+def test_no_threat_drill_says_wins_when_the_engines_line_wins_nothing(engine):
+    """Caro-Kann, after 5.Ng3: by the count on f5 alone "Nxf5 wins the bishop", but 6.Nxf5 Qa5+ wins the
+    knight back. Either no drill is made of it, or it says what is taken and no more."""
+    (pg,) = read_games("1. e4 c6 2. d4 d5 3. Nc3 dxe4 4. Nxe4 Bf5 5. Ng3 Bg6 6. h4 h6 *")
+    a = analyse_game(pg, chess.BLACK, engine, DEPTH)
+    for t in a["threats"]:
+        if t["ply"] == 10:
+            assert t["text"] == "Nxf5 takes the bishop on f5", t["text"]
+
+
+def test_a_threat_left_on_by_an_inaccuracy_is_not_called_fine(engine):
+    """From a review of the app: 32...f6 attacks the knight, 33.Bxe6 leaves it there and is graded an
+    inaccuracy in the same record, and the drill said the move "was fine: you had something stronger"."""
+    fen = "1k1r1r2/1bq2p2/pp2p1p1/4N2p/P1BP3P/4Q1R1/2P2PP1/1R4K1 b - - 0 32"
+    a = run(engine, fen, "32... f6 33. Bxe6 fxe5", chess.WHITE)
+    t = next(x for x in a["threats"] if x["ply"] == 2)
+    klass = a["plies"][1]["class"]
+    assert t["accept"] == ["f6e5"]
+    assert t["outcome"] == {"inaccuracy": "allowed_slip", None: "allowed_ok"}.get(klass, "missed"), (klass, t["outcome"])
+    assert t["handled"] is (t["outcome"] != "missed")
+    # The sentence for each outcome, whatever the engine made of the move this time.
+    said = {}
+    for outcome in ("dealt", "dealt_but_error", "allowed_ok", "allowed_slip", "missed"):
+        t["outcome"], t["best_san"] = outcome, "Nxg6"
+        (d,) = [p for p in build_puzzles([a]) if p["kind"] == "threat" and p["id"].endswith("-t2")]
+        said[outcome] = d["explanation"].split("In the game you played 33.Bxe6")[1]
+    assert said == {
+        "dealt": ", which dealt with it.",
+        "dealt_but_error": ", which stopped the threat but was a mistake for another reason; Nxg6 was better.",
+        "allowed_ok": ", which was fine: you had something stronger than defending.",
+        "allowed_slip": ", which left the threat on the board and gave up a little; Nxg6 was better.",
+        "missed": ", which did not deal with it. The engine's answer was Nxg6.",
+    }
 
 
 def test_no_threat_drill_when_the_engine_has_something_stronger(engine):
@@ -397,11 +447,28 @@ def _count_on_line(fen, first_uci, san_line, pov):
     return balance(b, pov) - start
 
 
+def direction_claims(error, pov):
+    """Every "wins material" / "loses material" without a number that stands next to a line: the side it
+    names (+1 the player, -1 the opponent) and what the line shows for the player when it is counted."""
+    text = error["explanation"].split(" You also had ")[0]
+    out = []
+    for pattern, first, sign in (
+        (r"(?:that|which) wins material: (.+)\.$", True, -1),
+        (r" loses material: (?!after )(.+)\.$", True, -1),
+        (r"simply wins material: .*\((.+)\)\.$", False, 1),
+        (r" winning material: (.+)\.$", False, 1),
+    ):
+        m = re.search(pattern, text)
+        if m:
+            out.append((sign, _count_on_line(error["fen"], error["played_uci"] if first else None, m.group(1), pov)))
+    return out
+
+
 def counted_claims(error, pov):
     """Every "N points" in an explanation that stands next to a line, with the count that line really shows."""
     text = error["explanation"].split(" You also had ")[0]
     out = []
-    m = re.search(r"loses material: after (.+) you come out " + NUMBER + r" worse off\.$", text)
+    m = re.search(r"after (.+) you come out " + NUMBER + r" worse off\.$", text)
     if m:
         out.append((-_points_said(m.group(2)), _count_on_line(error["fen"], error["played_uci"], m.group(1), pov)))
     m = re.search(r"(?:that|which) wins " + NUMBER + r": (.+)\.$", text)
@@ -427,6 +494,9 @@ def test_a_number_of_points_can_be_counted_on_the_line_printed_next_to_it(engine
                 for said, counted in counted_claims(e, color):
                     assert said == counted, f"{e['label']}: {e['explanation']} (the line shows {counted})"
                     checked += 1
+                # Without a number, the printed line must still end with the side it names ahead.
+                for sign, counted in direction_claims(e, color):
+                    assert counted * sign > 0, f"{e['label']}: {e['explanation']} (the line shows {counted})"
     assert checked >= 5, f"only {checked} explanations with a number were found to check"
     # The desperado from the same review, on its own.
     fen = "r2q1rk1/p1p1ppbp/1p4p1/2n1P3/2B1QB2/2P2P2/PP4PP/R3K1NR w KQ - 1 15"
@@ -435,3 +505,58 @@ def test_a_number_of_points_can_be_counted_on_the_line_printed_next_to_it(engine
     # While a pawn is still hanging at the end of the line there is no honest number, and none is given.
     assert all(said == counted for said, counted in counted_claims(e, chess.WHITE)), e["explanation"]
     assert ("points of material" in e["explanation"]) == bool(counted_claims(e, chess.WHITE))
+
+
+def test_one_explanation_for_one_engine_answer_in_both_twins():
+    """tests/fixtures/describe_cases.json: what the engine said about a move, and the explanation both twins
+    must make of it, word for word (tests/js/test_core.js reads the same file)."""
+    root = Path(__file__).resolve().parent.parent
+    cases = json.loads((root / "tests" / "fixtures" / "describe_cases.json").read_text())
+    assert len(cases) >= 19
+    told = {}
+    for c in cases:
+        before = chess.Board(c["fen"])
+        played = chess.Move.from_uci(c["played"])
+        after = before.copy()
+        after.push(played)
+        ev = lambda e: Eval(cp=e["cp"], mate=e["mate"], pv=[chess.Move.from_uci(u) for u in e["pv"]])  # noqa: E731
+        threat = chess.Move.from_uci(c["threat"]) if c["threat"] else None
+        got = _describe(before, after, played, ev(c["best"]), ev(c["after"]), threat, c["threat_real"], c["opp_erred"], c["held"])
+        assert got == c["expect"], c["name"]
+        told[c["name"]] = got
+    # The ones a review of the app found, by hand.
+    e = told["the check is not a skewer: the queen is taken by a pawn"]
+    assert e["motif"] is None and e["explanation"] == "18.Qf5 allows 18...Rd1+, which wins 9 points of material: 18...Rd1+ 19. Ke2 gxf5."
+    e = told["the rook that pins is taken at once: a tactic, not a pin"]
+    assert e["motif"] is None and e["explanation"] == "17...Rxe1 was a tactic winning a pawn: 17...Rxe1 18. Qxe1 cxd5."
+    e = told["the queen is taken and a queen is taken back: told by the line"]
+    assert e["explanation"] == (
+        "10.Qd5 puts your queen on d5, where it can be taken: after 10...Nxd5 11. Bxe7 Nxe7 you come out 3 points of material worse off."
+    )
+    e = told["a line that never calms down is printed to where the count stands (the queens come off later)"]
+    assert e["theme"] == "missed_free_piece"
+    assert e["explanation"] == "33.Nxg6 simply wins material: the pawn on g6 was not properly defended (33. Nxg6 Rg8 34. Bxe6 Rde8)."
+    e = told["nothing is lost on the printed line: no claim about material"]
+    assert e["theme"] == "allowed_tactic" and "material" not in e["explanation"]
+    assert e["explanation"].startswith("11...Rb8 allows 12.Bf4, which is the problem: ") and e["explanation"].endswith(" 11...Qd5 was stronger.")
+    e = told["a win the engine's line stops short of showing is not claimed"]
+    assert e["theme"] == "missed_tactic" and e["motif"] is None and e["explanation"].startswith("1...Nf3+ was stronger. Engine line: 1...Nf3+ 2. Kf1.")
+    assert told["a fork that the line cashes in is named"]["motif"] == "fork"
+
+
+def test_numbers_are_rounded_the_way_the_app_rounds_them():
+    # A quarter of a pawn is +0.3 in the app (a tie goes away from zero); Python's own formatting said +0.2.
+    assert [fixed1(cp) for cp in (25, -25, 75, 15, 0, -4, 1234, -1000)] == ["+0.3", "-0.3", "+0.8", "+0.1", "+0.0", "-0.0", "+12.3", "-10.0"]
+    # 12.25 is 12.3 in the app (a half goes up); Python's round gives 12.2.
+    assert [round1(x) for x in (12.25, 0.05, 7.0, -0.25, 3.14)] == [12.3, 0.1, 7.0, -0.2, 3.1]
+
+
+def test_the_stored_game_has_what_the_app_stores(engine):
+    pgn = '[Event "x"]\n[White "Me"]\n[Black "Opp"]\n[Date "2026.12.01"]\n[Result "*"]\n\n1. e4 e5 2. Nf3 Nc6 *\n'
+    (pg,) = read_games(pgn)
+    a = analyse_game(pg, chess.WHITE, engine, 8)
+    assert a["pgn"] == pg.pgn and "1. e4 e5 2. Nf3 Nc6" in a["pgn"]
+    # The en passant square is written after every double step, as the app writes it.
+    assert a["plies"][0]["fen"] == "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1"
+    assert a["plies"][2]["fen"].split()[3] == "-"
+

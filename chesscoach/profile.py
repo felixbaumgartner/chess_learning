@@ -385,12 +385,15 @@ def build_puzzles(games: list[dict]) -> list[dict]:
 
         ranked = sorted((t for t in g.get("threats", []) if clean(t)), key=lambda t: (-(100 if t["mate"] else t["wins"]), t["handled"]))
         for t in ranked[:6]:
+            # Word for word what the app says (gamePuzzles in docs/app/core.js).
+            better = f"; {t['best_san']} was better." if t.get("best_san") else "."
             tail = {
                 "dealt": ", which dealt with it.",
-                "dealt_but_error": ", which stopped the threat but was a mistake for another reason.",
+                "dealt_but_error": ", which stopped the threat but was a mistake for another reason" + better,
                 "allowed_ok": ", which was fine: you had something stronger than defending.",
-                "missed": ", which did not deal with it.",
-            }[t["outcome"]]
+                "allowed_slip": ", which left the threat on the board and gave up a little" + better,
+                "missed": ", which did not deal with it." + (f" The engine's answer was {t['best_san']}." if t.get("best_san") else ""),
+            }.get(t["outcome"], ".")
             out.append(
                 {
                     "id": f"{g['id']}-t{t['ply']}",
@@ -406,7 +409,7 @@ def build_puzzles(games: list[dict]) -> list[dict]:
                     "best_san": t["threat_san"],
                     "theme": "threat",
                     "theme_label": "Spot the threat",
-                    "prompt": f"Your opponent just played {t['last_label']}. What is the threat?",
+                    "prompt": f"Your opponent just played {t['last_label']}. What is the threat? Play the move they want to make next.",
                     "explanation": f"{t['text']}. In the game you played {t['played_label']}{tail}",
                     # The app files a threat the player dealt with under "Spot the threat", not under their mistakes.
                     "handled": t["handled"],

@@ -140,8 +140,12 @@
     push(ch, m);
     var replies = legal(ch).filter(function (x) { return x.to === m.to && isCapture(x); });
     if (replies.length) {
-      var lva = replies.reduce(function (a, b) { return VAL[b.piece] < VAL[a.piece] ? b : a; });
-      gain -= Math.max(0, see(ch, lva));
+      // The cheapest man takes back. Where two of the same value can (two knights, a pawn promoting to one piece
+      // or another), which of them goes is the capturer's choice: one may be holding something else together.
+      // The better of them counts, so the answer does not hang on the order of a move list.
+      var low = Math.min.apply(null, replies.map(function (x) { return VAL[x.piece]; })), back = -Infinity;
+      replies.forEach(function (x) { if (VAL[x.piece] === low) back = Math.max(back, see(ch, x)); });
+      gain -= Math.max(0, back);
     }
     ch.undo();
     return gain;
@@ -161,13 +165,16 @@
   function hangingPieces(ch, color) {
     var b = ch;
     if (ch.turn() === color) { b = passTurn(ch); if (!b) return []; }
-    var out = {};
+    var out = {}, by = {};
     legal(b).forEach(function (m) {
       if (!isCapture(m) || m.flags.indexOf("e") >= 0) return;
-      var s = see(b, m);
-      if (s > 0 && (!out[m.to] || s > out[m.to].wins)) out[m.to] = { square: m.to, piece: NAME[m.captured], taken_by: m.san, wins: s };
+      var s = see(b, m), cur = out[m.to], u = uciOf(m);
+      if (s <= 0) return;
+      // Of two captures that win the same, the one whose name sorts first is given; equal pieces are listed by
+      // square. The list is then the same wherever it is made.
+      if (!cur || s > cur.wins || (s === cur.wins && u < by[m.to])) { by[m.to] = u; out[m.to] = { square: m.to, piece: NAME[m.captured], taken_by: m.san, wins: s }; }
     });
-    return Object.keys(out).map(function (k) { return out[k]; }).sort(function (a, b2) { return b2.wins - a.wins; });
+    return Object.keys(out).map(function (k) { return out[k]; }).sort(function (a, b2) { return b2.wins - a.wins || (a.square < b2.square ? -1 : a.square > b2.square ? 1 : 0); });
   }
   /* Nothing forcing is going on: no check, no capture, promotion or check coming next in the line, no profitable
    * capture on either side. (A check that comes next belongs to the play before it: Bxf7+ Rxf7, Qd4 Nd3+ and the
@@ -203,6 +210,31 @@
     return { mat: balance(ch, pov) - start + (ch.turn() === pov ? pending : -pending), plies: played, quiet: false };
   }
   function lineMaterial(fen, ucis, pov, maxPlies) { return settle(fen, ucis, pov, maxPlies).mat; }
+  /* The places in a line where a count of material can stop, each with the count for `pov` there. A count can
+   * stop after a move that is followed by neither a capture, a promotion nor a check: stopped anywhere else it
+   * shows a number nobody ends up with (the middle of an exchange, a piece about to be won back with a check).
+   * Where the line itself ends, it can stop only if nobody is in check and neither side has a capture that pays.
+   * Returns [moves played, count] pairs, shortest first. */
+  function closedCounts(fen, ucis, pov, maxPlies) {
+    var ch = board(fen), start = balance(ch, pov), out = [];
+    for (var i = 0; i < Math.min(ucis.length, maxPlies || 8); i++) {
+      var m = findMove(ch, ucis[i]);
+      if (!m) break;
+      push(ch, m);
+      var nm = i + 1 < ucis.length ? findMove(ch, ucis[i + 1]) : null;
+      var closed = nm ? !(isCapture(nm) || nm.promotion || /[+#]$/.test(nm.san)) : isQuiet(ch, null);
+      if (closed) out.push([i + 1, balance(ch, pov) - start]);
+    }
+    return out;
+  }
+  /* How much of a line that never calms down can be printed next to "wins material" (0: none of it): the longest
+   * start of it, up to maxPlies moves, at which a count can stop (closedCounts) and shows `pov` ahead (sign 1) or
+   * behind (sign -1). */
+  function countablePrefix(fen, ucis, pov, sign, maxPlies) {
+    var best = 0;
+    closedCounts(fen, ucis, pov, maxPlies).forEach(function (c) { if (c[1] * sign > 0) best = c[0]; });
+    return best;
+  }
   function sanList(fen, ucis, maxPlies) {
     var ch = board(fen), out = [];
     for (var i = 0; i < Math.min(ucis.length, maxPlies || 8); i++) {
@@ -234,13 +266,49 @@
     if (VAL[p.type] > VAL[attackerType]) return true;
     return p.type !== "p" && attackers(g, p.color, sq).length === 0;
   }
-  /* Name the tactical idea behind a move, conservatively. `fen` is the position before it. */
+  /* A pin or skewer made by the slider standing on `to`: its name, the man in front and the man behind. */
+  function lineMotif(g, to, type, mover) {
+    var opp = mover === "w" ? "b" : "w", dirs = sliderDirs(type);
+    for (var i = 0; i < dirs.length; i++) {
+      // Walked in the order the Python twin walks them: its ranks count upwards, the rows of this grid downwards.
+      var df = dirs[i][0], dr = -dirs[i][1], hits = [], f = (to % 8) + df, r = Math.floor(to / 8) + dr;
+      while (f >= 0 && f < 8 && r >= 0 && r < 8 && hits.length < 2) { if (g[r * 8 + f]) hits.push(r * 8 + f); f += df; r += dr; }
+      if (hits.length < 2) continue;
+      var p1 = g[hits[0]], p2 = g[hits[1]];
+      if (p1.color === mover || p2.color === mover) continue;
+      var v1 = VAL[p1.type], v2 = VAL[p2.type], name = null;
+      if (p2.type === "k" && p1.type !== "p") name = "pin";
+      else if (p1.type === "k" && v2 >= 3) name = "skewer";
+      else if (v1 > v2 && v2 >= 3 && v1 > VAL[type]) name = "skewer";
+      else if (v2 > v1 && v1 >= 3 && v2 > VAL[type] && attackers(g, opp, hits[1]).length === 0) name = "pin";
+      if (name) return { motif: name, front: hits[0], behind: hits[1] };
+    }
+    return null;
+  }
+  /* [slider, target] for every friendly slider that hits a real target through the square just left. */
+  function discoveries(g, from, to, mover) {
+    var out = [];
+    for (var i = 0; i < 64; i++) {
+      var s = g[i];
+      if (!s || s.color !== mover || i === to || "brq".indexOf(s.type) < 0) continue;
+      var at = attacksFrom(g, i);
+      for (var j = 0; j < at.length; j++) {
+        var tp = g[at[j]];
+        if (!tp || tp.color === mover) continue;
+        if (between(i, at[j]).indexOf(from) >= 0 && isTarget(g, s.type, at[j])) out.push([i, at[j]]);
+      }
+    }
+    return out;
+  }
+  function forkTargets(g, to, type, mover) { return attacksFrom(g, to).filter(function (t) { return g[t] && g[t].color !== mover && isTarget(g, type, t); }); }
+  /* Name the tactical idea behind a move, conservatively. `fen` is the position before it. This is the shape of
+   * the move alone; whether a line cashes it in is motifPays. */
   function detectMotif(fen, uci) {
     var ch = board(fen), m = findMove(ch, uci);
     if (!m) return null;
     var mover = m.color, opp = mover === "w" ? "b" : "w", type = m.promotion || m.piece;
     push(ch, m);
-    var g = grid(ch), to = sqIdx(m.to), from = sqIdx(m.from), i, j;
+    var g = grid(ch), to = sqIdx(m.to), from = sqIdx(m.from), i;
     if (ch.in_checkmate()) {
       var kingSq = -1;
       for (i = 0; i < 64; i++) if (g[i] && g[i].type === "k" && g[i].color === opp) kingSq = i;
@@ -248,32 +316,63 @@
       if (kingSq >= 0 && Math.floor(kingSq / 8) === backRank && (type === "r" || type === "q") && Math.floor(to / 8) === backRank) return "back_rank_mate";
       return "checkmate";
     }
-    for (i = 0; i < 64; i++) {
-      var s = g[i];
-      if (!s || s.color !== mover || i === to || "brq".indexOf(s.type) < 0) continue;
-      var at = attacksFrom(g, i);
-      for (j = 0; j < at.length; j++) {
-        var tp = g[at[j]];
-        if (!tp || tp.color === mover) continue;
-        if (between(i, at[j]).indexOf(from) >= 0 && isTarget(g, s.type, at[j])) return tp.type === "k" ? "discovered_check" : "discovered_attack";
+    var found = discoveries(g, from, to, mover);
+    if (found.length) return found.some(function (d) { return g[d[1]].type === "k"; }) ? "discovered_check" : "discovered_attack";
+    if (forkTargets(g, to, type, mover).length >= 2) return "fork";
+    var line = lineMotif(g, to, type, mover);
+    return line ? line.motif : null;
+  }
+  /* Is the idea named for the first move of a line what the line then cashes in? A name is only worth giving
+   * when the moves next to it show it. Fork: the forking piece is not simply taken, and it is the piece that
+   * takes one of the men it attacked. Skewer: the same piece takes the man in front or the one behind. Pin: the
+   * pinned man is taken where it stands (by anything), or the pinning piece takes the man behind it. Discovered
+   * attack: the uncovered piece takes what it was opened onto, or the piece that stepped aside takes one of the
+   * men it went for. Discovered check: the piece that stepped aside takes something, with that move or later.
+   * Whatever else the line wins is not this idea. (The same rule as the tactics pack's, tools/mine_pack.py.) A
+   * mate is its own proof. */
+  function motifPays(fen, ucis, motif) {
+    if (["fork", "pin", "skewer", "discovered_attack", "discovered_check"].indexOf(motif) < 0) return true;
+    var ch = board(fen), m1 = ch && ucis.length ? findMove(ch, ucis[0]) : null;
+    if (!m1) return false;
+    var solver = m1.color, type = m1.promotion || m1.piece, firstTakes = isCapture(m1);
+    push(ch, m1);
+    // takers: square of a piece -> the squares it has to capture on (null: anything it takes counts).
+    var g = grid(ch), here = sqIdx(m1.to), takers = {}, anyone = {}, k;
+    function setOf(list) { var o = {}; list.forEach(function (x) { o[x] = true; }); return o; }
+    if (motif === "fork") takers[here] = setOf(forkTargets(g, here, type, solver));
+    else if (motif === "pin" || motif === "skewer") {
+      var lm = lineMotif(g, here, type, solver);
+      if (!lm || lm.motif !== motif) return false;
+      if (motif === "pin") { anyone[lm.front] = true; takers[here] = setOf([lm.behind]); }
+      else takers[here] = setOf([lm.front, lm.behind]);
+    } else if (motif === "discovered_check") {
+      if (firstTakes) return true;
+      takers[here] = null;
+    } else {
+      discoveries(g, sqIdx(m1.from), here, solver).forEach(function (d) { (takers[d[0]] = takers[d[0]] || {})[d[1]] = true; });
+      takers[here] = setOf(forkTargets(g, here, type, solver));
+    }
+    for (var i = 1; i < ucis.length; i++) {
+      var mv = findMove(ch, ucis[i]);
+      if (!mv) return false;
+      var from = sqIdx(mv.from), to = sqIdx(mv.to);
+      if (mv.color !== solver) {
+        var taken = mv.flags.indexOf("e") >= 0 ? sqIdx(mv.to.charAt(0) + mv.from.charAt(1)) : to;
+        if (taken === here && (motif === "fork" || motif === "pin" || motif === "skewer")) return false; // the piece is simply taken
+        delete takers[taken];
+        for (k in takers) if (takers[k]) delete takers[k][from];
+        delete anyone[from];
+      } else {
+        if (isCapture(mv)) {
+          if (anyone[to]) return true;
+          if (from in takers && (takers[from] === null || takers[from][to])) return true;
+        }
+        delete takers[from]; // it went somewhere else: whatever is won, it is not this idea
       }
+      if (!Object.keys(takers).length && !Object.keys(anyone).length) return false;
+      push(ch, mv);
     }
-    var targets = attacksFrom(g, to).filter(function (t) { return g[t] && g[t].color !== mover && isTarget(g, type, t); });
-    if (targets.length >= 2) return "fork";
-    var dirs = sliderDirs(type);
-    for (i = 0; i < dirs.length; i++) {
-      var hits = [], f = (to % 8) + dirs[i][0], r = Math.floor(to / 8) + dirs[i][1];
-      while (f >= 0 && f < 8 && r >= 0 && r < 8 && hits.length < 2) { if (g[r * 8 + f]) hits.push(r * 8 + f); f += dirs[i][0]; r += dirs[i][1]; }
-      if (hits.length < 2) continue;
-      var p1 = g[hits[0]], p2 = g[hits[1]];
-      if (p1.color === mover || p2.color === mover) continue;
-      var v1 = VAL[p1.type], v2 = VAL[p2.type];
-      if (p2.type === "k" && p1.type !== "p") return "pin";
-      if (p1.type === "k" && v2 >= 3) return "skewer";
-      if (v1 > v2 && v2 >= 3 && v1 > VAL[type]) return "skewer";
-      if (v2 > v1 && v1 >= 3 && v2 > VAL[type] && attackers(g, opp, hits[1]).length === 0) return "pin";
-    }
-    return null;
+    return false;
   }
   function majorsAndMinors(ch) { return grid(ch).filter(function (p) { return p && "nbrq".indexOf(p.type) >= 0; }).length; }
   function phaseOf(ch) {
@@ -618,10 +717,15 @@
     var replyL = reply ? moveLabel(fenAfter, reply.san) : null;
     // A number of points is only given where the reader can count it: next to a line that is printed up to the
     // quiet position the count was taken in, and as that count, not as a difference to another line.
-    var refShown = sp.quiet ? variationSan(fenAfter, pvAfter, Math.max(1, sp.plies - 1)) : refutation;
-    var bestShown = sb.quiet ? variationSan(fenBefore, pvBest, sb.plies) : bestLine;
+    // A line that never calms down gets no number, and "wins material" only next to a print the reader can check
+    // it on: the line is cut where the count stands in that direction and nothing is about to be taken. Where no
+    // such place exists the sentence makes no claim about material at all.
+    var refN = sp.quiet ? Math.max(1, sp.plies - 1) : Math.max(0, countablePrefix(fenBefore, [playedUci].concat(pvAfter), me, -1, 9) - 1);
+    var bestN = sb.quiet ? sb.plies : countablePrefix(fenBefore, pvBest, me, 1);
+    var refShown = refN ? variationSan(fenAfter, pvAfter, refN) : refutation;
+    var bestShown = bestN ? variationSan(fenBefore, pvBest, bestN) : bestLine;
     var lostPts = sp.quiet && matPlayed < 0 ? points(matPlayed) : "material", wonPts = sb.quiet && matBest > 0 ? points(matBest) : "material";
-    var theme = "positional", motif = null, text = "", flags = [], victimSq = null;
+    var theme = "positional", motif = null, text = "", flags = [], victimSq = null, saidLess = false;
 
     var hadMate = mateForMe != null && mateForMe > 0 && mateForMe <= 5;
     var allowsMate = mateVsMe != null && mateVsMe < 0 && !(mateForMe != null && mateForMe < 0);
@@ -654,20 +758,30 @@
       // An en passant capture takes the pawn beside the square it lands on: the pawn that has just moved.
       var ep = reply.flags.indexOf("e") >= 0, takenOn = ep ? reply.to.charAt(0) + reply.from.charAt(1) : reply.to;
       var takesMoved = isCapture(reply) && takenOn === played.to;
-      // The first capture is the story only while it is most of what is lost. Where the line goes on to win a
-      // piece or more beyond it (a pawn taken with check, then the queen), naming the pawn would hide the point:
-      // then the whole line is printed with its count.
-      var more = loss >= replySee + 3 && !(takesMoved && isCapture(played));
+      // The first capture is the story while it is more than half of what is lost. Where the line goes on to win
+      // a piece or more beyond it and that is the larger part (a pawn taken with check, then the queen), naming
+      // the pawn would hide the point: then the whole line is printed with its count. A queen taken and a knight
+      // picked up later is still the story of the queen.
+      var more = loss >= replySee + 3 && loss >= 2 * replySee && !(takesMoved && isCapture(played));
+      // Said without a claim about material, where the printed line cannot carry one.
+      var plain = playedL + " allows " + replyL + ", which is the problem: " + refutation + ".";
       if (isCapture(reply) && replySee >= 1 && !more) {
         var victimType = reply.captured, victim = NAME[victimType];
         victimSq = takenOn;
+        // The exchange on one square cannot see a recapture somewhere else (the queen is taken, and a queen is
+        // taken back). Where the engine's line has settled on less than that exchange promises, the line is
+        // what is told.
+        var byLine = sp.quiet && loss < Math.min(replySee, VAL[victimType]);
+        var outcome = "after " + refShown + " you come out " + lostPts + " worse off";
         if (takesMoved) {
           if (isCapture(played)) {
             theme = "bad_capture";
-            text = lostPts !== "material" ? playedL + " loses material: after " + refShown + " you come out " + lostPts + " worse off." : playedL + " loses material: " + refutation + ".";
+            if (lostPts !== "material") text = playedL + " loses material: " + outcome + ".";
+            else if (refN) text = playedL + " loses material: " + refShown + ".";
+            else { saidLess = true; text = plain; }
           } else {
             theme = "hung_piece_moved";
-            text = playedL + " puts your " + victim + " on " + victimSq + ", where it can be taken" + (ep ? " en passant" : "") + ": " + replyL + " " + won(replySee, victimType, victimSq) + ".";
+            text = playedL + " puts your " + victim + " on " + victimSq + ", where it can be taken" + (ep ? " en passant" : "") + ": " + (byLine ? outcome + "." : replyL + " " + won(replySee, victimType, victimSq) + ".");
           }
         } else {
           var existed = threatIgnored, nb = passTurn(before);
@@ -678,30 +792,41 @@
           }
           if (existed) {
             theme = "hung_piece_ignored"; threatIgnored = true;
-            text = "Your " + victim + " on " + victimSq + " was already under attack. " + playedL + " does not deal with it, and " + replyL + " " + won(replySee, victimType, victimSq) + ".";
+            text = "Your " + victim + " on " + victimSq + " was already under attack. " + playedL + " does not deal with it" + (byLine ? ": " + outcome + "." : ", and " + replyL + " " + won(replySee, victimType, victimSq) + ".");
           } else {
             theme = "hung_piece_unguarded";
-            text = playedL + " leaves your " + victim + " on " + victimSq + " without enough protection: " + replyL + " " + won(replySee, victimType, victimSq) + ".";
+            text = playedL + " leaves your " + victim + " on " + victimSq + " without enough protection: " + (byLine ? outcome + "." : replyL + " " + won(replySee, victimType, victimSq) + ".");
           }
         }
       } else {
         theme = "allowed_tactic";
-        motif = detectMotif(fenAfter, uciOf(reply));
-        text = playedL + " allows " + replyL + ", " + (MOTIF_LABELS[motif] ? "a " + MOTIF_LABELS[motif] + " that" : "which") + " wins " + lostPts + ": " + refShown + ".";
+        if (refN) {
+          // A fork, pin or skewer is named when the printed moves cash it in; otherwise it is "which wins".
+          motif = detectMotif(fenAfter, uciOf(reply));
+          if (!motifPays(fenAfter, pvAfter.slice(0, refN), motif)) motif = null;
+          text = playedL + " allows " + replyL + ", " + (MOTIF_LABELS[motif] ? "a " + MOTIF_LABELS[motif] + " that" : "which") + " wins " + lostPts + ": " + refShown + ".";
+        } else { saidLess = true; text = plain; }
       }
       if (hadMate) { flags.push("missed_mate"); text += mateAlso; }
       else if (couldWin && matBest >= 2) { flags.push("missed_win"); text += " You also had " + bestL + ", which wins " + wonPts + "."; }
-    } else if (couldWin && best) {
+      else if (saidLess && best) text += " " + bestL + " was stronger.";
+    } else if (couldWin && best && bestN) {
       if (isCapture(best) && see(before, best) >= 1) {
         theme = "missed_free_piece"; victimSq = best.to;
         text = bestL + " simply wins material: the " + NAME[best.captured] + " on " + victimSq + " was not properly defended (" + bestShown + ").";
       } else {
         theme = "missed_tactic";
         motif = detectMotif(fenBefore, uciOf(best));
+        if (!motifPays(fenBefore, pvBest.slice(0, bestN), motif)) motif = null;
         text = bestL + " was " + (MOTIF_LABELS[motif] ? "a " + MOTIF_LABELS[motif] : "a tactic") + " winning " + wonPts + ": " + bestShown + ".";
       }
     } else {
-      theme = oppErred && heldStatusQuo ? "missed_opportunity" : "positional";
+      // Also a win of material the engine's line never shows on the board within the moves printed: the kind of
+      // error stays what it was, and the sentence claims nothing it cannot show.
+      if (couldWin && best) {
+        theme = isCapture(best) && see(before, best) >= 1 ? "missed_free_piece" : "missed_tactic";
+        if (theme === "missed_free_piece") victimSq = best.to;
+      } else theme = oppErred && heldStatusQuo ? "missed_opportunity" : "positional";
       text = bestL + " was stronger. Engine line: " + bestLine + ".";
       if (replyL) text += " After " + playedL + " the reply " + replyL + " is the problem (" + refutation + ").";
     }
@@ -733,6 +858,7 @@
       out.push({ uci: uciOf(m), san: m.san, mate: mate, wins: gain, victim: m.captured || null, piece: m.piece, square: m.to });
     });
     if (!out.length) return out;
+    out.sort(function (a, b) { return a.uci < b.uci ? -1 : a.uci > b.uci ? 1 : 0; });
     var mates = out.filter(function (t) { return t.mate; });
     if (mates.length) return mates;
     var top = Math.max.apply(null, out.map(function (t) { return t.wins; }));
@@ -767,6 +893,10 @@
   }
   function threatText(t) {
     if (t.mate) return t.san + " is checkmate";
+    // "Wins" is said when the engine's own line bears it out (see the threat block of analyseGame). Where the line
+    // settles on less, what it keeps is said; where it does not get far enough to tell, only what is taken.
+    if (t.say === "ahead") return t.san + " takes the " + NAME[t.victim] + " on " + t.square + " and comes out " + points(t.wins) + " ahead";
+    if (t.say === "takes") return t.san + " takes the " + NAME[t.victim] + " on " + t.square;
     if (t.wins >= VAL[t.victim]) return t.san + " wins the " + NAME[t.victim] + " on " + t.square;
     if (t.wins === VAL[t.victim] - VAL[t.piece]) return t.san + " wins the " + NAME[t.victim] + " on " + t.square + " for a " + NAME[t.piece];
     return t.san + " wins " + points(t.wins) + " on " + t.square;
@@ -900,17 +1030,35 @@
         var thr = findThreats(fenB, fens[i - 1]);
         if (thr.length) {
           var passed = passTurn(before), passEv = (await evaluate(passed.fen(), Math.max(8, depth - 4), 1))[0], free = passEv.pv[0] || null;
-          // The drill takes the captures and mates found on the board as "the threat". That only holds when the
-          // engine, given a free move, would play one of them: when it has something stronger in mind, the
-          // player who names that would be told it is not the threat.
-          if (winFor(bestEv, mover) - winFor(passEv, mover) >= 8 && thr.some(function (t) { return t.uci === free; })) {
+          // "The threat" is the one move the engine would play if the player did nothing, and only when it is
+          // among the captures and mates found on the board. Another capture that looks the same by the count on
+          // one square (two men can take the knight) is not stored as an answer: one of them may lose the queen,
+          // and nothing has searched it.
+          var hit = thr.filter(function (t) { return t.uci === free; })[0] || null;
+          if (hit && !hit.mate) {
+            // The count on one square says what the capture wins; the engine's own line has to bear it out (the
+            // bishop is taken, and a check wins the knight back). Where the line settles on less, that is what
+            // is said, and under two points it is no threat worth a drill. Where the line never settles, "wins"
+            // is kept only if the last place a count can stop, the reply included, shows at least as much;
+            // otherwise the drill says what is taken, no more.
+            var them = mover === "w" ? "b" : "w", kept = settle(passed.fen(), passEv.pv, them), say = null, wins = hit.wins;
+            if (kept.quiet && kept.plies >= 2) { if (kept.mat < hit.wins) { say = kept.mat >= 2 ? "ahead" : "drop"; wins = kept.mat; } }
+            else {
+              var stops = closedCounts(passed.fen(), passEv.pv, them, 10), lastStop = stops[stops.length - 1];
+              if (!lastStop || lastStop[0] < 2 || lastStop[1] < hit.wins) say = "takes";
+            }
+            hit = say === "drop" ? null : { uci: hit.uci, san: hit.san, mate: false, wins: wins, victim: hit.victim, piece: hit.piece, square: hit.square, say: say };
+          }
+          if (hit && winFor(bestEv, mover) - winFor(passEv, mover) >= 8) {
+            // dealt: threat gone and the move was fine; dealt_but_error: gone, but the move lost ground anyway;
+            // allowed_ok: still there, yet the move was fine (something stronger); allowed_slip: still there and
+            // the move gave up a little (an inaccuracy); missed: still there and it cost.
+            var remains = threatRemains(fenA, hit);
+            var outcome = remains ? (MAJOR[klass] ? "missed" : klass === "inaccuracy" ? "allowed_slip" : "allowed_ok") : (MAJOR[klass] ? "dealt_but_error" : "dealt");
             threats.push({ ply: i + 1, fen: fenB, last_move: pg.ucis[i - 1], last_san: pg.sans[i - 1], last_label: moveLabel(fens[i - 1], pg.sans[i - 1]),
-              accept: thr.map(function (t) { return t.uci; }), threat_san: thr[0].san, mate: thr[0].mate, wins: thr[0].wins,
-              text: thr.map(threatText).join("; "), played_san: san, played_label: ply.label, best_san: ply.best_san,
-              // dealt: threat gone and the move was fine; dealt_but_error: gone, but the move lost ground anyway;
-              // allowed_ok: still there, yet the move was fine (something stronger); missed: still there and it cost.
-              outcome: thr.some(function (t) { return threatRemains(fenA, t); }) ? (MAJOR[klass] ? "missed" : "allowed_ok") : (MAJOR[klass] ? "dealt_but_error" : "dealt") });
-            threats[threats.length - 1].handled = threats[threats.length - 1].outcome !== "missed";
+              accept: [hit.uci], threat_san: hit.san, mate: hit.mate, wins: hit.wins,
+              text: threatText(hit), played_san: san, played_label: ply.label, best_san: ply.best_san, outcome: outcome });
+            threats[threats.length - 1].handled = outcome !== "missed";
           }
         }
       }
@@ -1184,7 +1332,7 @@
         var me = turnOf(t.fen), opp = me === "w" ? "b" : "w";
         out.push({ id: g.id + "-t" + t.ply, kind: "threat", game: g.id, date: g.date, opponent: g.opponent_name, label: t.last_label, fen: t.fen, placement: t.fen.split(" ")[0], side: me, move_side: opp, last_move: t.last_move, last_san: t.last_san, solutions: t.accept, best_san: t.threat_san, line_uci: [], line_san: [], follow: [], theme: "threat", theme_label: "Spot the threat", win_loss: (t.mate ? 100 : t.wins * 10) + (t.handled ? 0 : 5),
           prompt: "Your opponent just played " + t.last_label + ". What is the threat? Play the move they want to make next.",
-          explanation: t.text + ". In the game you played " + t.played_label + ({ dealt: ", which dealt with it.", dealt_but_error: ", which stopped the threat but was a mistake for another reason" + (t.best_san ? "; " + t.best_san + " was better." : "."), allowed_ok: ", which was fine: you had something stronger than defending.", missed: ", which did not deal with it." + (t.best_san ? " The engine's answer was " + t.best_san + "." : "") }[t.outcome] || "."),
+          explanation: t.text + ". In the game you played " + t.played_label + ({ dealt: ", which dealt with it.", dealt_but_error: ", which stopped the threat but was a mistake for another reason" + (t.best_san ? "; " + t.best_san + " was better." : "."), allowed_ok: ", which was fine: you had something stronger than defending.", allowed_slip: ", which left the threat on the board and gave up a little" + (t.best_san ? "; " + t.best_san + " was better." : "."), missed: ", which did not deal with it." + (t.best_san ? " The engine's answer was " + t.best_san + "." : "") }[t.outcome] || "."),
           handled: t.handled, legal: legal(flipped).map(uciOf) });
       });
     return out;
@@ -1236,7 +1384,7 @@
     init: init, ANALYSIS_VERSION: ANALYSIS_VERSION, readGames: readGames, readGamesReport: readGamesReport, brokenReason: brokenReason, usableGame: usableGame, puzzlesOf: puzzlesOf, primePuzzles: primePuzzles, looksLikeFen: looksLikeFen, resolveSide: resolveSide, gameId: gameId, analyseGame: analyseGame,
     buildView: buildView, buildProfile: buildProfile, buildPuzzles: buildPuzzles, slimGame: slimGame, gameLessons: gameLessons, headline: headline, coachBrief: coachBrief,
     // exposed for tests
-    _: { findThreats: findThreats, olderThreat: olderThreat, ratingPoints: ratingPoints, catOf: catOf, webLink: webLink, sortGames: sortGames, playedAt: playedAt, see: see, lineMaterial: lineMaterial, settle: settle, detectMotif: detectMotif, hangingPieces: hangingPieces, board: board, findMove: findMove, variationSan: variationSan, winPct: winPct, parseTimeControl: parseTimeControl, termination: termination, openingName: openingName, openingFamily: openingFamily, passTurn: passTurn, GENERIC_NAMES: GENERIC_NAMES,
+    _: { findThreats: findThreats, olderThreat: olderThreat, ratingPoints: ratingPoints, catOf: catOf, webLink: webLink, sortGames: sortGames, playedAt: playedAt, see: see, lineMaterial: lineMaterial, settle: settle, closedCounts: closedCounts, countablePrefix: countablePrefix, detectMotif: detectMotif, motifPays: motifPays, threatText: threatText, evalText: evalText, round1: round1, hangingPieces: hangingPieces, board: board, findMove: findMove, variationSan: variationSan, winPct: winPct, parseTimeControl: parseTimeControl, termination: termination, openingName: openingName, openingFamily: openingFamily, passTurn: passTurn, GENERIC_NAMES: GENERIC_NAMES,
       // used by gym.js (drills, sparring): board facts only, no change to the analysis itself
       describe: describe, attackers: attackers, grid: grid, legal: legal, uciOf: uciOf, isCapture: isCapture, push: push, moveLabel: moveLabel, sanList: sanList, winFor: winFor, mateFor: mateFor, cpFor: cpFor, sqIdx: sqIdx, sqName: sqName, turnOf: turnOf, balance: balance, sortGames: sortGames, NAME: NAME, VAL: VAL, MOTIF_LABELS: MOTIF_LABELS, points: points }
   };

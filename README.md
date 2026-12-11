@@ -126,6 +126,14 @@ a blunder, 10% a mistake, 5% an inaccuracy). For each of your errors the tool th
 Those facts become the error types in the profile. Each type has one habit and one drill attached, so the
 profile always ends in something to do.
 
+A sentence only says about material what you can count on the line printed next to it. A number of points is
+given where the line reaches a quiet position. On a line that never calms down the review says "wins material"
+and prints the line up to the last place where that count stands; where there is no such place it says only
+which move was stronger. A fork, pin or skewer is named when the printed moves cash it in.
+
+The review also notes what each of your opponent's moves threatened (the move the engine would play if they
+could move again) and whether you dealt with it. Those become the "Spot the threat" drills.
+
 The labels are heuristics. The engine lines and material counts are exact; when a label looks odd next to the
 line, believe the line.
 
@@ -221,7 +229,9 @@ node tests/js/e2e_drill.js
 
 The analysis exists twice with the same rules: in Python (`chesscoach/`, used by the command line) and in
 JavaScript (`docs/app/core.js`, used by the app). Both test suites contain small positions where the correct
-diagnosis is known. The training logic (drills, daily plan, sparring bot, safety net, endgames) is in
+diagnosis is known, and both read the same two fixtures: `tests/fixtures/pgn_cases.json` (odd PGN files and
+the one answer both readers must give) and `tests/fixtures/describe_cases.json` (fixed engine answers and the
+one sentence both must make of them; `tools/describe_fixture.py` records it again after a deliberate change). The training logic (drills, daily plan, sparring bot, safety net, endgames) is in
 `docs/app/gym.js`, tested by `tests/js/test_gym.js`, which also counts every claim in the shipped pack on the
 board and re-checks a sample against the engine. `tests/js/e2e.js` drives the whole app in headless Chromium (needs Playwright), and
 `tests/js/e2e_play.js` does the same for the places where a wrong answer or a lost tick would hurt most: the
