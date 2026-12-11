@@ -352,6 +352,7 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
       const ids = {};
       assert(pack.puzzles.length >= 100, "pack has " + pack.puzzles.length + " puzzles");
       assert(pack.safe.length >= 40, "pack has " + pack.safe.length + " sound moves");
+      assert(pack.bad.length >= 40, "pack has " + pack.bad.length + " bad captures");
       recs.forEach(r => { assert(!ids[r.id], "duplicate id " + r.id); ids[r.id] = 1; });
       for (const r of pack.puzzles) {
         const p = Gym.packPuzzle(r);
@@ -370,6 +371,61 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
       for (const r of pack.safe) { const it = Gym.hydrateSafe({ rec: r, answer: "safe" }); assert(it && it.mv_san, "sound move " + r.id + " is not legal"); }
       for (const r of pack.bad) { const it = Gym.hydrateSafe({ rec: r, answer: "blunder" }); assert(it && it.mv_san && it.refutation.length, "bad capture " + r.id + " is not legal"); }
     });
+
+    await test("the shipped pack: what an explanation says is won can be counted on the line it prints", async () => {
+      for (const r of pack.puzzles) {
+        // A piece that is simply taken needs no line: the move is the whole story.
+        const p = Gym.packPuzzle(r), san = r.t === "hanging" && !r.x.includes(" Line: ") ? p.line_san.slice(0, 1) : printedLine(r.x);
+        assert(!/points? of material|\bpoints?\b/.test(r.x), r.id + ": material is said in pieces, not points: " + r.x);
+        assert.deepStrictEqual(san.slice(0, p.line_san.length), p.line_san, r.id + ": the printed line starts with the line that is played");
+        const f = follow(p.fen, san, p.side);
+        assert(f, r.id + ": the printed line is not legal: " + r.x);
+        if (r.t.startsWith("mate")) {
+          assert(f.end.in_checkmate() && san.length === r.sol.length, r.id + ": the printed line is the mate");
+          if (/back-rank/.test(r.x)) assert(backRank(f.end), r.id + ": called a back-rank mate, but it is not the textbook one");
+          continue;
+        }
+        assert(f.gain >= 2, r.id + ": the printed line ends only " + f.gain + " up: " + r.x);
+        assert(r.x.includes(" wins " + f.words(f.took, f.lost)), r.id + ": the line wins " + f.words(f.took, f.lost) + ", the text says: " + r.x);
+      }
+      for (const r of pack.safe) {
+        const f = follow(r.pre, [r.mv].concat(r.re), Core._.turnOf(r.pre));
+        assert(f && r.re.length >= 1, r.id + ": the reply line is not legal");
+        assert(f.gain >= 0, r.id + ": a 'sound' move whose own line ends " + f.gain + " down");
+        assert.strictEqual(!!r.c, !!follow(r.pre, [r.mv], Core._.turnOf(r.pre)).took.length, r.id + ": capture flag");
+      }
+      for (const r of pack.bad) {
+        const me = Core._.turnOf(r.pre), f = follow(r.pre, [r.mv].concat(r.re), me);
+        assert(f && r.re.length >= 1, r.id + ": the reply line is not legal");
+        assert(follow(r.pre, [r.mv], me).took.length === 1, r.id + ": a bad capture is a capture");
+        assert(f.gain <= -2, r.id + ": a 'losing' capture whose own line ends " + f.gain);
+        assert(r.x.includes((me === "w" ? "White" : "Black") + " has lost " + f.words(f.lost, f.took) + "."), r.id + ": the line loses " + f.words(f.lost, f.took) + ", the text says: " + r.x);
+      }
+    });
+
+    await test("the shipped pack: no rule of thumb answers 'safe or blunder' without a look at the board", async () => {
+      // The captures as the drill deals them: as many sound as losing ones. A losing capture is a bad-capture
+      // record or the losing move of a puzzle.
+      const cap = (pre, mv) => {
+        const ch = Core._.board(pre), me = ch.turn(), behind = material(ch, me) < 0, m = ch.move({ from: mv.slice(0, 2), to: mv.slice(2, 4), promotion: mv[4] });
+        return { behind, down: m.piece !== "k" && VAL[m.piece] > VAL[m.captured] };
+      };
+      const sound = pack.safe.filter(r => r.c).map(r => cap(r.pre, r.mv));
+      const losing = pack.bad.map(r => cap(r.pre, r.mv)).concat(pack.puzzles.filter(r => r.lc).map(r => cap(r.pre, r.last)));
+      const share = (list, f) => list.filter(f).length / list.length, pct = x => Math.round(x * 100) + "%";
+      assert(sound.length >= 40 && losing.length >= 40, sound.length + " sound and " + losing.length + " losing captures");
+      // "I am behind on material, so taking back is safe." True of most captures in real games.
+      const r1 = (share(sound, c => c.behind) + share(losing, c => !c.behind)) / 2;
+      assert(r1 > 0.38 && r1 < 0.62, "'behind, so the capture is safe' is right " + pct(r1) + " of the time");
+      // "A bigger piece takes a smaller one, so it loses." True of nearly every losing capture, so it can only be
+      // kept from deciding the drill by sound captures of the same kind: the player has to count the defenders.
+      const r2 = (share(sound, c => !c.down) + share(losing, c => c.down)) / 2;
+      assert(share(sound, c => c.down) >= 0.4, "only " + pct(share(sound, c => c.down)) + " of the sound captures take a smaller piece with a bigger one");
+      assert(r2 < 0.78, "'a bigger piece takes a smaller one, so it loses' is right " + pct(r2) + " of the time");
+      assert(pack.safe.filter(r => !r.c).length >= 40 && pack.puzzles.filter(r => !r.lc).length >= 40, "quiet moves on both sides");
+      // Every set the daily workout rotates through has enough puzzles to be offered.
+      Gym.PACK_ROTATION.forEach(t => assert((pack.themes[t] || 0) >= Gym.MIN_THEME, "theme " + t + " has " + (pack.themes[t] || 0) + " puzzles"));
+    });
   } else console.log("skip the shipped pack (docs/data/pack.json not built)");
 
   if (!findEngine()) { console.log("Stockfish not installed: engine tests skipped"); process.exit(failed ? 1 : 0); }
@@ -386,29 +442,6 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
     }
   });
 
-  if (fs.existsSync(PACK_FILE)) {
-    await test("the shipped pack: a sample holds up against a fresh engine search", async () => {
-      const pack = Gym.splitPack(JSON.parse(fs.readFileSync(PACK_FILE, "utf8"))), rand = Gym.rng("spot");
-      for (const r of Gym.shuffle(pack.puzzles, rand).slice(0, 16)) {
-        const p = Gym.packPuzzle(r), lines = await engine.analyse(p.fen, 15, 2);
-        assert(p.solutions.includes(lines[0].pv[0]), r.id + ": engine prefers " + lines[0].pv[0] + " over " + p.solutions);
-        if (!r.t.startsWith("mate")) assert(Core._.winFor(lines[0], p.side) - Core._.winFor(lines[1], p.side) >= 12, r.id + ": the solution is not clearly best");
-      }
-      for (const r of Gym.shuffle(pack.safe, rand).slice(0, 8)) {
-        const ch = Core._.board(r.pre), before = (await engine.analyse(r.pre, 15, 1))[0];
-        ch.move({ from: r.mv.slice(0, 2), to: r.mv.slice(2, 4), promotion: r.mv[4] });
-        const after = (await engine.analyse(ch.fen(), 15, 1))[0], me = Core._.turnOf(r.pre);
-        assert(Core._.winFor(before, me) - Core._.winFor(after, me) < 8, r.id + ": the 'sound' move loses ground");
-      }
-      for (const r of Gym.shuffle(pack.bad || [], rand).slice(0, 8)) {
-        const ch = Core._.board(r.pre), before = (await engine.analyse(r.pre, 15, 1))[0];
-        ch.move({ from: r.mv.slice(0, 2), to: r.mv.slice(2, 4), promotion: r.mv[4] });
-        const after = (await engine.analyse(ch.fen(), 15, 1))[0], me = Core._.turnOf(r.pre);
-        assert(Core._.winFor(before, me) - Core._.winFor(after, me) >= 10, r.id + ": the 'losing' capture does not lose");
-      }
-    });
-  }
-
   await test("safety net: judge and explain a blunder against the bot", async () => {
     const fen = "6k1/pp3ppp/8/4n3/8/6P1/PP3P1P/3Q2K1 w - - 0 1", after = "6k1/pp3ppp/8/4n3/3Q4/6P1/PP3P1P/6K1 b - - 1 1";
     const b = (await engine.analyse(fen, DEPTH, 1))[0], a = (await engine.analyse(after, DEPTH, 1))[0];
@@ -423,6 +456,27 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
     const x2 = Gym.explain(f2, "h2h3", b2, a2, S);
     assert(x2.missed && x2.theme === "missed_free_piece" && x2.best === "e1e5" && x2.best_san === "Rxe5");
     assert(Gym.judge(b2, a2, "h2h3", "w").stop);
+  });
+
+  await test("safety net: a piece given away is stopped even when the game is already lopsided", async () => {
+    const after = (fen, uci) => { const ch = Core._.board(fen); ch.move({ from: uci.slice(0, 2), to: uci.slice(2, 4) }); return ch.fen(); };
+    const both = async (fen, uci) => [(await engine.analyse(fen, DEPTH, 1))[0], (await engine.analyse(after(fen, uci), DEPTH, 1))[0]];
+    // A queen up, White puts a rook where it is taken for nothing: about seven points of winning chances, and a rook.
+    const up = "r4rk1/ppp2ppp/2n5/8/8/2N5/PPPQ1PPP/R3R1K1 w - - 0 20", [b1, a1] = await both(up, "e1e8");
+    const chances = Gym.judge(b1, a1, "e1e8", "w"), j1 = Gym.judge(b1, a1, "e1e8", "w", up);
+    assert(chances.loss < 18 && !chances.stop, "by winning chances alone this is no blunder: " + chances.loss);
+    assert(j1.stop && j1.gave >= 5, "the rook is given away: " + JSON.stringify(j1));
+    const x1 = Gym.explain(up, "e1e8", b1, a1, S);
+    assert(x1 && /rook/.test(x1.text), "and the explanation names it: " + (x1 && x1.text));
+    // Two pawns down already, Black gives a knight away as well.
+    const down = "2krr3/ppp3bp/2n3p1/3n1p2/7P/P3PN2/RP2BP1P/1NB1K1R1 b - - 0 14", [b2, a2] = await both(down, "d5c3");
+    assert(Gym.judge(b2, a2, "d5c3", "b", down).stop, "a knight given away when already worse");
+    // Not a give-away: the engine's own move, and an even trade of queens.
+    assert(!Gym.judge(b1, b1, b1.pv[0], "w", up).gave, "the best move gives nothing away");
+    const trade = "r4rk1/ppp2ppp/2n5/3q4/8/2N5/PPPQ1PPP/R3R1K1 w - - 0 20", [b3, a3] = await both(trade, "d2d5");
+    assert(!Gym.judge(b3, a3, "d2d5", "w", trade).gave, "a trade is not a give-away");
+    // A game that is decided either way is left alone, as before.
+    assert(!Gym.judge({ cp: 1500, mate: null, pv: ["a1a2"] }, { cp: 1000, mate: null, pv: ["h8h7"] }, "e1e8", "w", up).stop, "still far ahead afterwards: no stop");
   });
 
   await test("drills from a real game: punish, safe or blunder, leaks, convert, insights", async () => {
@@ -450,10 +504,12 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
     assert(safe.bad.some(x => x.who === "opp"), "the opponent's losing moves are asked about too");
     for (const x of safe.bad.concat(safe.good)) assert(Gym._.legalUcis(x.fen).includes(x.mv) && x.side === Core._.turnOf(x.fen), x.id);
     assert(!safe.good.some(x => safe.bad.some(y => y.id === x.id)));
-    const pack = Gym.splitPack([FORK, MATE, SOUND]);
+    // Two sound moves in the pack: the round of eight must not hinge on how many the engine finds in this one game.
+    const pack = Gym.splitPack([FORK, MATE, SOUND, { ...SOUND, id: "sfT2", pre: "r5k1/1p3ppp/p7/4n3/8/6P1/PP3P1P/4R1K1 w - - 0 1" }]);
     const run1 = Gym.safeItems([w], pack, 8, "day1"), run2 = Gym.safeItems([w], pack, 8, "day1"), run3 = Gym.safeItems([w], pack, 8, "day2");
     assert.strictEqual(run1.length, 8);
-    assert.strictEqual(run1.filter(x => x.answer === "blunder").length, 4);
+    const nb = run1.filter(x => x.answer === "blunder").length;
+    assert(nb >= 3 && nb <= 6, nb + " blunders in a round of eight");
     assert.deepStrictEqual(run1.map(x => x.id), run2.map(x => x.id));
     assert.notDeepStrictEqual(run1.map(x => x.id), run3.map(x => x.id));
     const cold = Gym.safeItems([], pack, 4, 1);
@@ -522,8 +578,24 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
     g = game("r2q1rk1/pbpnppbp/1p1p2p1/n7/3PNB2/2P2P2/PPQ3PP/R3KBNR w KQ - 5 11", [{ san: "Qd2", win: 55 }, { san: "Nc4", win: 85, "eval": "+2.0", "class": "blunder", win_loss: 35, is_player: false }, { san: "Bxc4", win: 85, best_uci: "f1c4", best_san: "Bxc4", is_player: true }]);
     const bad = Gym.safeFromGames([g]).bad;
     assert.deepStrictEqual(labels(bad), ["11...Nc4"]);
-    assert.strictEqual(bad[0].explanation, "11...Nc4 loses ground: the engine answers 12.Bxc4, and it takes the knight on c4.");
+    assert.strictEqual(bad[0].explanation, "11...Nc4 leaves the knight on c4 to be taken: 12.Bxc4.");
     assert.deepStrictEqual(bad[0].refutation, ["f1c4"]); assert.strictEqual(bad[0].answer, "blunder"); assert.strictEqual(bad[0].who, "opp");
+    // From a review of the app: 20...Qb3 put the queen where two pieces take it, the engine's first choice was a check that
+    // takes a pawn first, and the player was told "it takes the pawn on c5". The queen is what the move loses: when taking
+    // it is a move the engine's count accepts (here the one played, within 3%), that is the reason given and the answer shown.
+    const qb3 = [{ san: "h4", win: 55 }, { san: "Qb3", win: 92, "eval": "+10.0", "class": "blunder", win_loss: 16, is_player: false }, { san: "Qxb3", win: 92, win_loss: 1, best_uci: "c2c5", best_san: "Qxc5+", is_player: true }];
+    g = game("r1b2k2/1p3ppn/pq5p/2p5/P2p4/6PP/1PQNPPB1/R4K1R w - - 0 20", qb3); g.player = "white";
+    assert.deepStrictEqual(Gym._.leftToTake(g.plies[1].fen, ["c2c5", "c2b3"]), { piece: "queen", square: "b3", uci: "c2b3", san: "Qxb3" });
+    assert.strictEqual(Gym._.leftToTake(g.plies[1].fen, ["c2c5"]), null, "only a capture the engine's count accepts is named");
+    const qbad = Gym.safeFromGames([g]).bad;
+    assert.strictEqual(qbad[0].explanation, "20...Qb3 leaves the queen on b3 to be taken: 21.Qxb3."); assert.deepStrictEqual(qbad[0].refutation, ["c2b3"]);
+    const pun = Gym.punishPuzzles([g])[0];
+    assert.deepStrictEqual(pun.solutions, ["c2b3", "c2c5"]); assert.strictEqual(pun.best_san, "Qxb3"); assert.deepStrictEqual(pun.line_uci, ["c2b3"]);
+    assert.strictEqual(pun.explanation, "20...Qb3 cost your opponent 16% of their winning chances: it leaves the queen on b3 to be taken, by Qxb3. In the game you played 21.Qxb3, so you took it. The engine rates Qxc5+ about the same.");
+    // Had the player gone wrong instead, taking the queen is not known to be good from the stored game: the old wording stays.
+    qb3[2] = { san: "Nf3", win: 70, win_loss: 22, best_uci: "c2c5", best_san: "Qxc5+", is_player: true };
+    g = game("r1b2k2/1p3ppn/pq5p/2p5/P2p4/6PP/1PQNPPB1/R4K1R w - - 0 20", qb3); g.player = "white";
+    assert.strictEqual(Gym.safeFromGames([g]).bad[0].explanation, "20...Qb3 loses ground: the engine answers 21.Qxc5+, and it takes the pawn on c5.");
     // A reply that is "a fork" by the motif finder alone, with no material gone yet, is not proof enough.
     g.plies[2].best_uci = "e4f6"; g.plies[2].best_san = "Nf6+";
     assert.deepStrictEqual(labels(Gym.safeFromGames([g]).bad), []);
@@ -667,12 +739,77 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
     assert.deepStrictEqual(Gym.punishPuzzles([JSON.parse(JSON.stringify(g))]), first);
     // The same for the drills the review builds, through the same pair of calls.
     const view = Core.buildView([g], { start_rating: 1050, target_rating: 1500, start_date: "2026-12-02", target_date: "2027-06-02" }, S, new Date("2026-12-10T00:00:00Z"));
-    assert.strictEqual(Core.puzzlesOf(g, S).length, view.puzzles.length);
+    assert.strictEqual(Core.puzzlesOf(g, S).length, view.puzzles.length + view.spotted.length, "mistakes and the threats that were dealt with, together");
     assert.strictEqual(Core.puzzlesOf(g, { themes: S.themes }), null, "made with other tables: not the same drills");
     const twin2 = JSON.parse(JSON.stringify(g));
     Core.primePuzzles(twin2, S, []);
     assert.strictEqual(Core.buildView([twin2], { start_rating: 1050, target_rating: 1500, start_date: "2026-12-02", target_date: "2027-06-02" }, S, new Date("2026-12-10T00:00:00Z")).puzzles.length, 0);
   });
+
+  await test("hold-the-draw endgames: the engine tries to win instead of shuffling or giving its pawn away", async () => {
+    // From a review of the app: in "King and pawn: hold the draw" the engine once pushed its only pawn where the king
+    // took it for nothing (drawn after three moves), and in the Philidor its pawn never stepped to the sixth rank, the
+    // one moment the drill's tip is about. Every move scores the same to an engine once the position is a draw.
+    // Here the defender is the engine itself, so each game shows the textbook try and the textbook answer.
+    const own = createEngine();
+    try {
+      for (const eg of Gym.ENDGAMES.filter(e => e.goal === "draw")) for (const fen of eg.fens) {
+        const ch = Core._.board(fen), me = eg.side, bot = me === "w" ? "b" : "w", sans = [], up = sq => (bot === "w" ? +sq[1] : 9 - +sq[1]);
+        let mine = 0, far = 0, pushes = 0;
+        while (!ch.game_over() && mine < eg.hold) {
+          const at = ch.fen();
+          if (ch.turn() === me) { sans.push(Core._.push(ch, Core._.findMove(ch, (await own.analyse(at, 14, 1))[0].pv[0])).san); mine++; continue; }
+          // The page asks the engine for its best line and then for the tries by name; this engine wrapper cannot be given names, so it is asked for every move.
+          const tries = Gym.pressTries(at, 3), all = await own.analyse(at, 14, 40);
+          const uci = Gym.pressMove(at, all.slice(0, 1).concat(all.filter(l => tries.indexOf(l.pv[0]) >= 0)), bot), m = Core._.findMove(ch, uci);
+          assert(m, eg.id + ": " + uci + " is not a move in " + at);
+          const before = Core._.balance(ch, bot), keeps = Core._.legal(ch).some(x => { Core._.push(ch, x); const h = Gym._.hangingSquares(ch, bot), ok = !ch.game_over() && h && !h.length; ch.undo(); return ok; });
+          sans.push(Core._.push(ch, m).san);
+          if (keeps && !ch.game_over()) assert.deepStrictEqual(Gym._.hangingSquares(ch, bot), [], eg.id + ": " + sans.join(" ") + " leaves something to be taken");
+          assert.strictEqual(Core._.balance(ch, bot), before, "the engine's own move does not change the material");
+          if (m.piece === "p") { pushes++; far = Math.max(far, up(m.to)); }
+        }
+        const line = eg.id + " from " + fen + ": " + sans.join(" ");
+        assert(pushes >= 1 && far >= 6, "the pawn never reached the sixth rank: " + line);
+        if (eg.id === "philidor") assert(sans.slice(0, 4).some(x => /^e6/.test(x)), "the pawn steps to e6 at once: " + line);
+        assert(ch.in_draw() || ch.in_stalemate() || mine >= eg.hold || Core._.balance(ch, bot) === 0, "the best defence holds: " + line);
+      }
+      // The player slipped (the rook stayed on its third rank after e6): now the engine sees a win and just plays its best move.
+      const slip = "4k3/7R/r3P3/5K2/8/8/8/8 w - - 1 3", l = await own.analyse(slip, 14, 40);
+      assert(Core._.cpFor(l[0], "w") >= 150, "the engine sees the win");
+      assert.strictEqual(Gym.pressMove(slip, l, "w"), l[0].pv[0]);
+      // A move that gives the pawn away is never a try, however equal the engine finds it.
+      assert(Gym.pressTries("8/8/3k4/8/4P3/3K4/8/8 w - - 2 3", 8).indexOf("e4e5") < 0, "3.e5+ loses the pawn to the king");
+      assert.strictEqual(Gym.pressMove("8/8/3k4/8/4P3/3K4/8/8 w - - 2 3", [{ cp: 0, mate: null, pv: ["e4e5", "d6e5"] }, { cp: 0, mate: null, pv: ["d3d4", "d6e6"] }], "w"), "d3d4");
+    } finally { own.quit(); }
+  });
+
+  if (fs.existsSync(PACK_FILE)) {
+    // Last, and with an engine of its own: what this test searches must not decide what the tests above find
+    // (an engine remembers earlier searches), and its own result must not hang on theirs.
+    await test("the shipped pack: a sample holds up against a fresh engine search", async () => {
+      const pack = Gym.splitPack(JSON.parse(fs.readFileSync(PACK_FILE, "utf8"))), rand = Gym.rng("spot"), engine = createEngine();
+      try {
+        for (const r of Gym.shuffle(pack.puzzles, rand).slice(0, 16)) {
+          const p = Gym.packPuzzle(r), lines = await engine.analyse(p.fen, 15, 2);
+          assert(p.solutions.includes(lines[0].pv[0]), r.id + ": engine prefers " + lines[0].pv[0] + " over " + p.solutions);
+          if (!r.t.startsWith("mate")) assert(Core._.winFor(lines[0], p.side) - Core._.winFor(lines[1], p.side) >= 12, r.id + ": the solution is not clearly best");
+        }
+        for (const r of Gym.shuffle(pack.safe, rand).slice(0, 8)) {
+          const ch = Core._.board(r.pre), before = (await engine.analyse(r.pre, 15, 1))[0];
+          ch.move({ from: r.mv.slice(0, 2), to: r.mv.slice(2, 4), promotion: r.mv[4] });
+          const after = (await engine.analyse(ch.fen(), 15, 1))[0], me = Core._.turnOf(r.pre);
+          assert(Core._.winFor(before, me) - Core._.winFor(after, me) < 8, r.id + ": the 'sound' move loses ground");
+        }
+        for (const r of Gym.shuffle(pack.bad || [], rand).slice(0, 8)) {
+          const ch = Core._.board(r.pre), before = (await engine.analyse(r.pre, 15, 1))[0];
+          ch.move({ from: r.mv.slice(0, 2), to: r.mv.slice(2, 4), promotion: r.mv[4] });
+          const after = (await engine.analyse(ch.fen(), 15, 1))[0], me = Core._.turnOf(r.pre);
+          assert(Core._.winFor(before, me) - Core._.winFor(after, me) >= 10, r.id + ": the 'losing' capture does not lose");
+        }
+      } finally { engine.quit(); }
+    });
+  }
 
   engine.quit();
   console.log(`\n${passed} passed, ${failed} failed`);

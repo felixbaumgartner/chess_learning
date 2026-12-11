@@ -121,7 +121,7 @@ const server = http.createServer((req, res) => {
       const card = await h.has("#stop-card") ? await h.text("#stop-card") : "";
       await h.move(a, b); await h.ready();
       check(/find it/.test(card) && !(await h.has("#stop-card")) && (await h.text("#p-moves")).includes(san), san + " is accepted as the better move and played: " + (await h.has("#stop-card") ? await h.text("#stop-card") : await h.text("#p-moves")).slice(0, 80));
-      await page.click("#p-resign"); await page.click("#p-again"); await h.ready();
+      await page.click("#p-resign"); await page.click("#p-resign"); await page.click("#p-again"); await h.ready();
     }
     await h.close();
   }
@@ -153,7 +153,7 @@ const server = http.createServer((req, res) => {
     await page.click("#tab-play"); await page.click("#spar-go"); await page.waitForSelector("#pboard"); await h.ready();
     await h.move("e2", "e4");
     const busy = await h.text("#p-status");
-    await page.click("#p-resign");
+    await page.click("#p-resign"); await page.click("#p-resign");
     await page.waitForTimeout(5000);
     check(/Checking your move|thinking/.test(busy) && await h.has("#over-card") && !(await h.has("#p-status")) && (await h.text("#p-moves")) === "1. e4", "resigning while \"" + busy + "\" ends the game for good: " + (await h.text("#p-moves")));
     const g1 = await h.gym();
@@ -161,6 +161,9 @@ const server = http.createServer((req, res) => {
     await page.click("#play-back");
     // Give up an endgame before the first move: no XP, no try, no tick, and the clean run is untouched.
     await page.click("[data-eg=krrk]"); await page.waitForSelector("#pboard"); await h.ready();
+    await page.click("#p-resign");
+    const hintBox = await page.locator("#p-hint").boundingBox(), stopBox = await page.locator("#p-resign").boundingBox();
+    check(!(await h.has("#over-card")) && /Really stop/.test(await h.text("#p-resign")) && stopBox.x - (hintBox.x + hintBox.width) > 40, "one tap on Give up only asks, and the button stands away from Hint: " + (await h.text("#p-resign")));
     await page.click("#p-resign");
     const over = await h.text("#over-card"), g2 = await h.gym();
     check(/You stopped this game/.test(over) && !/XP/.test(over) && g2.endgames.krrk.tries === 2 && g2.endgames.krrk.streak === 2 && !Object.keys(g2.days).some(d => g2.days[d].blocks.endgame || g2.days[d].xp), "giving up before the first move earns and records nothing: " + over.slice(0, 80));
@@ -171,6 +174,24 @@ const server = http.createServer((req, res) => {
     await page.click("#play-back");
     const g3 = await h.gym(), label = await h.text(".card:has([data-eg=krrk]) .label");
     check(g3.endgames.krrk.tries === 3 && g3.endgames.krrk.streak === 0 && /0 of 3 clean/.test(label), "leaving an endgame that was started counts as a try: " + label);
+    await h.close();
+  }
+  {
+    // Hold-the-draw endgames: the engine is the side that tries to win, and says so. In the Philidor its pawn steps to the
+    // sixth rank as soon as the king can protect it there, the moment the drill's tip is about (it used to shuffle for
+    // fourteen moves, and every such game counted as "clean").
+    const h = await open([]), { page } = h;
+    await page.click("#tab-play"); await page.click("[data-eg=philidor]"); await page.waitForSelector("#pboard"); await h.ready();
+    check(/Hold the draw for 14 moves\. You are Black, the engine tries as hard as it can to win\./.test(await h.text("#view-play")), "the brief of a hold-the-draw endgame says what the engine does: " + (await h.text("#view-play")).slice(0, 160));
+    check((await h.placement()) === "4k3/7R/r7/4PK2/8/8/8/8", "Philidor start position");
+    await h.move("a6", "b6"); await h.ready();
+    check(!(await h.has("#stop-card")) && (await h.placement()) === "4k3/7R/1r2P3/5K2/8/8/8/8", "after a waiting move on the third rank the engine pushes its pawn to e6: " + (await h.placement()));
+    await h.move("b6", "b1"); await h.ready();
+    const pl = await h.placement();
+    check(!(await h.has("#stop-card")) && /^4k3\//.test(pl) && pl.split("/")[2].indexOf("P") >= 0 && pl.split("/")[7].indexOf("r") >= 0, "the rook drops to the far end, the pawn is still there and the game goes on: " + pl);
+    await page.click("#play-back");
+    await page.click("[data-eg=kqk]"); await page.waitForSelector("#pboard"); await h.ready();
+    check(/the engine defends as well as it can/.test(await h.text("#view-play")), "where the player has to win, the engine defends");
     await h.close();
   }
   {
@@ -185,7 +206,7 @@ const server = http.createServer((req, res) => {
     check(open1 && !(await h.has("[data-promo=q]")) && (await h.placement()) === "8/4P1k1/8/8/8/8/6K1/8", "a click on the board withdraws the promotion");
     await h.move("e7", "e8"); await page.click("#p-promo-x");
     check(!(await h.has("[data-promo=q]")) && /Your move/.test(await h.text("#p-status")), "so does Cancel");
-    await h.move("e7", "e8"); await page.click("#p-resign");
+    await h.move("e7", "e8"); await page.click("#p-resign"); await page.click("#p-resign");
     check(await h.has("#over-card") && !(await h.has("[data-promo]")), "no promotion choice is left on a finished game");
     await page.click("#p-again"); await h.ready();
     await h.move("e7", "e8"); await page.click("[data-promo=q]"); await h.ready();

@@ -188,6 +188,57 @@ const first = a => { assert(a.errors.length, "expected an error to be flagged");
     assert(!view.puzzles.some(p => p.kind === "threat" && p.fen === cur), "no drill asks what 1...g4 threatens: " + JSON.stringify(a.threats));
   });
 
+  await test("a number of points can be counted on the line printed next to it", async () => {
+    // From a review of the app: "after 15...Rxf7 16. Qc2 Nd3+ 17. Kf1 Nxf4 18. Rd1 Qc8 19. Ne2 you come out 6 points of
+    // material worse off" next to a line that loses 5. The habit text tells the player to count along the line.
+    const VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 }, NUMBER = "(a pawn|\\d+ points of material)";
+    const balance = (ch, side) => ch.board().reduce((sum, row) => sum + row.reduce((t, c) => t + (c ? (c.color === side ? 1 : -1) * VAL[c.type] : 0), 0), 0);
+    const said = t => (t === "a pawn" ? 1 : parseInt(t, 10));
+    const count = (fen, firstUci, line, pov) => {
+      const ch = Core._.board(fen), start = balance(ch, pov);
+      if (firstUci) ch.move({ from: firstUci.slice(0, 2), to: firstUci.slice(2, 4), promotion: firstUci[4] });
+      line.split(/\s+/).map(t => t.replace(/^\d+\.(\.\.)?/, "")).filter(Boolean).forEach(san => assert(ch.move(san), "the printed line is not legal at " + san));
+      return balance(ch, pov) - start;
+    };
+    const claims = (e, pov) => {
+      const text = e.explanation.split(" You also had ")[0], out = [];
+      let m = new RegExp("loses material: after (.+) you come out " + NUMBER + " worse off\\.$").exec(text);
+      if (m) out.push([-said(m[2]), count(e.fen, e.played_uci, m[1], pov)]);
+      m = new RegExp("(?:that|which) wins " + NUMBER + ": (.+)\\.$").exec(text);
+      if (m) out.push([-said(m[1]), count(e.fen, e.played_uci, m[2], pov)]);
+      m = new RegExp(" winning " + NUMBER + ": (.+)\\.$").exec(text);
+      if (m) out.push([said(m[1]), count(e.fen, null, m[2], pov)]);
+      return out;
+    };
+    const games = Core.readGames(fs.readFileSync(path.join(__dirname, "../fixtures/lichess_blitz.pgn"), "utf8"))
+      .concat(Core.readGames(fs.readFileSync(path.join(__dirname, "../../examples/sample_games.pgn"), "utf8")).slice(0, 3));
+    let checked = 0;
+    for (const pg of games) for (const side of ["w", "b"]) {
+      const a = await Core.analyseGame(pg, side, engine, { depth: 10, themes: S.themes });
+      a.errors.forEach(e => claims(e, side).forEach(c => { assert.strictEqual(c[0], c[1], e.label + ": " + e.explanation + " (the line shows " + c[1] + ")"); checked++; }));
+    }
+    assert(checked >= 5, "only " + checked + " explanations with a number were found to check");
+    const a = await run("r2q1rk1/p1p1ppbp/1p4p1/2n1P3/2B1QB2/2P2P2/PP4PP/R3K1NR w KQ - 1 15", "15. Bxf7+ Rxf7 16. Qc4 Nd3+ 17. Ke2 Nxf4+", "w"), e = a.errors[0];
+    assert(e.explanation.startsWith("15.Bxf7+ loses material: "), e.explanation);
+    // While a pawn is still hanging at the end of the line there is no honest number, and none is given.
+    assert(claims(e, "w").every(c => c[0] === c[1]) && e.explanation.includes("points of material") === !!claims(e, "w").length, e.explanation);
+  });
+
+  await test("a threat the player dealt with is not filed under their mistakes", async () => {
+    // From a review of the app: after six games "Your mistakes, replayed" held 34 positions, 19 of them threats, and
+    // in 18 of those the player had answered the threat in the game. They are practice, with a drill of their own.
+    const [pg] = Core.readGames(fs.readFileSync(path.join(__dirname, "../fixtures/lichess_blitz.pgn"), "utf8"));
+    const g = await Core.analyseGame(pg, "w", engine, { depth: 10, themes: S.themes });
+    const v = Core.buildView([g], { start_rating: 1050, target_rating: 1500, start_date: "2026-12-02", target_date: "2027-06-02" }, S, new Date("2026-12-10T00:00:00Z"));
+    assert(v.spotted.length > 0 && v.spotted.every(p => p.kind === "threat" && p.handled === true), "the handled threats are a list of their own");
+    assert(v.puzzles.length > 0 && v.puzzles.every(p => p.kind !== "threat" || p.handled === false), "the deck holds errors and missed threats only");
+    assert(v.puzzles.filter(p => p.kind === "threat").every(p => /did not deal with it/.test(p.explanation)), "a threat in the deck is one that was missed");
+    assert(v.spotted.every(p => !/did not deal with it/.test(p.explanation)));
+    const ids = v.puzzles.concat(v.spotted).map(p => p.id);
+    assert.strictEqual(new Set(ids).size, ids.length, "no position is in both");
+    assert.strictEqual(ids.length, g.errors.filter(e => v.puzzles.some(p => p.id === g.id + "-" + e.ply)).length + v.puzzles.filter(p => p.kind === "threat").length + v.spotted.length);
+  });
+
   await test("a rebuilt view gives the same drills, and asking for less finds the same older threats", async () => {
     // The older-threat check with a size to look for must agree with the full count on every stored threat.
     const [pg] = Core.readGames(fs.readFileSync(path.join(__dirname, "../fixtures/lichess_blitz.pgn"), "utf8"));

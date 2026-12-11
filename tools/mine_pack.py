@@ -42,11 +42,17 @@ Three kinds of record come out, in one JSON array (one record per line):
 
 "Safe or blunder?" mixes the sound moves with the losing ones (the puzzles' `last` moves and
 the bad captures), half captures on each side, so that "a capture is safe" is no shortcut.
-For the same reason only a quarter of the captures on either side are take-backs by the
-side that is behind on material at that moment.
+Two more rules of thumb are worked against when the records are chosen (see `build_pack`):
+"a bigger piece takes a smaller one, so it loses" and "I am behind, so taking back is safe".
+A sound move with no sensible alternative is left out: it is no question.
+
+The records of the pack that is being replaced (`--keep`, by default the `--out` file) are
+tried first. One that still holds up comes out with the same id, because the id is made
+from the position and the answer, so the player keeps what they did with it.
 
 Usage:  .venv/bin/python tools/mine_pack.py --workers 3             (both steps; about two hours)
         .venv/bin/python tools/mine_pack.py --select-only             (step 2 again)
+        COACH_PACK=<file> node tests/js/test_gym.js                   (check a pack written elsewhere with --out)
 """
 
 from __future__ import annotations
@@ -340,6 +346,20 @@ def textbook_back_rank(mated: chess.Board) -> bool:
     return True
 
 
+def is_ladder(board: chess.Board, sol: list[chess.Move]) -> bool:
+    """A mate that plays itself: every move of the solver is a check, and every one after the first takes
+    the man that was put in the way."""
+    b = board.copy(stack=False)
+    for i, mv in enumerate(sol):
+        if i % 2 == 0:
+            if not b.gives_check(mv):
+                return False
+            if i and not (b.is_capture(mv) and mv.to_square == sol[i - 1].to_square):
+                return False
+        b.push(mv)
+    return len(sol) > 1
+
+
 def build_puzzle(pre: chess.Board, last: chess.Move, win_before: float | None, mating: bool = False, first: str | None = None) -> dict | None:
     """`pre` + `last` gives the puzzle position. Returns a verified puzzle or None.
 
@@ -455,6 +475,8 @@ def build_puzzle(pre: chess.Board, last: chess.Move, win_before: float | None, m
     level = {"mate1": 1, "hanging": 1, "fork": 2, "pin": 2, "skewer": 2, "discovered": 3, "mate2": 3, "mate3": 4, "combo": 3}[theme]
     if theme == "hanging" and gain < 3:
         level += 1
+    if mate and is_ladder(board, sol):
+        level -= 1  # no harder to see than a mate one move shorter
     if not mate and len(acc) >= 3:
         level += 1
     if theme == "combo" and not board.is_capture(m1) and not board.gives_check(m1):
@@ -547,6 +569,26 @@ def bad_capture(pre: chess.Board, move: chess.Move) -> dict | None:
     if balance(pre, mover) < 0:
         rec["_behind"] = 1
     return rec
+
+
+def capture_kind(rec: dict) -> str:
+    """What the move of a sound-move or bad-capture record looks like before any counting.
+
+    "quiet": no capture. "down": the piece that takes is worth more than what it takes, which is only
+    safe when the victim is not defended well enough; nearly every losing capture looks like this, so
+    the sound ones of this kind are what makes the player count. "plain": an even trade, or a bigger
+    piece taken. "down-back" and "take-back": the same two, by the side that is behind on material at
+    that moment (most of those are recaptures)."""
+    b = chess.Board(rec["pre"])
+    mv = chess.Move.from_uci(rec["mv"])
+    if not b.is_capture(mv):
+        return "quiet"
+    victim = chess.PAWN if b.is_en_passant(mv) else b.piece_type_at(mv.to_square)
+    taker = b.piece_type_at(mv.from_square)
+    behind = balance(b, b.turn) < 0
+    if taker != chess.KING and VALUES[taker] > VALUES[victim]:
+        return "down-back" if behind else "down"
+    return "take-back" if behind else "plain"
 
 
 def looks_risky(board: chess.Board, move: chess.Move) -> bool:
@@ -732,6 +774,25 @@ def final_check(job: tuple[str, dict]) -> dict | None:
     return sound_move(pre, move) if kind == "s" else bad_capture(pre, move)
 
 
+def earlier_pack(path: Path) -> dict[str, list[dict]]:
+    """The records of the pack that is being replaced, as candidates for the new one. They are tried
+    first: one that still holds up is built from the same position and answer, so it keeps its id, and
+    the player keeps what they did with it."""
+    out: dict[str, list[dict]] = {"p": [], "s": [], "b": []}
+    if not path.exists():
+        return out
+    for r in json.loads(path.read_text()):
+        pre = chess.Board(r["pre"])
+        if r.get("k") in ("s", "b"):
+            r["_key"] = pre.board_fen() + " " + r["mv"]
+            out[r["k"]].append(r)
+        else:
+            pre.push(chess.Move.from_uci(r["last"]))
+            r["_key"] = pre.board_fen() + " " + r["sol"][0]
+            out["p"].append(r)
+    return out
+
+
 def _squares(fen: str) -> str:
     out = ""
     for ch in fen.split(" ")[0]:
@@ -790,39 +851,47 @@ def build_pack(found: dict, sound: dict, losing: dict, args) -> str:
         rng.shuffle(items)
         return items
 
+    old = earlier_pack(Path(args.keep) if args.keep else Path(args.out))
+
+    def queue(kind: str, records: dict) -> list[dict]:
+        """The earlier pack's records first, then everything else in a shuffled order."""
+        first = old[kind]
+        have = {r["_key"] for r in first}
+        return first + [r for r in shuffled(records) if r["_key"] not in have]
+
+    behind = lambda r: balance(chess.Board(r["pre"]), chess.Board(r["pre"]).turn) < 0  # noqa: E731
     with mp.Pool(args.workers, initializer=_final_init) as pool:
         seen: dict[str, list[str]] = {}
-        every = without_lookalikes(shuffled(found), lambda r: r["sol"][0], seen)
+        every = without_lookalikes(queue("p", found), lambda r: r["sol"][0], seen)
         by_theme = confirm(pool, "p", {t: [p for p in every if p["t"] == t] for t in THEMES}, {t: args.per_theme for t in THEMES}, lambda r: r["t"])
 
-        # Sound moves: half captures, half quiet moves. Most sound captures in a game are take-backs by the
-        # side that is a piece down for the moment, and most losing captures are not: unless that is evened
-        # out, "behind on material, so taking is safe" answers the drill without a look at the board.
+        # Sound moves: captures and quiet moves. Two rules of thumb would answer the captures without a look
+        # at the board unless the choice works against them.
+        # "A bigger piece takes a smaller one, so it loses": true of nearly every losing capture. The sound
+        # captures of that kind ("down") are rare, so they are all taken and the others are rationed by them.
+        # "I am behind on material, so taking back is safe": true of most captures in a real game. Captures
+        # by the side that is behind are held to about a third on the sound side, and the losing captures
+        # get the same share.
         seen = {}
-        safe_all = without_lookalikes(shuffled(sound), lambda r: r["mv"], seen)
+        safe_all = without_lookalikes(queue("s", sound), lambda r: r["mv"], seen)
+        kinds: dict[str, list[dict]] = {k: [] for k in ("down", "down-back", "plain", "take-back", "quiet")}
+        for r in safe_all:
+            kinds[capture_kind(r)].append(r)
         caps = args.safe // 2
-        groups = {
-            "take-back": [s for s in safe_all if s.get("c") and balance(chess.Board(s["pre"]), chess.Board(s["pre"]).turn) < 0],
-            "capture": [s for s in safe_all if s.get("c") and balance(chess.Board(s["pre"]), chess.Board(s["pre"]).turn) >= 0],
-            "quiet": [s for s in safe_all if not s.get("c")],
-        }
-        safe_kind = lambda r: "quiet" if not r.get("c") else "take-back" if r.get("_behind") else "capture"  # noqa: E731
-        safe = confirm(pool, "s", groups, {"take-back": caps // 4, "capture": caps - caps // 4, "quiet": args.safe - caps}, safe_kind)
+        safe = confirm(pool, "s", {k: kinds[k] for k in ("down", "quiet")}, {"down": caps // 3, "quiet": args.safe - caps}, capture_kind)
+        n = max(len(safe["down"]), 10)
+        safe.update(confirm(pool, "s", {k: kinds[k] for k in ("down-back", "plain", "take-back")}, {"down-back": n, "plain": 2 * n, "take-back": n // 2}, capture_kind))
 
         seen = {}
-        bad_all = without_lookalikes(shuffled(losing), lambda r: r["mv"], seen)
-        groups = {
-            "take-back": [s for s in bad_all if balance(chess.Board(s["pre"]), chess.Board(s["pre"]).turn) < 0],
-            "capture": [s for s in bad_all if balance(chess.Board(s["pre"]), chess.Board(s["pre"]).turn) >= 0],
-        }
-        # The same share of take-backs among the losing captures as the sound ones ended up with.
-        got = len(safe["take-back"]) + len(safe["capture"])
-        behind = round(args.bad * len(safe["take-back"]) / got) if got else args.bad // 4
-        bad = confirm(pool, "b", groups, {"take-back": behind, "capture": args.bad - behind}, lambda r: "take-back" if r.get("_behind") else "capture")
+        bad_all = without_lookalikes(queue("b", losing), lambda r: r["mv"], seen)
+        groups = {"take-back": [r for r in bad_all if behind(r)], "capture": [r for r in bad_all if not behind(r)]}
+        taken = [r for k in ("down", "down-back", "plain", "take-back") for r in safe[k]]
+        back = round(args.bad * sum(1 for r in taken if r.get("_behind")) / len(taken)) if taken else args.bad // 4
+        bad = confirm(pool, "b", groups, {"take-back": back, "capture": args.bad - back}, lambda r: "take-back" if r.get("_behind") else "capture")
 
     out = [p for t in THEMES for p in by_theme[t]]
     out.sort(key=lambda p: (p["lv"], THEMES.index(p["t"]), p["pre"]))
-    rest = safe["capture"] + safe["take-back"] + safe["quiet"] + bad["capture"] + bad["take-back"]
+    rest = safe["down"] + safe["down-back"] + safe["plain"] + safe["take-back"] + safe["quiet"] + bad["capture"] + bad["take-back"]
     for r in out + rest:
         r["id"] = record_id(r)
     records = [{k: p[k] for k in ("id", "pre", "last", "sol", "acc", "t", "lv", "x", "lc") if k in p} for p in out]
@@ -830,8 +899,10 @@ def build_pack(found: dict, sound: dict, losing: dict, args) -> str:
     path = Path(args.out)
     dump(path, records)
     counts = {t: len(by_theme[t]) for t in THEMES}
+    was = {r["id"] for kind in old.values() for r in kind}
     return (f"{path}: {len(out)} puzzles {counts} ({sum(1 for p in out if p.get('lc'))} start from a capture), "
-            f"sound moves { {g: len(v) for g, v in safe.items()} }, bad captures { {g: len(v) for g, v in bad.items()} }")
+            f"sound moves { {g: len(v) for g, v in safe.items()} }, bad captures { {g: len(v) for g, v in bad.items()} }; "
+            f"{sum(1 for r in records if r['id'] in was)} of the earlier pack's {len(was)} records are still in it")
 
 
 def main() -> int:
@@ -846,6 +917,8 @@ def main() -> int:
     ap.add_argument("--out", default=str(ROOT / "docs" / "data" / "pack.json"))
     ap.add_argument("--candidates", default=str(ROOT / "tools" / ".pack_candidates.json"),
                     help="everything the games turned up is kept here, so that the choice and the final check can be redone without playing the games again")
+    ap.add_argument("--keep", default=None,
+                    help="the pack that is being replaced (default: the --out file): its records are tried first, so that a puzzle the player has met keeps its id and its history")
     ap.add_argument("--mine-only", action="store_true", help="play the games and write the candidates file; build no pack")
     ap.add_argument("--select-only", action="store_true", help="play no games: choose and check from the candidates file")
     ap.add_argument("--reid", action="store_true", help="mine nothing: give the records of the existing pack their content-derived ids")

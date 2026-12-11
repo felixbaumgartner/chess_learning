@@ -408,6 +408,8 @@ def build_puzzles(games: list[dict]) -> list[dict]:
                     "theme_label": "Spot the threat",
                     "prompt": f"Your opponent just played {t['last_label']}. What is the threat?",
                     "explanation": f"{t['text']}. In the game you played {t['played_label']}{tail}",
+                    # The app files a threat the player dealt with under "Spot the threat", not under their mistakes.
+                    "handled": t["handled"],
                 }
             )
     return out
@@ -450,7 +452,7 @@ def render_progress(prof: dict, puzzles: list[dict]) -> str:
         state = "on track" if g["on_track"] else "behind the straight-line pace"
         out.append(
             f"Latest {g['category']} rating seen: **{cur}**. Straight-line pace says {g['expected_today']} today, so you are {state}. "
-            f"{g['points_to_go']} points to go."
+            + (f"{g['points_to_go']} {'point' if g['points_to_go'] == 1 else 'points'} to go." if g["points_to_go"] > 0 else "The goal is reached.")
         )
         out.append("")
 

@@ -111,7 +111,11 @@ section.view { display: grid; gap: 32px; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .8rem; color: var(--muted); }
 .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; }
 
-.tbl-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+/* A table wider than its box: the shadow on an edge says there is more that way (it moves with the box, the cover moves with the table). */
+.tbl-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background-color: var(--surface); background-repeat: no-repeat; background-size: 28px 100%, 28px 100%, 12px 100%, 12px 100%;
+  background-position: left center, right center, left center, right center; background-attachment: local, local, scroll, scroll;
+  background-image: linear-gradient(to right, var(--surface) 40%, transparent), linear-gradient(to left, var(--surface) 40%, transparent),
+    radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--ink) 28%, transparent), transparent), radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--ink) 28%, transparent), transparent); }
 table { border-collapse: collapse; width: 100%; font-size: .9rem; }
 th, td { text-align: left; padding: 8px 12px; border-top: 1px solid var(--line); white-space: nowrap; }
 thead th { border-top: 0; font-size: .72rem; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
@@ -155,6 +159,8 @@ ul.plain { margin: 0; padding-left: 1.1rem; display: grid; gap: 6px; }
 .btn { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 7px 14px; font-weight: 500; }
 .btn:hover { border-color: var(--accent); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn.warn { border-color: var(--bad); color: var(--bad); }
+@media (pointer: coarse) { .btn { min-height: 44px; } }
 .btn[disabled] { opacity: .45; cursor: default; }
 .nav { display: flex; gap: 6px; align-items: center; margin-top: 10px; max-width: 480px; }
 .nav .btn { flex: 1; padding: 7px 0; font-family: var(--font-mono); }
@@ -225,6 +231,16 @@ textarea { font-family: var(--font-mono); font-size: .82rem; min-height: 120px; 
 .strip i.now { outline: 2px solid var(--ink); outline-offset: 1px; }
 label.check { display: flex; gap: 8px; align-items: center; font-size: .9rem; color: var(--muted); } label.check input { width: auto; }
 @media (max-width: 480px) { .tabs { gap: 0; } .tabs button { padding: 8px 8px; font-size: .92rem; } .tabs .count { margin-left: 2px; padding: 1px 5px; } }
+/* On a phone seven tabs do not fit in one row, and a sticky Add button would cover the last two. It goes up beside the title instead and the six tabs keep the row. */
+@media (max-width: 600px) {
+  .top { position: relative; }
+  .brand { flex-wrap: wrap; gap: 0 10px; padding-right: 116px; min-height: 42px; }
+  .tabs .spacer { display: none; }
+  .tabs .add-tab { position: absolute; top: 10px; right: 0; border-radius: var(--radius); border-bottom: 0; padding: 9px 12px; font-size: .9rem; }
+  .tabs button:not(.add-tab) { padding: 8px 7px; font-size: .9rem; }
+  th, td { padding: 8px 8px; }
+  thead th { white-space: normal; }
+}
 @media (prefers-reduced-motion: no-preference) { .track .fill, .bar-row .bar i { transition: width .4s ease; } }
 </style>
 </head>
@@ -270,11 +286,11 @@ label.check { display: flex; gap: 8px; align-items: center; font-size: .9rem; co
     <section class="view" id="view-add" hidden></section>
   </main>
 </div>
-<script id="data" type="application/json">{"sample":false,"build":"7f371b0577f0","static":{"themes":{"hung_piece_moved":{"label":"Moved a piece onto an attacked square","short":"Moved into capture","group":"safety","habit":"Before you let go of a piece, look at the square it lands on: count attackers and defenders of that square.","drill":"Blunder-check drill: before every move in your next 5 games, say (in your head) what your opponent captures next.","puzzles":["https://lichess.org/training/hangingPiece","https://lichess.org/training/defensiveMove"]},"hung_piece_ignored":{"label":"Left an attacked piece hanging","short":"Ignored a threat","group":"safety","habit":"After every opponent move ask: what does that move attack now? Check every piece of yours it touches.","drill":"For each opponent move, name its threat before you look at your own ideas.","puzzles":["https://lichess.org/training/hangingPiece","https://lichess.org/training/defensiveMove"]},"hung_piece_unguarded":{"label":"Moved a defender away / unguarded a piece","short":"Removed a defender","group":"safety","habit":"Before moving a piece ask: what was this piece doing? If it was guarding something, that thing needs a new guard first.","drill":"Loose-pieces scan: each move, count your undefended pieces. Two or more is a warning.","puzzles":["https://lichess.org/training/hangingPiece","https://lichess.org/training/capturingDefender"]},"bad_capture":{"label":"Miscounted an exchange","short":"Bad capture","group":"calculation","habit":"Before a capture, count: attackers vs defenders on that square, and trade the cheapest piece first.","drill":"Exchange counting: 10 puzzles a day where you only write down who wins the capture sequence before moving.","puzzles":["https://lichess.org/training/advantage","https://lichess.org/training/short"]},"allowed_tactic":{"label":"Walked into a tactic","short":"Allowed a tactic","group":"safety","habit":"Blunder check: after choosing a move, look for the opponent's checks, captures and threats in the new position before you play it.","drill":"Solve puzzles from the losing side's view: after each solution, say what the previous move should have been.","puzzles":["https://lichess.org/training/fork","https://lichess.org/training/pin","https://lichess.org/training/discoveredAttack"]},"allowed_mate":{"label":"Allowed a forced checkmate","short":"Allowed mate","group":"safety","habit":"Every move, check your king: which enemy pieces point at it, and does it have an escape square (luft)?","drill":"Mate patterns: back-rank, smothered, queen+bishop battery on h7/h2, ladder mate.","puzzles":["https://lichess.org/training/mateIn1","https://lichess.org/training/mateIn2","https://lichess.org/training/backRankMate"]},"missed_mate":{"label":"Missed a forced checkmate","short":"Missed mate","group":"vision","habit":"When your pieces are near the enemy king, look at every check first, even the ones that look silly.","drill":"20 mate-in-1 and mate-in-2 puzzles daily until they feel automatic.","puzzles":["https://lichess.org/training/mateIn1","https://lichess.org/training/mateIn2","https://lichess.org/training/mateIn3"]},"missed_free_piece":{"label":"Did not take free material","short":"Missed free material","group":"vision","habit":"After every opponent move ask: did that move leave something undefended? Scan all captures, every move.","drill":"Hanging-piece puzzles at speed; aim for 90%+ accuracy.","puzzles":["https://lichess.org/training/hangingPiece"]},"missed_tactic":{"label":"Missed a winning tactic","short":"Missed tactic","group":"vision","habit":"Checks, captures, threats: list the forcing moves before considering quiet ones.","drill":"30 minutes of themed tactics a day (forks, pins, skewers, discovered attacks).","puzzles":["https://lichess.org/training/fork","https://lichess.org/training/pin","https://lichess.org/training/skewer","https://lichess.org/training/discoveredAttack"]},"missed_opportunity":{"label":"Did not punish an opponent error","short":"Missed chance","group":"vision","habit":"When the opponent plays something odd, pause: odd moves are often mistakes.","drill":"Review opponent blunders in your own games and find the punishment.","puzzles":["https://lichess.org/training/advantage"]},"positional":{"label":"Positional or strategic slip","short":"Positional slip","group":"strategy","habit":"With no tactic available: improve your worst-placed piece, or contest an open file.","drill":"Low priority below 1500. Fix the tactical themes first.","puzzles":[]}},"flags":{"missed_threat":"the threat was already on the board before your move","too_fast":"played almost instantly","time_trouble":"played in time trouble","long_think":"played after a long think","while_winning":"you were clearly winning","while_losing":"you were already clearly worse","opp_just_blundered":"the opponent had just made a mistake","missed_mate":"a forced mate was available","missed_win":"a winning move was available instead"},"groups":{"safety":"Safety (giving material or mate away)","vision":"Vision (missing what was there to win)","calculation":"Calculation (miscounting a sequence)","strategy":"Strategy (no immediate tactic)"},"opening_issues":{"never_castled":"Your king never castled.","late_castling":"You castled late (after move 12).","early_queen":"Your queen came out in the first 5 moves.","moved_piece_twice":"You moved the same piece more than once before finishing development.","slow_development":"Only two or fewer minor pieces were developed by move 10.","too_many_pawn_moves":"Six or more of your first 10 moves were pawn moves."}},"plan":{"checklist":[{"step":"Their move","text":"What did the opponent's last move change? What does it attack, and what did it stop defending?"},{"step":"Forcing moves","text":"Look at every check, capture and threat you have, even the ones that look bad."},{"step":"Pick a candidate","text":"Choose the move you want. If nothing is forcing, improve your worst piece."},{"step":"Blunder check","text":"Picture the board after your move. What are their checks, captures and threats now? Only then move."}],"week":[{"what":"Daily workout","how_much":"about 20 min","how":"The Today tab in the app: a one-minute board-vision warm-up, your own mistakes, safe-or-blunder, a tactics set on your focus theme, then the day's extra. Accuracy over speed: aim for 85%+, no guessing."},{"what":"Rapid games","how_much":"3-5 per week","how":"15|10 or 10-minute games. No bullet. Stop for the day after two losses in a row."},{"what":"Review every game","how_much":"15 min each","how":"First find your three worst moves on your own. Then add the game in the app (or share the PGN) for the engine review and compare."},{"what":"Sparring with the safety net","how_much":"2-3 games per week","how":"A full game against the engine in the Play tab. It stops you when you blunder: work out why before you take the move back."},{"what":"Endgames","how_much":"twice a week, in the workout","how":"One ending from the endgame gym in the Play tab. Play it out against the engine until you win it three times in a row without a stop or a hint."},{"what":"Openings","how_much":"20 min, once a week","how":"Only fix what your reviews showed: the Opening leaks drill has the positions, up to move 12. No memorising beyond that."},{"what":"Weekly check-in","how_much":"10 min, Sunday","how":"Read the Progress tab (or PROGRESS.md). If the top error type changed, change what you drill."}],"phases":[{"key":"safety","title":"Stop giving pieces away","weeks":[1,6],"rating":[1050,1150],"why":"Below 1200 most games are decided by a piece left hanging or a one-move threat that went unnoticed. Fixing this alone is worth 100+ points.","work":["Use the four-step checklist on every move until it is automatic.","Puzzles: hanging pieces, mate in 1, mate in 2. Slow and accurate.","Opening principles only: centre pawn, knights and bishops out, castle by move 10, do not move a piece twice.","Endgames: checkmate with king and queen, and with king and rook, without thinking."],"targets":{"blunders_per_game":2.5,"note":"Hung-piece errors (the three 'safety' types) cut in half."},"from":"2026-12-02","to":"2027-01-12"},{"key":"tactics","title":"See the standard tactics","weeks":[7,12],"rating":[1150,1250],"why":"Once you stop giving material away, games are won by spotting the opponent's loose pieces first.","work":["Themed puzzles: forks, pins, skewers, discovered attacks, removing the defender, back-rank mates.","Before each move, count the opponent's undefended pieces. Two or more usually means a tactic exists.","Pick one simple repertoire and stay with it: one first move as White, one reply to 1.e4, one reply to 1.d4.","Endgames: king and pawn versus king (opposition, the square of the pawn)."],"targets":{"blunders_per_game":2.0,"note":"'Missed free material' and 'missed tactic' errors trending down."},"from":"2027-01-13","to":"2027-02-23"},{"key":"calculation","title":"Calculate and convert","weeks":[13,18],"rating":[1250,1375],"why":"At 1300 opponents stop collapsing on their own. You need to calculate two or three moves reliably and win the won games.","work":["Calculation puzzles: write down the full line before touching a piece. Check all of it.","When ahead: trade pieces, not pawns; shut down counterplay before attacking; keep the blunder check going.","Time: use most of your clock. Slow down whenever there is contact between the armies.","Endgames: basic rook endings (cut the king off, rook behind the passed pawn, the Lucena and Philidor ideas)."],"targets":{"blunders_per_game":1.5,"note":"Win at least 80% of the games where you reach a clearly winning position."},"from":"2027-02-24","to":"2027-04-06"},{"key":"planning","title":"Play with a plan","weeks":[19,26],"rating":[1375,1500],"why":"With tactics under control, the remaining points come from better piece placement and from knowing your openings' typical middlegames.","work":["Quiet positions: improve the worst piece, put rooks on open files, create and attack a weakness.","Study the pawn structures your own openings lead to, using your own games as the examples.","Deepen the repertoire only where your results by opening are poor.","Keep the daily tactics. They are never finished."],"targets":{"blunders_per_game":1.2,"note":"Accuracy steady across all three phases of the game."},"from":"2027-04-07","to":"2027-06-01"}],"current":0},"cfg":{"usernames":[],"start_rating":1050,"target_rating":1500,"start_date":"2026-12-02","target_date":"2027-06-02","goal_category":"rapid","ratings":[{"date":"2026-12-09","category":"rapid","rating":1100}]},"games_full":[]}</script>
-<script src="app/chess.js?v=7f371b0577f0"></script>
-<script src="app/core.js?v=7f371b0577f0"></script>
-<script src="app/gym.js?v=7f371b0577f0"></script>
-<script src="app/engine.js?v=7f371b0577f0"></script>
+<script id="data" type="application/json">{"sample":false,"build":"e3e82ee14be8","static":{"themes":{"hung_piece_moved":{"label":"Moved a piece onto an attacked square","short":"Moved into capture","group":"safety","habit":"Before you let go of a piece, look at the square it lands on: count attackers and defenders of that square.","drill":"Blunder-check drill: before every move in your next 5 games, say (in your head) what your opponent captures next.","puzzles":["https://lichess.org/training/hangingPiece","https://lichess.org/training/defensiveMove"]},"hung_piece_ignored":{"label":"Left an attacked piece hanging","short":"Ignored a threat","group":"safety","habit":"After every opponent move ask: what does that move attack now? Check every piece of yours it touches.","drill":"For each opponent move, name its threat before you look at your own ideas.","puzzles":["https://lichess.org/training/hangingPiece","https://lichess.org/training/defensiveMove"]},"hung_piece_unguarded":{"label":"Moved a defender away / unguarded a piece","short":"Removed a defender","group":"safety","habit":"Before moving a piece ask: what was this piece doing? If it was guarding something, that thing needs a new guard first.","drill":"Loose-pieces scan: each move, count your undefended pieces. Two or more is a warning.","puzzles":["https://lichess.org/training/hangingPiece","https://lichess.org/training/capturingDefender"]},"bad_capture":{"label":"Miscounted an exchange","short":"Bad capture","group":"calculation","habit":"Before a capture, count: attackers vs defenders on that square, and trade the cheapest piece first.","drill":"Exchange counting: 10 puzzles a day where you only write down who wins the capture sequence before moving.","puzzles":["https://lichess.org/training/advantage","https://lichess.org/training/short"]},"allowed_tactic":{"label":"Walked into a tactic","short":"Allowed a tactic","group":"safety","habit":"Blunder check: after choosing a move, look for the opponent's checks, captures and threats in the new position before you play it.","drill":"Solve puzzles from the losing side's view: after each solution, say what the previous move should have been.","puzzles":["https://lichess.org/training/fork","https://lichess.org/training/pin","https://lichess.org/training/discoveredAttack"]},"allowed_mate":{"label":"Allowed a forced checkmate","short":"Allowed mate","group":"safety","habit":"Every move, check your king: which enemy pieces point at it, and does it have an escape square (luft)?","drill":"Mate patterns: back-rank, smothered, queen+bishop battery on h7/h2, ladder mate.","puzzles":["https://lichess.org/training/mateIn1","https://lichess.org/training/mateIn2","https://lichess.org/training/backRankMate"]},"missed_mate":{"label":"Missed a forced checkmate","short":"Missed mate","group":"vision","habit":"When your pieces are near the enemy king, look at every check first, even the ones that look silly.","drill":"20 mate-in-1 and mate-in-2 puzzles daily until they feel automatic.","puzzles":["https://lichess.org/training/mateIn1","https://lichess.org/training/mateIn2","https://lichess.org/training/mateIn3"]},"missed_free_piece":{"label":"Did not take free material","short":"Missed free material","group":"vision","habit":"After every opponent move ask: did that move leave something undefended? Scan all captures, every move.","drill":"Hanging-piece puzzles at speed; aim for 90%+ accuracy.","puzzles":["https://lichess.org/training/hangingPiece"]},"missed_tactic":{"label":"Missed a winning tactic","short":"Missed tactic","group":"vision","habit":"Checks, captures, threats: list the forcing moves before considering quiet ones.","drill":"30 minutes of themed tactics a day (forks, pins, skewers, discovered attacks).","puzzles":["https://lichess.org/training/fork","https://lichess.org/training/pin","https://lichess.org/training/skewer","https://lichess.org/training/discoveredAttack"]},"missed_opportunity":{"label":"Did not punish an opponent error","short":"Missed chance","group":"vision","habit":"When the opponent plays something odd, pause: odd moves are often mistakes.","drill":"Review opponent blunders in your own games and find the punishment.","puzzles":["https://lichess.org/training/advantage"]},"positional":{"label":"Positional or strategic slip","short":"Positional slip","group":"strategy","habit":"With no tactic available: improve your worst-placed piece, or contest an open file.","drill":"Low priority below 1500. Fix the tactical themes first.","puzzles":[]}},"flags":{"missed_threat":"the threat was already on the board before your move","too_fast":"played almost instantly","time_trouble":"played in time trouble","long_think":"played after a long think","while_winning":"you were clearly winning","while_losing":"you were already clearly worse","opp_just_blundered":"the opponent had just made a mistake","missed_mate":"a forced mate was available","missed_win":"a winning move was available instead"},"groups":{"safety":"Safety (giving material or mate away)","vision":"Vision (missing what was there to win)","calculation":"Calculation (miscounting a sequence)","strategy":"Strategy (no immediate tactic)"},"opening_issues":{"never_castled":"Your king never castled.","late_castling":"You castled late (after move 12).","early_queen":"Your queen came out in the first 5 moves.","moved_piece_twice":"You moved the same piece more than once before finishing development.","slow_development":"Only two or fewer minor pieces were developed by move 10.","too_many_pawn_moves":"Six or more of your first 10 moves were pawn moves."}},"plan":{"checklist":[{"step":"Their move","text":"What did the opponent's last move change? What does it attack, and what did it stop defending?"},{"step":"Forcing moves","text":"Look at every check, capture and threat you have, even the ones that look bad."},{"step":"Pick a candidate","text":"Choose the move you want. If nothing is forcing, improve your worst piece."},{"step":"Blunder check","text":"Picture the board after your move. What are their checks, captures and threats now? Only then move."}],"week":[{"what":"Daily workout","how_much":"15 to 20 min","how":"The Today tab in the app: a one-minute board-vision warm-up, your own mistakes, safe-or-blunder, a tactics set on your focus theme, then the day's extra. Accuracy over speed: aim for 85%+, no guessing."},{"what":"Rapid games","how_much":"3-5 per week","how":"15|10 or 10-minute games. No bullet. Stop for the day after two losses in a row."},{"what":"Review every game","how_much":"15 min each","how":"First find your three worst moves on your own. Then add the game in the app (or share the PGN) for the engine review and compare."},{"what":"Sparring with the safety net","how_much":"2-3 games per week","how":"A full game against the engine in the Play tab. It stops you when you blunder: work out why before you take the move back."},{"what":"Endgames","how_much":"twice a week, in the workout","how":"One ending from the endgame gym in the Play tab. Play it out against the engine until you win it three times in a row without a stop or a hint."},{"what":"Openings","how_much":"20 min, once a week","how":"Only fix what your reviews showed: the Opening leaks drill has the positions, up to move 12. No memorising beyond that."},{"what":"Weekly check-in","how_much":"10 min, Sunday","how":"Read the Progress tab (or PROGRESS.md). If the top error type changed, change what you drill."}],"phases":[{"key":"safety","title":"Stop giving pieces away","weeks":[1,6],"rating":[1050,1150],"why":"Below 1200 most games are decided by a piece left hanging or a one-move threat that went unnoticed. Fixing this alone is worth 100+ points.","work":["Use the four-step checklist on every move until it is automatic.","Puzzles: hanging pieces, mate in 1, mate in 2. Slow and accurate.","Opening principles only: centre pawn, knights and bishops out, castle by move 10, do not move a piece twice.","Endgames: checkmate with king and queen, and with king and rook, without thinking."],"targets":{"blunders_per_game":2.5,"note":"Hung-piece errors (the three 'safety' types) cut in half."},"from":"2026-12-02","to":"2027-01-12"},{"key":"tactics","title":"See the standard tactics","weeks":[7,12],"rating":[1150,1250],"why":"Once you stop giving material away, games are won by spotting the opponent's loose pieces first.","work":["Themed puzzles: forks, pins, skewers, discovered attacks, removing the defender, back-rank mates.","Before each move, count the opponent's undefended pieces. Two or more usually means a tactic exists.","Pick one simple repertoire and stay with it: one first move as White, one reply to 1.e4, one reply to 1.d4.","Endgames: king and pawn versus king (opposition, the square of the pawn)."],"targets":{"blunders_per_game":2.0,"note":"'Missed free material' and 'missed tactic' errors trending down."},"from":"2027-01-13","to":"2027-02-23"},{"key":"calculation","title":"Calculate and convert","weeks":[13,18],"rating":[1250,1375],"why":"At 1300 opponents stop collapsing on their own. You need to calculate two or three moves reliably and win the won games.","work":["Calculation puzzles: write down the full line before touching a piece. Check all of it.","When ahead: trade pieces, not pawns; shut down counterplay before attacking; keep the blunder check going.","Time: use most of your clock. Slow down whenever there is contact between the armies.","Endgames: basic rook endings (cut the king off, rook behind the passed pawn, the Lucena and Philidor ideas)."],"targets":{"blunders_per_game":1.5,"note":"Win at least 80% of the games where you reach a clearly winning position."},"from":"2027-02-24","to":"2027-04-06"},{"key":"planning","title":"Play with a plan","weeks":[19,26],"rating":[1375,1500],"why":"With tactics under control, the remaining points come from better piece placement and from knowing your openings' typical middlegames.","work":["Quiet positions: improve the worst piece, put rooks on open files, create and attack a weakness.","Study the pawn structures your own openings lead to, using your own games as the examples.","Deepen the repertoire only where your results by opening are poor.","Keep the daily tactics. They are never finished."],"targets":{"blunders_per_game":1.2,"note":"Accuracy steady across all three phases of the game."},"from":"2027-04-07","to":"2027-06-01"}],"current":0},"cfg":{"usernames":[],"start_rating":1050,"target_rating":1500,"start_date":"2026-12-02","target_date":"2027-06-02","goal_category":"rapid","ratings":[{"date":"2026-12-09","category":"rapid","rating":1100}]},"games_full":[]}</script>
+<script src="app/chess.js?v=e3e82ee14be8"></script>
+<script src="app/core.js?v=e3e82ee14be8"></script>
+<script src="app/gym.js?v=e3e82ee14be8"></script>
+<script src="app/engine.js?v=e3e82ee14be8"></script>
 <script>
 (function () {
 "use strict";
@@ -365,7 +381,7 @@ function renderHeader() {
     '</span><span>goal <strong class="num">' + g.target_rating + "</strong> by " + esc(g.target_date) + " · " + g.days_left + " days left</span></div>" +
     '<div class="track" role="img" aria-label="Rating progress from ' + g.start_rating + " to " + g.target_rating + '"><div class="fill" style="width:' + pct(cur == null ? g.start_rating : cur) + '%"></div>' +
     '<div class="pace" style="left:' + pct(g.expected_today) + '%" title="Straight-line pace today: ' + g.expected_today + '"></div></div>' +
-    '<div class="goal-line"><span>' + (cur == null ? "No " + esc(g.category) + " rating yet: enter it under Add game" : (g.on_track ? "On pace" : "Behind pace") + " (pace today: " + g.expected_today + ")") + "</span><span>" + g.points_to_go + " points to go</span></div>";
+    '<div class="goal-line"><span>' + (cur == null ? "No " + esc(g.category) + " rating yet: enter it under Add game" : (g.on_track ? "On pace" : "Behind pace") + " (pace today: " + g.expected_today + ")") + "</span><span>" + (g.points_to_go > 0 ? g.points_to_go + (g.points_to_go === 1 ? " point" : " points") + " to go" : "goal reached") + "</span></div>";
   $("#sample-banner").hidden = !D.sample;
 }
 
@@ -429,7 +445,7 @@ function insightsHTML() {
   const tilt = ses && ses.after_loss.n >= 3 && ses.otherwise.n >= 3;
   if (tilt) tiles += '<div class="stat"><span class="label">Right after a loss</span><span class="v">' + ses.after_loss.score_pct + '%</span><span class="d">Your score in the ' + ses.after_loss.n + " games started within 75 minutes of a loss. Otherwise: " + ses.otherwise.score_pct + "%.</span></div>";
   if (dec && dec.rows.length) {
-    h += '<div class="two"><div class="block"><h2>What decided the games you did not win</h2><p class="muted">For each of your ' + dec.games + " losses and draws: the one error that cost the most while the game was still open.</p><div class=\"bars\">" +
+    h += '<div class="two"><div class="block"><h2>What decided the games you did not win</h2><p class="muted">For ' + (dec.games === 1 ? "the one game you did not win" : "each of the " + dec.games + " games you did not win") + ": the one error that cost the most while the game was still open.</p><div class=\"bars\">" +
       dec.rows.map(r => { const ex = r.examples[r.examples.length - 1]; return barRow(r.label, r.count + "x", r.share + "%", r.share) + '<div style="margin-top:-6px;font-size:.85rem"><button class="linkish" data-open-game="' + esc(ex.game) + '">e.g. ' + esc(ex.label) + " vs " + esc(ex.opponent) + "</button></div>"; }).join("") +
       "</div>" + (dec.none ? '<p class="muted" style="font-size:.8rem">' + dec.none + (dec.none === 1 ? " game" : " games") + " had no single big error: lost bit by bit.</p>" : "") + "</div>" +
       '<div class="block"><h2>Habits in numbers</h2>' + (tiles ? '<div class="stats">' + tiles + "</div>" : '<p class="muted">These fill in after a few more games.</p>') +
@@ -455,7 +471,7 @@ function renderProgress() {
       '<div class="focus-item"><div class="n">' + (i + 1) + '</div><div class="body"><h3>' + esc(f.title) + '</h3><p class="muted">' + esc(f.why) + "</p><dl><dt>Habit</dt><dd>" + esc(f.habit) + "</dd><dt>Drill</dt><dd>" + esc(f.drill) + "</dd>" +
       (f.puzzles.length ? "<dt>Puzzles</dt><dd>" + f.puzzles.map(u => '<a href="' + esc(u) + '" target="_blank" rel="noopener">' + esc(u.split("/").pop()) + "</a>").join(", ") + "</dd>" : "") + "</dl></div></div>").join("") + "</div></div>";
   }
-  h += '<div class="block"><h2>Last ' + r.games + " games</h2><div class=\"stats\">" +
+  h += '<div class="block"><h2>' + (r.games === 1 ? "Your last game" : "Last " + r.games + " games") + "</h2><div class=\"stats\">" +
     '<div class="stat"><span class="label">Blunders per game</span><span class="v">' + fmt(r.blunders_per_game, 2) + "</span>" + delta(r.blunders_per_game, e && e.blunders_per_game, true) + "</div>" +
     '<div class="stat"><span class="label">Mistakes per game</span><span class="v">' + fmt(r.mistakes_per_game, 2) + "</span>" + delta(r.mistakes_per_game, e && e.mistakes_per_game, true) + "</div>" +
     '<div class="stat"><span class="label">Accuracy</span><span class="v">' + fmt(r.accuracy) + "</span>" + delta(r.accuracy, e && e.accuracy, false) + "</div>" +
@@ -503,9 +519,9 @@ function renderGames() {
   const el = $("#view-games");
   if (!D.games.length) { el.innerHTML = '<div class="empty"><h2>No games yet</h2><p>Analysed games show up here with a move-by-move review.</p><div class="btns"><button class="btn primary" data-goto="add">Add a game</button></div></div>'; return; }
   if (review) return renderReview();
-  el.innerHTML = '<div class="block"><h2>Analysed games</h2><div class="tbl-wrap"><table><thead><tr><th>Date</th><th>Opponent</th><th>As</th><th>Result</th><th class="num">Accuracy</th><th class="num">??</th><th class="num">?</th><th>Opening</th></tr></thead><tbody>' +
-    D.games.map((g, i) => '<tr class="click" data-g="' + i + '"><td class="mono">' + esc(g.date || "-") + '</td><td><button class="linkish" data-g="' + i + '">' + esc(g.opponent) + (g.opponent_rating ? " (" + esc(g.opponent_rating) + ")" : "") + "</button></td><td>" + esc(g.player) +
-      '</td><td><span class="pill ' + esc(g.result) + '">' + esc(g.result) + '</span></td><td class="num mono">' + fmt(g.you.accuracy) + '</td><td class="num mono">' + esc(g.you.blunder) + '</td><td class="num mono">' + esc(g.you.mistake) + "</td><td>" + esc(g.opening) + "</td></tr>").join("") +
+  el.innerHTML = '<div class="block"><h2>Analysed games</h2><div class="tbl-wrap"><table><thead><tr><th>Date</th><th>Opponent</th><th>Result</th><th>As</th><th class="num">Accuracy</th><th class="num">??</th><th class="num">?</th><th>Opening</th></tr></thead><tbody>' +
+    D.games.map((g, i) => '<tr class="click" data-g="' + i + '"><td class="mono">' + esc(g.date || "-") + '</td><td><button class="linkish" data-g="' + i + '">' + esc(g.opponent) + (g.opponent_rating ? " (" + esc(g.opponent_rating) + ")" : "") + "</button></td><td><span class=\"pill " + esc(g.result) + '">' + esc(g.result) + "</span></td><td>" + esc(g.player) +
+      '</td><td class="num mono">' + fmt(g.you.accuracy) + '</td><td class="num mono">' + esc(g.you.blunder) + '</td><td class="num mono">' + esc(g.you.mistake) + "</td><td>" + esc(g.opening) + "</td></tr>").join("") +
     "</tbody></table></div>" + (D.games_total > D.games.length ? '<p class="muted">Showing the latest ' + D.games.length + " of " + D.games_total + " games. Older ones still count in the statistics.</p>" : "") + "</div>";
 }
 function openGame(i, keepScroll) {
@@ -525,6 +541,13 @@ function evalChartSVG(g, ply) {
   g.errors.forEach(e => { if (e["class"] === "inaccuracy") return; const p = g.plies[e.ply - 1]; s += '<circle cx="' + x(e.ply) + '" cy="' + yv(p[2]) + '" r="3.5" fill="' + cssVar(e["class"] === "blunder" ? "--bad" : "--warn") + '"/>'; });
   return s + '<line x1="' + x(ply) + '" x2="' + x(ply) + '" y1="0" y2="' + H + '" stroke="' + cssVar("--ink") + '" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>';
 }
+/* The engine's score in words: "#-3" is a mate for Black, "+1.2" is in pawns from White's side. */
+function scoreText(t, san) {
+  const m = /^#(-?)(\d+)$/.exec(t || "");
+  if (/#$/.test(san || "")) return "Checkmate.";
+  if (m) return (m[1] ? "Black" : "White") + " has a forced mate in " + m[2] + ".";
+  return 'Engine\u2019s score after the move: <span class="mono">' + esc(t) + "</span> (in pawns; plus means White is better).";
+}
 /* "Play on from here" needs a position with a move left in it. */
 function playHere(id, ply) {
   const full = App.games[id], fen = full ? (ply ? full.plies[ply - 1].fen : full.start_fen) : null, over = !fen || safely(() => U.board(fen).game_over(), true);
@@ -541,8 +564,8 @@ function renderReview() {
       (err.flags.length || err.spent != null ? '<p class="muted" style="font-size:.85rem">' + esc(err.flags.concat(err.spent != null ? [Math.round(err.spent) + "s spent on the move"] : []).join(" · ")) + "</p>" : "") + "</div>";
   } else if (cur) {
     const mover = cur[4] ? "You" : "Opponent";
-    detail = '<div class="card"><div class="label">' + mover + " played</div><h3 class=\"mono\">" + (no0 + Math.floor((ply - 1 + off) / 2)) + ((ply - 1 + off) % 2 ? "... " : ". ") + esc(cur[0]) + (SYM[cur[3]] || "") + '</h3><p class="muted">Engine eval after the move: <span class="mono">' + esc(cur[7]) + "</span> (White's view)" +
-      (cur[3] && cur[5] ? ". Engine preferred <span class=\"mono\">" + esc(cur[5]) + "</span>" : "") + ".</p></div>";
+    detail = '<div class="card"><div class="label">' + mover + " played</div><h3 class=\"mono\">" + (no0 + Math.floor((ply - 1 + off) / 2)) + ((ply - 1 + off) % 2 ? "... " : ". ") + esc(cur[0]) + (SYM[cur[3]] || "") + '</h3><p class="muted">' + scoreText(cur[7], cur[0]) +
+      (cur[3] && cur[5] ? " The engine preferred <span class=\"mono\">" + esc(cur[5]) + "</span>." : "") + "</p></div>";
   } else {
     detail = '<div class="card"><div class="label">Start position</div><p class="muted">Step through with the buttons or the arrow keys. Red and orange dots on the chart are your blunders and mistakes.</p></div>';
   }
@@ -559,7 +582,7 @@ function renderReview() {
   el.innerHTML = '<div class="block"><div><button class="linkish" id="back">&larr; All games</button></div><h2>' + esc(g.headline) + '</h2><p class="muted">' + [g.date, g.tc, g.opening, g.moves + " moves"].filter(Boolean).map(esc).join(" · ") +
     (Core._.webLink(g.link) ? ' · <a href="' + esc(g.link) + '" target="_blank" rel="noopener">open on site</a>' : "") + "</p></div>" +
     '<div class="split"><div><div class="board" id="rboard">' + boardHTML(review.pos[ply], { flip: g.player === "black", last: cur ? uciSquares(cur[6]) : null }) + "</div>" +
-    '<div class="nav"><button class="btn" data-go="start" aria-label="First move">|&lt;</button><button class="btn" data-go="prev" aria-label="Previous move">&lt;</button><button class="btn" data-go="next" aria-label="Next move">&gt;</button><button class="btn" data-go="end" aria-label="Last move">&gt;|</button></div><div class="btns" style="margin-top:10px">' + playHere(g.id, ply) + '</div></div>' +
+    '<div class="nav"><button class="btn" data-go="start" aria-label="First move"' + (ply ? "" : " disabled") + '>|&lt;</button><button class="btn" data-go="prev" aria-label="Previous move"' + (ply ? "" : " disabled") + '>&lt;</button><button class="btn" data-go="next" aria-label="Next move"' + (ply < g.plies.length ? "" : " disabled") + '>&gt;</button><button class="btn" data-go="end" aria-label="Last move"' + (ply < g.plies.length ? "" : " disabled") + '>&gt;|</button></div><div class="btns" style="margin-top:10px">' + playHere(g.id, ply) + '</div></div>' +
     '<div class="panel">' + detail + '<div class="chart" style="padding:0;overflow:hidden">' + evalChartSVG(g, ply) + '</div><div class="movelist" id="movelist">' + ml + "</div>" +
     (keyErrs.length ? '<div class="chips">' + keyErrs.map(e => '<button class="chip c-' + TONE[e["class"]] + '" data-ply="' + e.ply + '">' + esc(e.label) + (SYM[e["class"]] || "") + "</button>").join("") + "</div>" : "") + "</div></div>" +
     '<div class="two"><div class="block"><h3>Scorecard</h3><div class="tbl-wrap"><table><thead><tr><th></th><th class="num">You</th><th class="num">Opponent</th></tr></thead><tbody>' +
@@ -672,7 +695,8 @@ function renderBadge() {
 let T = { theme: "all" }, R = null;
 const inFilter = p => T.theme === "all" || p.theme === T.theme;
 const drillLabel = t => t === "threat" ? "Spot the threat" : D.themes[t].short;
-const RUN_TITLE = { deck: "Your mistakes", pack: "Tactics", safe: "Safe or blunder?", vision: "Board vision", punish: "Punish it", leaks: "Opening leaks" };
+const RUN_TITLE = { deck: "Your mistakes", pack: "Tactics", safe: "Safe or blunder?", vision: "Board vision", punish: "Punish it", leaks: "Opening leaks", threats: "Spot the threat" };
+const DECK_RUN = 10; // a round started from the Train tab: what else is due stays due, "Another round" goes on
 const PACK_BLURB = {
   hanging: "A piece or pawn is simply there to be taken. Take it.", mate1: "One move ends the game.", fork: "One piece attacks two things at once.",
   pin: "Two pieces on one line. The one in front cannot move without losing the one behind it, or has to move and loses it.", mate2: "Two moves, forced.",
@@ -701,6 +725,7 @@ function runItems(key, o) {
   if (key === "pack") return Gym.pickPack(PACK, { themes: o.pack ? [o.pack] : null, rating: G.rating, n: o.count || 8, srs: srs, today: today(), seed: seed });
   if (key === "punish") return pickDue(X.punish, o.count || 6, seed);
   if (key === "leaks") return pickDue(X.leaks, o.count || 6, seed);
+  if (key === "threats") return pickDue(D.spotted || [], o.count || 6, seed);
   if (key === "safe") return Gym.safeItems(X.games, PACK, o.count || 8, seed);
   if (key === "vision") return Gym.visionItems(Gym.visionPositions(X.games, PACK), o.count || 6, seed);
   return [];
@@ -769,10 +794,11 @@ function hubCard(o) {
 const accText = skill => { const a = Gym.skillAcc(G, skill); return a ? a.pct + "% right in your last " + a.recent : "not tried yet"; };
 function renderHub(el) {
   const due = D.puzzles.filter(isDue).length, learned = D.puzzles.filter(p => (srs[p.id] || {}).box >= 3).length, has = X.games.length > 0;
-  let h = '<div class="block"><h2>Train</h2><p class="muted">Short runs of six to eight positions. Every answer counts towards today\'s workout and your level.</p><div class="cards">';
+  let h = '<div class="block"><h2>Train</h2><p class="muted">Short runs of six to ten positions. Every answer counts towards today\'s workout and your level.</p><div class="cards">';
   h += D.puzzles.length
     ? hubCard({ label: due + " due now", title: "Your mistakes, replayed", text: nPos(D.puzzles.length) + " from your own games, " + learned + " learned. Find the better move, or spot the threat you missed. Solved ones come back after 1, 3, 7, 16 and 35 days.", run: "deck", btn: due ? "Start" : "Practise anyway", all: !due, primary: due > 0 })
-    : hubCard({ label: "needs your games", title: "Your mistakes, replayed", text: "Each mistake in a game you add puts you back at the moment before the error and asks for the better move.", goto: "add", btn: "Add a game" });
+    : hubCard({ label: has ? "none so far" : "needs your games", title: "Your mistakes, replayed", text: (has ? "No costly mistake in the games you have added so far. " : "") + "Each mistake in a game you add puts you back at the moment before the error and asks for the better move.", goto: "add", btn: "Add a game" });
+  if (has) h += hubCard({ label: D.spotted.length ? nPos(D.spotted.length) : "none found so far", title: "Spot the threat", text: "Moments from your games where your opponent's move carried a real threat and you dealt with it. Name the threat again: asking \"what does that move want?\" every time is the habit.", run: "threats", disabled: !D.spotted.length });
   h += hubCard({ label: accText("safe"), title: "Safe or blunder?", text: "A move is about to be played" + (has ? ", yours or your opponent's" : "") + ". Decide whether it loses something before you see the answer. This is the blunder check, drilled on its own.", run: "safe" });
   h += hubCard({ label: accText("vision"), title: "Board vision", text: "Tap the pieces nothing defends, count the checks. One minute. Seeing these at a glance is what stops one-move blunders.", run: "vision" });
   h += hubCard({ label: X.punish.length ? nPos(X.punish.length) : "needs your games", title: "Punish it", text: "Moments from your own games where your opponent went wrong. Find the move that makes them pay.", run: "punish", disabled: !X.punish.length });
@@ -815,8 +841,9 @@ function renderRunEnd(el) {
     return;
   }
   const pl = todayPlan(), next = pl.blocks.find(b => !b.done && !b.manual), rated = R.key === "pack" && G.rating !== R.rating0;
+  const left = R.key === "deck" ? D.puzzles.filter(p => isDue(p) && inFilter(p)).length : 0;
   el.innerHTML = '<div class="block"><div class="card good"><div class="label">Run complete · ' + esc(R.title) + "</div><h2>" + R.first + " of " + R.total + " right first time</h2><p>+" + (R.xp + R.bonus) + " XP" +
-    (R.bonus ? ", " + R.bonus + " of it for today's workout" : "") + "." + (rated ? " Trainer rating " + R.rating0 + " → " + G.rating + "." : "") + '</p><p class="muted">Today\'s workout: ' + pl.done + " of " + pl.total + " done" + (pl.complete ? ". That is all of it." : ".") +
+    (R.bonus ? ", " + R.bonus + " of it for today's workout" : "") + "." + (rated ? " Trainer rating " + R.rating0 + " → " + G.rating + "." : "") + (R.key === "deck" && left ? " " + nPos(left) + " more from your games " + (left === 1 ? "is" : "are") + " due: \"Another round\" goes on." : "") + '</p><p class="muted">Today\'s workout: ' + pl.done + " of " + pl.total + " done" + (pl.complete ? ". That is all of it." : ".") +
     '</p><div class="btns">' + (next ? '<button class="btn primary" data-block="' + next.key + '">Next: ' + esc(next.title) + "</button>" : "") + '<button class="btn' + (next ? "" : " primary") + '" id="run-again">Another round</button><button class="btn" id="run-back">All drills</button><button class="btn" data-goto="today">Today</button></div></div></div>';
 }
 /* The choice of piece for a pawn that reaches the last rank sits on the board itself: on a phone the panel is below the screen. */
@@ -909,7 +936,7 @@ function tryMove(from, to, piece) {
   if (st.accept.indexOf(uci) >= 0) return acceptMove(c, uci, false);
   // The move from the game is what the drill is there to replace: it is never "also good".
   if (c.stage === 0 && uci === p.played_uci) return rejectMove(c, uci);
-  if (c.checked[key] === "slower" || c.checked[key] === "close") { c.tone = "mild"; c.msg = c.checked[key] === "slower" ? SLOWER_MATE : CLOSE_MOVE; return renderTrainer(); }
+  if (c.checked[key] === "slower" || c.checked[key] === "close") { c.looked = c.checked[key]; c.tone = "mild"; c.msg = c.checked[key] === "slower" ? SLOWER_MATE : CLOSE_MOVE; return renderTrainer(); }
   if (engineChecks(p) && !c.checked[key]) return verifyMove(c, uci);
   rejectMove(c, uci);
 }
@@ -939,7 +966,9 @@ function acceptMove(c, uci, alt) {
   c.solved = true; c.step = onLine ? c.stage * 2 + 1 : c.stage * 2;
   c.tone = "good";
   c.msg = alt ? "Also strong: the engine rates your move about as highly as its own first choice." : R.retried[p.id] ? (c.failed ? "Correct. It is back tomorrow." : "Correct this time. It is back tomorrow.")
-    : c.failed ? "Correct. It comes back once more so it sticks." : p.kind === "threat" ? "Yes, that is the threat." : "Correct, first try.";
+    : c.failed ? "Correct. It comes back once more so it sticks." : p.kind === "threat" ? "Yes, that is the threat."
+    // A good move that was sent back for a better one is no miss, but it was not the first try either.
+    : c.looked ? (c.looked === "slower" ? "Correct. That is the quicker mate." : "Correct. That is the stronger move.") : "Correct, first try.";
   finish(!c.failed);
   renderTrainer();
 }
@@ -984,7 +1013,7 @@ async function verifyMove(c, uci) {
   if (ok) return acceptMove(c, uci, true);
   // A slower forced mate still wins the game, and a move the two looks disagree about is not proven worse:
   // neither is the answer, and neither is a miss.
-  if (slower || close) { c.tone = "mild"; c.msg = slower ? SLOWER_MATE : CLOSE_MOVE; return renderTrainer(); }
+  if (slower || close) { c.looked = slower ? "slower" : "close"; c.tone = "mild"; c.msg = slower ? SLOWER_MATE : CLOSE_MOVE; return renderTrainer(); }
   rejectMove(c, uci);
 }
 function showAnswer() {
@@ -1067,6 +1096,7 @@ function startBlock(key) {
   if (key === "spar" || key === "convert") { if (Play && Play.status === "over") Play = null; return go("play"); }
   T.theme = "all";
   startRun(key, { pack: b.theme || null, count: b.count || null });
+  if (R) R.arrive = true;
   go("trainer");
 }
 
@@ -1158,7 +1188,7 @@ async function userMove(uci) {
     return playOver(me, end);
   }
   if (before && after.length) {
-    let j = Gym.judge(before, after[0], uci, me.color);
+    let j = Gym.judge(before, after[0], uci, me.color, fen0);
     if (j.stop) {
       // Look again, deeper, before interrupting the game.
       let b2 = before, a2 = after[0];
@@ -1167,7 +1197,7 @@ async function userMove(uci) {
         a2 = (await liveAnalyse(ch.fen(), me.depth + 4, 1))[0] || after[0];
       } catch (e) { /* keep the first reading */ }
       if (!live(me)) return;
-      j = Gym.judge(b2, a2, uci, me.color);
+      j = Gym.judge(b2, a2, uci, me.color, fen0);
       if (j.stop) return playStop(me, { fen0: fen0, uci: uci, label: label, before: b2, after: a2, j: j });
     }
     if (me.gift && j.loss < 10) me.punished++;
@@ -1278,7 +1308,13 @@ async function botTurn(me, lines) {
   if (!live(me)) return;
   const goal = goalReached(me, lines);
   if (goal) return playOver(me, goal);
-  let uci = Gym.botMove(lines, me.lv, Math.random, bot);
+  // Where the player has to hold a draw the engine does not shuffle: it also looks at the moves that try to win (Gym.pressMove).
+  const press = me.mode === "endgame" && me.eg.goal === "draw" && lines.length ? Gym.pressTries(ch.fen(), 3) : [];
+  if (press.length) {
+    try { lines = lines.slice(0, 1).concat(await liveAnalyse(ch.fen(), me.depth, press.length, press)); } catch (e) { /* the engine's own move will do */ }
+    if (!live(me)) return;
+  }
+  let uci = press.length ? Gym.pressMove(ch.fen(), lines, bot) : Gym.botMove(lines, me.lv, Math.random, bot);
   if (!uci || !U.findMove(ch, uci)) { const all = U.legal(ch); uci = U.uciOf(all[Math.floor(Math.random() * all.length)]); }
   const chosen = lines.find(l => l.pv[0] === uci);
   // Did the opponent just give something away? Then the next move is the player's chance to punish it.
@@ -1292,6 +1328,7 @@ async function botTurn(me, lines) {
   me.status = "you"; prepare(me);
   renderPlay();
 }
+const ARM_MS = 4000, armed = me => !!me.arm && Date.now() - me.arm < ARM_MS;
 function playOver(me, end) {
   if (me.status === "over") return;
   const day = dayNow(), eg = me.eg, clean = me.stops === 0 && me.hints === 0, quit = end.type === "resign";
@@ -1381,7 +1418,7 @@ function playTitle(me) {
 function playBrief(me) {
   if (me.mode === "endgame") {
     const eg = me.eg, goal = eg.goal === "draw" ? "Hold the draw for " + eg.hold + " moves." : eg.until === "mate" ? "Checkmate the king." : "Win it: get the pawn home safely.";
-    return "<p><strong>" + goal + "</strong> You are " + sideName(me.color) + ", the engine defends as well as it can.</p><p class=\"muted\" style=\"font-size:.9rem\">" + esc(eg.tip) + "</p>";
+    return "<p><strong>" + goal + "</strong> You are " + sideName(me.color) + (eg.goal === "draw" ? ", the engine tries as hard as it can to win." : ", the engine defends as well as it can.") + "</p><p class=\"muted\" style=\"font-size:.9rem\">" + esc(eg.tip) + "</p>";
   }
   if (me.mode === "convert") return "<p>You were winning here (" + Math.round(me.spot.win_before) + "% by the engine's count) and then played <span class=\"mono\">" + esc(me.spot.label) + "</span>. Win it this time. The engine defends as well as it can.</p>";
   if (me.mode === "free") return "<p>You are " + sideName(me.color) + " against " + esc(me.lv.name) + ". The safety net is on.</p>";
@@ -1398,7 +1435,7 @@ function stopCard(me) {
   h += "<h3>Stop. " + esc(s.label) + " is a " + (s.j.verdict === "blunder" ? "blunder" : "mistake") + "</h3>";
   if (s.phase === "told") {
     const reply = s.after.pv[0] ? U.sanList(me.ch.fen(), [s.after.pv[0]], 1)[0] : null;
-    const what = eg && me.eg.goal === "draw" ? "This move loses the draw." : s.j.win_after < 25 ? "This move loses." : eg && s.j.win_after <= 62 ? "This move gives up the win: with best play the position is now level." : eg ? "This move makes the win much harder." : "This move gives away about " + Math.round(s.j.loss) + "% of your winning chances.";
+    const what = eg && me.eg.goal === "draw" ? "This move loses the draw." : s.j.win_after < 25 ? "This move loses." : eg && s.j.win_after <= 62 ? "This move gives up the win: with best play the position is now level." : eg ? "This move makes the win much harder." : s.j.loss < 10 && s.j.gave ? "This move gives material away." : "This move gives away about " + Math.round(s.j.loss) + "% of your winning chances.";
     return h + "<p>" + what + (reply ? ' The engine\'s reply is <span class="mono">' + esc(reply) + "</span>." : "") + '</p><div class="btns"><button class="btn primary" id="p-takeback">Take it back</button><button class="btn" id="p-playon">Play on anyway</button></div></div>';
   }
   if (s.phase === "refute") {
@@ -1423,7 +1460,7 @@ function overCard(me) {
   if (me.mode === "endgame" && me.eg.goal === "win" && me.draw) head = "Only a draw (" + e.type + "). This position is a win.";
   const facts = [];
   if (me.stops) facts.push("The safety net stopped you " + me.stops + (me.stops === 1 ? " time" : " times") + (me.found ? ", and you found the reason yourself " + me.found + (me.found === 1 ? " time" : " times") : "") + ".");
-  else if (me.mine >= 5) facts.push("No blunders: the safety net never had to step in.");
+  else if (me.mine >= 5) facts.push("The safety net did not have to step in.");
   if (me.gifts) facts.push("Your opponent gave something away " + me.gifts + (me.gifts === 1 ? " time" : " times") + "; you made use of it " + me.punished + (me.punished === 1 ? " time." : " times."));
   if (me.hints) facts.push("Hints used: " + me.hints + ".");
   if (me.mode === "endgame") { const r = G.endgames[me.eg.id]; if (r) facts.push(Gym.endgameMastered(G, me.eg.id) ? "Learned: three clean ones in a row." : "Clean ones in a row: " + r.streak + " of 3."); }
@@ -1450,7 +1487,7 @@ function renderPlay() {
   if (status) h += '<p class="feedback' + (me.status === "error" ? " c-bad" : "") + '" role="status" id="p-status">' + esc(status) + "</p>";
   if (me.status === "stop") h += stopCard(me);
   if (me.status === "over") h += overCard(me);
-  if (me.status === "you" || me.status === "bot" || me.status === "judge") h += '<div class="btns"><button class="btn" id="p-hint"' + (me.status === "you" ? "" : " disabled") + '>Hint</button><button class="btn" id="p-resign">' + (me.mode === "endgame" || me.mode === "convert" ? "Give up" : "Resign") + "</button></div>";
+  if (me.status === "you" || me.status === "bot" || me.status === "judge") h += '<div class="btns"><button class="btn" id="p-hint"' + (me.status === "you" ? "" : " disabled") + '>Hint</button><button class="btn' + (armed(me) ? " warn" : "") + '" id="p-resign" style="margin-left:auto">' + (armed(me) ? "Really stop? Tap again" : me.mode === "endgame" || me.mode === "convert" ? "Give up" : "Resign") + "</button></div>";
   if (me.status !== "stop" && me.status !== "over") h += '<div class="card"><div class="label">' + esc(playTitle(me)) + "</div>" + playBrief(me) + "</div>";
   if (me.moves.length) h += '<p class="line muted" id="p-moves">' + esc(movesText(me)) + "</p>";
   el.innerHTML = h + "</div></div>";
@@ -1491,8 +1528,10 @@ const VIEWS = ["today", "trainer", "play", "games", "progress", "plan", "add"];
 function show(view) {
   if (VIEWS.indexOf(view) < 0) view = "today";
   VIEWS.forEach(v => { $("#view-" + v).hidden = v !== view; $("#tab-" + v).setAttribute("aria-selected", v === view); });
+  const strip = $("#tabs"), tb = $("#tab-" + view).getBoundingClientRect(), box = strip.getBoundingClientRect();
+  if (view !== "add" && strip.scrollWidth > strip.clientWidth) { if (tb.left < box.left) strip.scrollLeft -= box.left - tb.left + 8; else if (tb.right > box.right) strip.scrollLeft += tb.right - box.right + 8; }
   if (view === "today") renderToday();
-  if (view === "trainer") renderTrainer();
+  if (view === "trainer") { renderTrainer(); if (R && R.arrive) { R.arrive = false; runIntoView(); } }
   if (view === "play") renderPlay();
   if (view === "games") renderGames();
   if (view === "progress") renderProgress();
@@ -1528,16 +1567,27 @@ document.addEventListener("keydown", e => {
 });
 /* On a phone the board sits above the answer: bring it back into view when the next position loads. */
 function boardIntoView(id) { const b = $(id); if (b && b.getBoundingClientRect().top < 0) window.scrollBy(0, b.getBoundingClientRect().top - 12); }
+/* A run starts at the top of the page. On a phone the first position's answer buttons are then below the screen (from the second
+   position on the player has scrolled). Scroll just far enough to show them, and never past the run's own heading. */
+function runIntoView() {
+  window.scrollTo(0, 0);
+  const el = $("#view-trainer"), head = el.querySelector(".run-head");
+  if (!R || !R.cur || !head || el.hidden) return;
+  // On a wide screen the top bar stays in place and covers what scrolls under it.
+  const bar = $(".top"), fixed = getComputedStyle(bar).position === "sticky" ? bar.getBoundingClientRect().height : 0;
+  const over = el.getBoundingClientRect().bottom + 12 - window.innerHeight, room = head.getBoundingClientRect().top - fixed - 8;
+  if (over > 0 && room > 0) window.scrollTo(0, Math.min(room, over));
+}
 $("#view-trainer").addEventListener("click", e => {
   const t = e.target;
   // Started from its card, the deck shows everything that is due: a theme picked in an earlier run does not carry over.
-  const run = t.closest("[data-run]"); if (run) { T.theme = "all"; startRun(run.dataset.run, { pack: run.dataset.pack || null, all: !!run.dataset.all }); renderTrainer(); return window.scrollTo(0, 0); }
+  const run = t.closest("[data-run]"); if (run) { T.theme = "all"; startRun(run.dataset.run, { pack: run.dataset.pack || null, all: !!run.dataset.all, count: run.dataset.run === "deck" ? DECK_RUN : null }); renderTrainer(); return runIntoView(); }
   if (!R) return;
   if (t.closest("#run-back")) { R = null; return renderTrainer(); }
-  if (t.closest("#run-again")) { startRun(R.key, R.o); return renderTrainer(); }
+  if (t.closest("#run-again")) { startRun(R.key, R.o); renderTrainer(); return runIntoView(); }
   // Not "data-theme": the Claude viewer sets that attribute on the page root for dark mode.
   const th = t.closest(".chip[data-filter]"); if (th) { T.theme = th.dataset.filter; startRun("deck", { count: R.o.count }); return renderTrainer(); }
-  if (t.closest("#redo")) { startRun("deck", { all: true }); return renderTrainer(); }
+  if (t.closest("#redo")) { startRun("deck", { all: true, count: DECK_RUN }); return renderTrainer(); }
   if (t.closest("#pack-retry")) return;
   const c = R.cur;
   if (!c) return;
@@ -1577,7 +1627,14 @@ $("#view-play").addEventListener("click", e => {
   if (!me) return;
   if (t.closest("#play-back")) { playLeave(); renderPlay(); return window.scrollTo(0, 0); }
   if (t.closest("#p-again")) return playAgain();
-  if (t.closest("#p-resign")) return playOver(me, { type: "resign" });
+  if (t.closest("#p-resign")) {
+    // One tap is easy to make by accident on a phone, and a game that is stopped cannot be taken up again.
+    if (armed(me)) return playOver(me, { type: "resign" });
+    me.arm = Date.now();
+    setTimeout(() => { if (Play === me && me.status !== "over" && !armed(me) && currentView() === "play") renderPlay(); }, ARM_MS + 50);
+    return renderPlay();
+  }
+  me.arm = 0;
   if (t.closest("#p-hint")) return playHint();
   if (t.closest("#p-takeback")) return playTakeBack();
   if (t.closest("#p-playon")) return playOn();
@@ -1591,7 +1648,7 @@ document.addEventListener("click", e => {
   const t = e.target;
   const b = t.closest("[data-block]"); if (b) return startBlock(b.dataset.block);
   if (t.closest("#pack-retry")) return loadPack().then(() => { if (R && !R.total) startRun(R.key, R.o); show(currentView()); });
-  const rg = t.closest("[data-run-go]"); if (rg) { startRun(rg.dataset.runGo, {}); return go("trainer"); }
+  const rg = t.closest("[data-run-go]"); if (rg) { startRun(rg.dataset.runGo, {}); if (R) R.arrive = true; return go("trainer"); }
   const og = t.closest("[data-open-game]");
   if (og) { const i = D.games.findIndex(g => g.id === og.dataset.openGame); if (i >= 0) { review = null; location.hash = "games"; openGame(i); } return; }
   const g = t.closest("[data-goto]"); if (g) go(g.dataset.goto);
@@ -2122,6 +2179,8 @@ async function runQueue() {
   try {
     while (Add.items.length) {
       const it = Add.items[0];
+      // A file with many games: the answer for the first one names the player, and that settles the rest.
+      if (!it.side) it.side = Core.resolveSide(it.pg, App.cfg.usernames);
       if (!it.side) {
         Add.pending = it; renderAddLive();
         if (currentView() !== "add") { $("#work-banner").hidden = false; $("#work-banner").textContent = "One of your games needs an answer before it can be analysed: open the Add game tab."; }

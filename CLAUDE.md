@@ -59,7 +59,8 @@ Accuracy rules, because a wrong chess explanation is worse than none:
 - "How am I doing?": `./coach profile`, then summarise `PROGRESS.md`: rating against pace, blunders per game
   recent versus earlier, the top error type, and what to drill.
 - "Quiz me": use `data/puzzles.json` (their own mistakes). Show the FEN and side to move, ask for the move,
-  check against `solutions`, then explain with `explanation` and `line_san`.
+  check against `solutions`, then explain with `explanation` and `line_san`. Entries with `handled: true` are
+  threats they dealt with in the game: leave those out unless they ask for threat practice.
 - "What should I play here?" with a FEN: `./coach fen "<fen>"`.
 - Many games at once (a chess.com archive download): `./coach analyze file.pgn` handles multi-game files.
 - Changing the goal or dates: `./coach config --target-rating ... --target-date ...`.
@@ -96,12 +97,18 @@ disk the engine cannot start.
   older games on its own the next time it is opened, keeping their coach notes.
 - The trainer has two kinds of drill built from the player's own games: `move` (find the better move at
   one of their errors, continuing for up to three moves while one move is clearly best: `follow` on the error)
-  and `threat` (spot what the opponent's last move threatens: `threats` on the game).
+  and `threat` (spot what the opponent's last move threatens: `threats` on the game). "Your mistakes" holds the
+  errors and the threats that were missed; a threat the player dealt with in the game (`handled`) is practice,
+  not a mistake, and goes to the "Spot the threat" drill instead.
 - `docs/app/gym.js` (`window.CoachGym`) is everything about training that is not game analysis: the daily
   workout (`dailyPlan`), XP, streak and trainer rating, the other drills (`safe`: safe or blunder, `vision`:
   board vision, "punish it", opening leaks, the tactics pack), the sparring bot (`LEVELS`, `botMove`), the
   safety net (`judge`, `explain`) and the endgame gym (`ENDGAMES`). It only reads analysed games; it never
   changes them, so it has no Python twin and does not touch `ANALYSIS_VERSION`.
+- In the endgames where the player has to hold a draw the engine does not play its first line (every move scores
+  the same there, so it would shuffle or give its pawn away): `pressTries` and `pressMove` make it push the pawn
+  with the king beside it and never leave anything to be taken, while still playing its best move as soon as it
+  sees a real advantage.
 - The tabs are Today (the workout), Train (drills), Play (sparring, endgames, won positions), Games, Progress,
   Plan and Add game.
 - `docs/data/pack.json` is the built-in tactics pack, mined from engine self-play by `tools/mine_pack.py`.
@@ -111,7 +118,9 @@ disk the engine cannot start.
   (`tools/.pack_candidates.json`, not in git), then the chosen records are each built again from nothing at
   depth 20 with a fresh engine (`--select-only` redoes that step alone). A record's id is a hash of its
   position and answer (`record_id`), because the trainer's review history is keyed by it: keep that when
-  changing the miner (`--reid` rewrites the ids of an existing file without re-mining).
+  changing the miner (`--reid` rewrites the ids of an existing file without re-mining). A rebuild tries the
+  records of the pack it replaces first (`--keep`), so a puzzle that still holds up keeps its id and the
+  player's history; `COACH_PACK=<file> node tests/js/test_gym.js` checks a pack before it is copied in.
 - What a pack explanation says must be countable on the board: the printed line is played out move by move
   until the position is quiet (`play_out`), what is won is counted on exactly that line and said in pieces
   (`haul`, `in_words`), a fork, pin or skewer is only named when the line cashes it in (`motif_pays`), and

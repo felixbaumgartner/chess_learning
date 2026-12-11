@@ -438,6 +438,29 @@ const SETTINGS = { usernames: ["Tester"], start_rating: 1050, target_rating: 150
     await h.close();
   }
 
+  {
+    // A file of several games and no username yet: the first answer names the player, and that settles the rest.
+    // (The side was asked again for every game of the file: a chess.com download of thirty games meant thirty answers.)
+    const h = await open([], null, { noSettings: true }), { page } = h;
+    const one = (w, b, moves) => `[Event "T"]\n[Site "https://lichess.org/x${w}${b}"]\n[Date "2026.12.09"]\n[White "${w}"]\n[Black "${b}"]\n[Result "*"]\n\n${moves} *\n`;
+    await h.paste(one("Hero", "Anna", "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6") + "\n" + one("Boris", "Hero", "1. d4 d5 2. c4 e6 3. Nc3 Nf6") + "\n" + one("Hero", "Clara", "1. c4 e5 2. Nc3 Nf6 3. g3 d5"));
+    await page.waitForSelector("[data-side=w]", { timeout: 20000 });
+    check(/Hero \(White\) vs Anna \(Black\)/.test(await h.text("#view-add")), "the first game of the file asks which side was the player's");
+    await page.click("[data-side=w]");
+    let asked = 0;
+    for (let k = 0; k < 600; k++) {
+      if (await page.locator("[data-side]").count()) { asked++; break; }
+      if ((await page.evaluate(() => { try { return (JSON.parse(localStorage.getItem("chess-coach-settings-v1")) || {}).usernames || []; } catch (e) { return []; } })).length && await page.evaluate(() => document.querySelector("#work-banner").hidden) && await page.locator("#rboard").count()) break;
+      await page.waitForTimeout(500);
+    }
+    await page.waitForTimeout(800);
+    const names = await h.listed();
+    check(asked === 0 && names === "Anna, Boris, Clara", "the other two games are analysed without another question: " + names + (asked ? " (asked again)" : ""));
+    const sides = await page.evaluate(() => Array.from(document.querySelectorAll("#view-games tbody tr")).map(tr => tr.children[1].textContent.replace(/\s*\(.*$/, "").trim() + ":" + tr.children[3].textContent.trim().toLowerCase()).sort().join(", "));
+    check(sides === "Anna:white, Boris:black, Clara:white", "each with the right colour: " + sides);
+    await h.close();
+  }
+
   check(!errors.length, "no page errors in any scenario" + (errors.length ? ": " + errors.slice(0, 3).join(" | ") : ""));
   engine.quit(); await browser.close(); server.close();
   console.log(`\n${passed} passed, ${failed} failed`);

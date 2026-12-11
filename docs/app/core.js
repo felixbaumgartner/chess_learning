@@ -180,20 +180,26 @@
     return !flipped || bestCaptureSee(flipped) <= 0;
   }
   /* Net material change for pov once the forcing play started by the line has settled. */
-  function lineMaterial(fen, ucis, pov, maxPlies) {
+  /* The forcing play started by `ucis`, followed to the first quiet position after the reply: the net material for
+   * `pov` there, how many moves that took, and whether the line got that far. Later, unrelated captures in a long
+   * engine line are not blamed on the first move. If the line never calms down, the capture still hanging is settled
+   * statically and `quiet` is false: the count is then no longer what the moves themselves show, so an explanation
+   * should not put a number next to them. */
+  function settle(fen, ucis, pov, maxPlies) {
     maxPlies = maxPlies || 10;
     var ch = board(fen), start = balance(ch, pov), played = 0;
     for (var i = 0; i < Math.min(ucis.length, maxPlies); i++) {
       var m = findMove(ch, ucis[i]);
       if (!m) break;
       push(ch, m); played++;
-      if (ch.game_over()) return balance(ch, pov) - start;
-      if (i >= 1 && isQuiet(ch, ucis[i + 1])) return balance(ch, pov) - start;
+      if (ch.game_over()) return { mat: balance(ch, pov) - start, plies: played, quiet: true };
+      if (i >= 1 && isQuiet(ch, ucis[i + 1])) return { mat: balance(ch, pov) - start, plies: played, quiet: true };
     }
-    if (!played) return 0;
+    if (!played) return { mat: 0, plies: 0, quiet: false };
     var pending = bestCaptureSee(ch);
-    return balance(ch, pov) - start + (ch.turn() === pov ? pending : -pending);
+    return { mat: balance(ch, pov) - start + (ch.turn() === pov ? pending : -pending), plies: played, quiet: false };
   }
+  function lineMaterial(fen, ucis, pov, maxPlies) { return settle(fen, ucis, pov, maxPlies).mat; }
   function sanList(fen, ucis, maxPlies) {
     var ch = board(fen), out = [];
     for (var i = 0; i < Math.min(ucis.length, maxPlies || 8); i++) {
@@ -465,12 +471,17 @@
     var me = turnOf(fenBefore), before = board(fenBefore), after = board(fenAfter);
     var played = findMove(before, playedUci), pvBest = bestEv.pv, pvAfter = afterEv.pv;
     var best = pvBest.length ? findMove(before, pvBest[0]) : null, reply = pvAfter.length ? findMove(after, pvAfter[0]) : null;
-    var matPlayed = lineMaterial(fenBefore, [playedUci].concat(pvAfter), me);
-    var matBest = pvBest.length ? lineMaterial(fenBefore, pvBest, me) : 0;
+    var sp = settle(fenBefore, [playedUci].concat(pvAfter), me), sb = pvBest.length ? settle(fenBefore, pvBest, me) : { mat: 0, plies: 0, quiet: false };
+    var matPlayed = sp.mat, matBest = sb.mat;
     var mateForMe = mateFor(bestEv, me), mateVsMe = mateFor(afterEv, me);
     var playedL = moveLabel(fenBefore, playedSan), bestL = best ? moveLabel(fenBefore, best.san) : "?";
     var bestLine = variationSan(fenBefore, pvBest), refutation = variationSan(fenAfter, pvAfter);
     var replyL = reply ? moveLabel(fenAfter, reply.san) : null;
+    // A number of points is only given where the reader can count it: next to a line that is printed up to the
+    // quiet position the count was taken in, and as that count, not as a difference to another line.
+    var refShown = sp.quiet ? variationSan(fenAfter, pvAfter, Math.max(1, sp.plies - 1)) : refutation;
+    var bestShown = sb.quiet ? variationSan(fenBefore, pvBest, sb.plies) : bestLine;
+    var lostPts = sp.quiet && matPlayed < 0 ? points(matPlayed) : "material", wonPts = sb.quiet && matBest > 0 ? points(matBest) : "material";
     var theme = "positional", motif = null, text = "", flags = [], victimSq = null;
 
     var hadMate = mateForMe != null && mateForMe > 0 && mateForMe <= 5;
@@ -504,7 +515,7 @@
         if (reply.to === played.to && reply.flags.indexOf("e") < 0) {
           if (isCapture(played)) {
             theme = "bad_capture";
-            text = playedL + " loses material: after " + refutation + " you come out " + points(matPlayed - Math.min(0, matBest)) + " worse off.";
+            text = lostPts !== "material" ? playedL + " loses material: after " + refShown + " you come out " + lostPts + " worse off." : playedL + " loses material: " + refutation + ".";
           } else {
             theme = "hung_piece_moved";
             text = playedL + " puts your " + victim + " on " + victimSq + ", where it can be taken: " + replyL + " " + won(replySee, victimType, victimSq) + ".";
@@ -527,18 +538,18 @@
       } else {
         theme = "allowed_tactic";
         motif = detectMotif(fenAfter, uciOf(reply));
-        text = playedL + " allows " + replyL + ", " + (MOTIF_LABELS[motif] ? "a " + MOTIF_LABELS[motif] + " that" : "which") + " wins " + points(matPlayed - Math.min(0, matBest)) + ": " + refutation + ".";
+        text = playedL + " allows " + replyL + ", " + (MOTIF_LABELS[motif] ? "a " + MOTIF_LABELS[motif] + " that" : "which") + " wins " + lostPts + ": " + refShown + ".";
       }
       if (hadMate) flags.push("missed_mate");
-      else if (couldWin && matBest >= 2) { flags.push("missed_win"); text += " You also had " + bestL + ", which wins " + points(matBest) + "."; }
+      else if (couldWin && matBest >= 2) { flags.push("missed_win"); text += " You also had " + bestL + ", which wins " + wonPts + "."; }
     } else if (couldWin && best) {
       if (isCapture(best) && see(before, best) >= 1) {
         theme = "missed_free_piece"; victimSq = best.to;
-        text = bestL + " simply wins material: the " + NAME[best.captured] + " on " + victimSq + " was not properly defended (" + bestLine + ").";
+        text = bestL + " simply wins material: the " + NAME[best.captured] + " on " + victimSq + " was not properly defended (" + bestShown + ").";
       } else {
         theme = "missed_tactic";
         motif = detectMotif(fenBefore, uciOf(best));
-        text = bestL + " was " + (MOTIF_LABELS[motif] ? "a " + MOTIF_LABELS[motif] : "a tactic") + " winning " + points(matBest - Math.max(0, matPlayed)) + ": " + bestLine + ".";
+        text = bestL + " was " + (MOTIF_LABELS[motif] ? "a " + MOTIF_LABELS[motif] : "a tactic") + " winning " + wonPts + ": " + bestShown + ".";
       }
     } else {
       theme = oppErred && heldStatusQuo ? "missed_opportunity" : "positional";
@@ -887,11 +898,12 @@
     return pts.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : (a.source === b.source ? 0 : a.source === "game" ? -1 : 1); });
   }
   function buildGoal(cfg, games, today) {
+    // Days left are whole calendar days from the player's own date: counted from the clock they dropped by one in the afternoon.
     var d0 = new Date(cfg.start_date + "T00:00:00Z"), d1 = new Date(cfg.target_date + "T00:00:00Z"), now = today || new Date();
     var frac = Math.min(1, Math.max(0, (now - d0) / Math.max(1, d1 - d0)));
     var expected = Math.round(cfg.start_rating + frac * (cfg.target_rating - cfg.start_rating));
     var category = cfg.goal_category || "rapid", pts = ratingPoints(cfg, games, category), current = pts.length ? pts[pts.length - 1].rating : null;
-    return { category: category, start_rating: cfg.start_rating, target_rating: cfg.target_rating, start_date: cfg.start_date, target_date: cfg.target_date, days_left: Math.max(0, Math.round((d1 - now) / 864e5)), expected_today: expected, current_rating: current, rating_history: pts, on_track: current != null ? current >= expected - 15 : null, points_to_go: current != null ? cfg.target_rating - current : cfg.target_rating - cfg.start_rating };
+    return { category: category, start_rating: cfg.start_rating, target_rating: cfg.target_rating, start_date: cfg.start_date, target_date: cfg.target_date, days_left: Math.max(0, Math.round((d1 - Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) / 864e5)), expected_today: expected, current_rating: current, rating_history: pts, on_track: current != null ? current >= expected - 15 : null, points_to_go: current != null ? cfg.target_rating - current : cfg.target_rating - cfg.start_rating };
   }
   function buildProfile(games, cfg, S, today) {
     games = sortGames(games);
@@ -1041,7 +1053,11 @@
   /* Everything the page renders, from full game objects. */
   function buildView(games, cfg, S, today) {
     var sorted = sortGames(games);
-    return { profile: buildProfile(sorted, cfg, S, today), games: sorted.slice().reverse().map(function (g) { return slimGame(g, S); }), games_total: sorted.length, puzzles: buildPuzzles(sorted, S) };
+    // "Your mistakes" is what went wrong: the errors and the threats that were missed. A threat the player dealt with in the
+    // game is practice, not a mistake (in six sample games 18 of 19 threat positions were of that kind): a drill of its own.
+    var all = buildPuzzles(sorted, S);
+    return { profile: buildProfile(sorted, cfg, S, today), games: sorted.slice().reverse().map(function (g) { return slimGame(g, S); }), games_total: sorted.length,
+      puzzles: all.filter(function (p) { return !(p.kind === "threat" && p.handled); }), spotted: all.filter(function (p) { return p.kind === "threat" && p.handled; }) };
   }
   /* The facts a written coach review must stick to. */
   function coachBrief(g, prof, S) {
@@ -1064,7 +1080,7 @@
     init: init, ANALYSIS_VERSION: ANALYSIS_VERSION, readGames: readGames, readGamesReport: readGamesReport, usableGame: usableGame, puzzlesOf: puzzlesOf, primePuzzles: primePuzzles, looksLikeFen: looksLikeFen, resolveSide: resolveSide, gameId: gameId, analyseGame: analyseGame,
     buildView: buildView, buildProfile: buildProfile, buildPuzzles: buildPuzzles, slimGame: slimGame, gameLessons: gameLessons, headline: headline, coachBrief: coachBrief,
     // exposed for tests
-    _: { findThreats: findThreats, olderThreat: olderThreat, ratingPoints: ratingPoints, catOf: catOf, webLink: webLink, sortGames: sortGames, playedAt: playedAt, see: see, lineMaterial: lineMaterial, detectMotif: detectMotif, hangingPieces: hangingPieces, board: board, findMove: findMove, variationSan: variationSan, winPct: winPct, parseTimeControl: parseTimeControl, termination: termination, openingName: openingName, openingFamily: openingFamily, passTurn: passTurn, GENERIC_NAMES: GENERIC_NAMES,
+    _: { findThreats: findThreats, olderThreat: olderThreat, ratingPoints: ratingPoints, catOf: catOf, webLink: webLink, sortGames: sortGames, playedAt: playedAt, see: see, lineMaterial: lineMaterial, settle: settle, detectMotif: detectMotif, hangingPieces: hangingPieces, board: board, findMove: findMove, variationSan: variationSan, winPct: winPct, parseTimeControl: parseTimeControl, termination: termination, openingName: openingName, openingFamily: openingFamily, passTurn: passTurn, GENERIC_NAMES: GENERIC_NAMES,
       // used by gym.js (drills, sparring): board facts only, no change to the analysis itself
       describe: describe, attackers: attackers, grid: grid, legal: legal, uciOf: uciOf, isCapture: isCapture, push: push, moveLabel: moveLabel, sanList: sanList, winFor: winFor, mateFor: mateFor, cpFor: cpFor, sqIdx: sqIdx, sqName: sqName, turnOf: turnOf, balance: balance, sortGames: sortGames, NAME: NAME, VAL: VAL, MOTIF_LABELS: MOTIF_LABELS, points: points }
   };

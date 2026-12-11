@@ -124,6 +124,7 @@ const server = http.createServer((req, res) => {
       check(!/Also strong/.test(said) && !(await h.solved()), "a move that only a shallow search rates level is not called also strong: " + said);
       const best = await h.move("d7", "f6");
       check(/Correct/.test(best) && (await h.solved()), "the answer itself is still accepted: " + best);
+      check(!/reasonable move/.test(said) || (/stronger move/.test(best) && !/first try/.test(best)), "after a look-again the answer is not called a first try: " + best);
       await h.close();
     }
 
@@ -158,8 +159,9 @@ const server = http.createServer((req, res) => {
     const tPromo = gThreat.threats.find(t => t.ply === 2);
     check(tPromo && tPromo.accept.includes("d2e1q"), "fixture: 34...d2 threatens to take the rook and queen: " + JSON.stringify(gThreat.threats.map(t => t.accept)));
     if (tPromo) {
+      // The player moved the rook away in the game: a threat that was dealt with, so it is in "Spot the threat".
       const h = await open([gThreat]);
-      await h.deck();
+      await h.page.click("#tab-trainer"); await h.page.click('[data-run="threats"]'); await h.page.waitForSelector("#tboard");
       check(await h.seek(tPromo.fen), "the threat drill is in the round");
       await h.tap("d2"); await h.tap("e1");
       await h.page.waitForTimeout(400);
@@ -203,6 +205,49 @@ const server = http.createServer((req, res) => {
       const afterTwo = Object.keys((await two.ls(LS.srs)) || {});
       check(afterOne.length >= 2 && afterOne.every(id => afterTwo.includes(id)), "an answer in a second tab keeps what the first tab filed (" + afterOne.length + " before, " + afterTwo.length + " after)");
       await two.close(); await h.close();
+    }
+    // ---- a phone: nothing that is asked for lies below the screen or under another button; and what "Your mistakes" holds ----
+    // From a review at 390x844: the first position's Safe / Blunder buttons were at 824 to 880, the Progress and Plan tabs
+    // lay under the sticky Add game button, the Games table cut off the result, and 18 of 19 "threats you missed" in the
+    // mistakes deck were threats the player had dealt with in the game.
+    {
+      const pgs = Core.readGames(fs.readFileSync(path.join(__dirname, "../../examples/sample_games.pgn"), "utf8")).slice(0, 2), games = [];
+      for (const pg of pgs) games.push(await Core.analyseGame(pg, "w", engine, { depth: 10, themes: S.themes }));
+      const W = 390, H = 844, h = await open(games, { viewport: { width: W, height: H } });
+      const box = sel => h.page.evaluate(s => { const r = document.querySelector(s).getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom }; }, sel);
+      const tabs = await h.page.evaluate(() => {
+        const add = document.querySelector("#tab-add").getBoundingClientRect();
+        return Array.from(document.querySelectorAll("#tabs button[data-view]:not(#tab-add)")).map(b => { const r = b.getBoundingClientRect(); return { view: b.dataset.view, left: Math.round(r.left), right: Math.round(r.right), under: r.left < add.right && r.right > add.left && r.top < add.bottom && r.bottom > add.top }; });
+      });
+      check(tabs.length === 6 && tabs.every(t => !t.under), "no tab lies under the Add game button: " + JSON.stringify(tabs.filter(t => t.under)));
+      check(tabs.filter(t => t.right <= W).length >= 5 && tabs[5].left < W - 16, "the six tabs fit the row, or the last one shows that the row goes on: " + JSON.stringify(tabs.map(t => [t.view, t.left, t.right])));
+      const add = await box("#tab-add");
+      check(add.l >= 0 && add.r <= W && add.t >= 0 && add.b < 120, "the Add game button is at the top of the screen (" + [add.l, add.t, add.r, add.b].map(Math.round).join(",") + ")");
+      await h.page.click("#tab-add"); await h.page.waitForSelector("#view-add:not([hidden])"); check(true, "and it opens the Add view");
+      // A drill's first position: the buttons that answer it are on the screen without scrolling.
+      await h.page.click("#tab-trainer"); await h.page.click('[data-run="safe"]'); await h.page.waitForSelector("[data-safe]"); await h.page.waitForTimeout(300);
+      let ans = await box('[data-safe="blunder"]'), brd = await box("#tboard");
+      check(ans.t >= 0 && ans.b <= H, "safe or blunder: the first position's answer buttons are on the screen (" + Math.round(ans.t) + " to " + Math.round(ans.b) + " of " + H + ")");
+      check(brd.t >= 0 && brd.b <= H, "and so is its board (" + Math.round(brd.t) + " to " + Math.round(brd.b) + ")");
+      await h.page.click("#run-back"); await h.page.click('[data-run="deck"]'); await h.page.waitForSelector("#tboard"); await h.page.waitForTimeout(300);
+      ans = await box("#giveup"); brd = await box("#tboard");
+      check(ans.t >= 0 && ans.b <= H && brd.t >= 0, "your mistakes: the first position's board and buttons are on the screen (board from " + Math.round(brd.t) + ", buttons to " + Math.round(ans.b) + ")");
+      // What the deck holds, and how long a round from the Train tab is.
+      const v = Core.buildView(games, { usernames: ["Tester"] }, S, new Date());
+      check(v.puzzles.length > 0 && v.spotted.length > 0 && !v.puzzles.some(p => p.kind === "threat" && p.handled), "fixture: " + v.puzzles.length + " mistakes and " + v.spotted.length + " threats that were dealt with");
+      const head = await h.text("#view-trainer .run-head"), of = +(/ of (\d+)/.exec(head) || [])[1];
+      check(of === Math.min(10, v.puzzles.length), "a round from the Train tab is at most ten positions: " + head + " (" + v.puzzles.length + " due)");
+      await h.page.click("#run-back");
+      const cardDeck = await h.text('#view-trainer .card:has([data-run="deck"])'), cardThreat = await h.text('#view-trainer .card:has([data-run="threats"])');
+      check(cardDeck.includes(v.puzzles.length + " due now") && cardDeck.includes(v.puzzles.length + (v.puzzles.length === 1 ? " position" : " positions") + " from your own games"), "\"Your mistakes\" holds no threat the player dealt with in the game: " + cardDeck.slice(0, 90));
+      check(/Spot the threat/.test(cardThreat) && cardThreat.includes(v.spotted.length + (v.spotted.length === 1 ? " position" : " positions")), "those are a drill of their own: " + cardThreat.slice(0, 60));
+      await h.page.click('[data-run="threats"]'); await h.page.waitForSelector("#tboard");
+      check(/Spot the threat/.test(await h.text("#view-trainer .run-head")) && /What is the threat\?/.test(await h.text("#view-trainer")), "and it asks for the threat: " + (await h.text("#view-trainer .run-head")));
+      // The list of games: the result is in sight without scrolling sideways.
+      await h.page.click("#tab-games"); await h.page.waitForSelector("#view-games table");
+      const tbl = await h.page.evaluate(() => { const w = document.querySelector("#view-games .tbl-wrap").getBoundingClientRect(), c = document.querySelector("#view-games tbody .pill").getBoundingClientRect(); return { th: Array.from(document.querySelectorAll("#view-games thead th")).map(x => x.textContent), right: Math.round(c.right), wrap: Math.round(w.right) }; });
+      check(tbl.th[2] === "Result" && tbl.right <= tbl.wrap, "the Games table shows the result without scrolling (" + tbl.right + " of " + tbl.wrap + "): " + tbl.th.join(", "));
+      await h.close();
     }
   } catch (e) {
     failed++;

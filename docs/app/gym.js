@@ -72,6 +72,21 @@
     if (!mate && U.isCapture(m) && U.see(ch, m) >= 1) takes = m.flags.indexOf("e") >= 0 ? "the pawn en passant" : "the " + U.NAME[m.captured] + " on " + m.to;
     return { mate: mate, takes: takes, motif: (motif && U.MOTIF_LABELS[motif]) || null };
   }
+  /* A piece the last move left to be taken, when taking it is among the moves the engine's count accepts (accept:
+   * UCI moves for the side to move in fen). null otherwise: a piece that can be won on its square may still be
+   * poisoned, and only the engine knows that. With it, "Qb3 leaves the queen to be taken" is said before anything
+   * about an in-between check that takes a pawn first. */
+  function leftToTake(fen, accept) {
+    var ch = U.board(fen);
+    if (!ch) return null;
+    var left = U.hangingPieces(ch, ch.turn() === "w" ? "b" : "w")[0];
+    if (!left || left.wins < 3) return null;
+    for (var i = 0; i < accept.length; i++) {
+      var m = U.findMove(ch, accept[i]);
+      if (m && U.isCapture(m) && m.to === left.square) return { piece: left.piece, square: left.square, uci: accept[i], san: m.san };
+    }
+    return null;
+  }
   /* One true clause about why a move is strong, from the board alone. "" when there is nothing simple to say. */
   function whyStrong(fen, uci) {
     var f = strongFacts(fen, uci);
@@ -204,16 +219,23 @@
         if (!best) continue;
         var accept = [mine.best_uci];
         if (mine.uci !== mine.best_uci && mine.win_loss <= 3) accept.push(mine.uci);
-        var why = whyStrong(fen, mine.best_uci), turn = U.turnOf(fen);
+        // The plain capture of a piece left hanging is the answer shown, also when the engine prefers a check first.
+        var left = leftToTake(fen, accept);
+        if (left && left.uci !== accept[0]) accept = [left.uci, mine.best_uci];
+        var shown = left ? U.findMove(ch, left.uci) : best;
+        var why = whyStrong(fen, mine.best_uci), turn = U.turnOf(fen), cost = opp.label + " cost your opponent " + Math.round(opp.win_loss) + "% of their winning chances";
         out.push({
           id: g.id + "-p" + mine.ply, kind: "move", src: "punish", verify: true, game: g.id, date: g.date, opponent: g.opponent_name, label: mine.label,
           fen: fen, placement: fen.split(" ")[0], side: turn, move_side: turn, last_move: opp.uci, last_san: opp.san, played_san: mine.san, played_uci: mine.uci,
-          solutions: accept, solutions_san: accept.map(function (u) { return sanOf(fen, u); }).filter(Boolean), best_san: best.san, line_san: [best.san], line_uci: [mine.best_uci],
+          solutions: accept, solutions_san: accept.map(function (u) { return sanOf(fen, u); }).filter(Boolean), best_san: shown.san, line_san: [shown.san], line_uci: [accept[0]],
           theme: "punish", theme_label: "Punish it", "class": opp["class"], win_loss: opp.win_loss, legal: U.legal(ch).map(U.uciOf), follow: [],
           prompt: "Your opponent just played " + opp.label + ". That was a mistake. Find the move that punishes it.",
           context: "From your game vs " + g.opponent_name + (g.date ? " on " + g.date : "") + ".",
-          explanation: opp.label + " cost your opponent " + Math.round(opp.win_loss) + "% of their winning chances. The engine's answer is " + best.san + (why ? ": " + why : "") + ". In the game you played " + mine.label +
-            (mine.uci === mine.best_uci ? ", so you found it." : accept.length > 1 ? ", which was just as good." : ".")
+          explanation: left
+            ? cost + ": it leaves the " + left.piece + " on " + left.square + " to be taken, by " + left.san + ". In the game you played " + mine.label + (mine.uci === left.uci ? ", so you took it." : accept.indexOf(mine.uci) >= 0 ? ", which was just as good." : ".") +
+              (mine.best_uci !== left.uci ? " The engine rates " + best.san + " about the same." : "")
+            : cost + ". The engine's answer is " + best.san + (why ? ": " + why : "") + ". In the game you played " + mine.label +
+              (mine.uci === mine.best_uci ? ", so you found it." : accept.length > 1 ? ", which was just as good." : ".")
         });
       }
     }
@@ -276,9 +298,16 @@
     } else {
       // Keep to losses the board itself shows: the engine's reply mates, or it takes something and the mover ends up material down.
       var f = reply && strongFacts(p.fen, nxt.best_uci);
-      if (!f || !(f.mate || (f.takes && U.lineMaterial(fen0, reply, mover) <= -1))) return null;
-      it.refutation = [nxt.best_uci];
-      it.explanation = p.label + " loses ground: the engine answers " + U.moveLabel(p.fen, nxt.best_san) + ", and it " + (f.mate ? "is checkmate" : "takes " + f.takes) + ".";
+      // A piece left to be taken comes before a check that takes a pawn first: the player is asked what the move loses.
+      var left = reply && !(f && f.mate) ? leftToTake(p.fen, nxt.uci !== nxt.best_uci && nxt.win_loss <= 3 ? [nxt.best_uci, nxt.uci] : [nxt.best_uci]) : null;
+      if (left && U.lineMaterial(fen0, [p.uci, left.uci], mover) <= -1) {
+        it.refutation = [left.uci];
+        it.explanation = p.label + " leaves the " + left.piece + " on " + left.square + " to be taken: " + U.moveLabel(p.fen, left.san) + ".";
+      } else {
+        if (!f || !(f.mate || (f.takes && U.lineMaterial(fen0, reply, mover) <= -1))) return null;
+        it.refutation = [nxt.best_uci];
+        it.explanation = p.label + " loses ground: the engine answers " + U.moveLabel(p.fen, nxt.best_san) + ", and it " + (f.mate ? "is checkmate" : "takes " + f.takes) + ".";
+      }
     }
     if (!it.refutation.length) return null;
     it.answer = "blunder";
@@ -312,7 +341,8 @@
    * the only way to be right is to look at the reply. */
   function safeItems(games, pack, n, seed) {
     var rand = rng(seed), own = safeCandidates(games), pk = safeFromPack(pack || { puzzles: [], safe: [], bad: [] });
-    var nBad = Math.floor(n / 2) + (rand() < 0.5 ? 0 : n % 2), nGood = n - nBad;
+    // Not always half and half: with exactly four of each in a round of eight the last answers could be had by counting.
+    var nBad = n >= 6 ? Math.floor(n / 2) - 1 + Math.floor(rand() * 3) : Math.floor(n / 2) + (rand() < 0.5 ? 0 : n % 2);
     function take(cands, theirs, k, preferRisky) {
       var kc = Math.floor(k / 2) + (k % 2 && rand() < 0.5 ? 1 : 0), want = { cap: kc, quiet: k - kc }, mine = { cap: [], quiet: [] };
       // The player's own moves, checked on the board one at a time until there are enough of each kind.
@@ -337,8 +367,10 @@
       }
       return out;
     }
-    var items = take(own.bad, pk.bad, nBad, false).concat(take(own.good, pk.good, nGood, true)).map(hydrateSafe).filter(Boolean);
-    return shuffle(items, rand);
+    var bad = take(own.bad, pk.bad, nBad, false).map(hydrateSafe).filter(Boolean), good = take(own.good, pk.good, n - bad.length, true).map(hydrateSafe).filter(Boolean);
+    // Too few sound moves to fill the round (one game, a small pack): more blunders rather than a short round.
+    if (bad.length + good.length < n) bad = take(own.bad, pk.bad, n - good.length, false).map(hydrateSafe).filter(Boolean);
+    return shuffle(bad.concat(good), rand);
   }
 
   /* Board-vision sprints. Every answer is computed from the board, nothing is authored. */
@@ -812,12 +844,71 @@
     for (var i = 0; i < pool.length; i++) { x -= weights[i]; if (x <= 0) return pool[i].pv[0]; }
     return pool[pool.length - 1].pv[0];
   }
+  /* The engine's move when the player's job is to hold a draw. In a drawn endgame every move scores the same to
+   * the engine, so left alone it shuffles, or even gives its pawn away, and the player "holds" without ever
+   * meeting the idea the drill is about. So it plays like a person trying to win: of the moves that leave nothing
+   * to be taken it looks at the ones that push the pawn while the king is beside it, or else bring the king up
+   * towards the square in front of the pawn (pressTries), and plays the best of those that the engine scores as
+   * well as its own first choice (pressMove). When it sees a real advantage (the player slipped) it plays its
+   * best move. */
+  var PRESS_EDGE = 150, PRESS_SAME = 20;
+  function pressScore(ch, color) {
+    var g = U.grid(ch), up = function (i) { var r = Math.floor(i / 8); return color === "w" ? 7 - r : r; };
+    var far = function (a, b) { return Math.max(Math.abs(a % 8 - b % 8), Math.abs(Math.floor(a / 8) - Math.floor(b / 8))); };
+    var king = -1, pawns = [], lead = -1, s = 0, i;
+    for (i = 0; i < 64; i++) if (g[i] && g[i].color === color) { if (g[i].type === "k") king = i; else if (g[i].type === "p") pawns.push(i); }
+    if (king < 0) return 0;
+    pawns.forEach(function (sq) { s += 10 * up(sq) - (far(king, sq) <= 1 ? 0 : 15); if (lead < 0 || up(sq) > up(lead)) lead = sq; });
+    s += 2 * up(king);
+    var front = lead < 0 ? -1 : lead + (color === "w" ? -8 : 8);
+    if (front >= 0 && front < 64) s -= 3 * far(king, front);
+    return s;
+  }
+  /* What the move leads to for the side that made it: null when it ends the game or leaves something to be taken. */
+  function pressValue(fen, uci, color) {
+    var ch = U.board(fen), m = ch && U.findMove(ch, uci);
+    if (!m) return null;
+    U.push(ch, m);
+    if (ch.game_over()) return null;
+    var hang = hangingSquares(ch, color);
+    return !hang || hang.length ? null : pressScore(ch, color);
+  }
+  /* The n moves of the side to move that try hardest, best first (UCI). */
+  function pressTries(fen, n) {
+    var ch = U.board(fen), color = ch && ch.turn(), out = [];
+    if (!ch) return out;
+    U.legal(ch).map(U.uciOf).forEach(function (uci) { var v = pressValue(fen, uci, color); if (v != null) out.push({ uci: uci, v: v }); });
+    return out.sort(function (a, b) { return b.v - a.v; }).slice(0, n || 3).map(function (x) { return x.uci; });
+  }
+  /* lines: the engine's own best line first, then its lines for the tries. Returns a UCI move. */
+  function pressMove(fen, lines, color) {
+    lines = (lines || []).filter(function (l) { return l.pv && l.pv.length; });
+    if (!lines.length) return null;
+    var best = U.cpFor(lines[0], color), pick = null, top = -Infinity;
+    if (U.mateFor(lines[0], color) != null || best >= PRESS_EDGE) return lines[0].pv[0];
+    lines.forEach(function (l) {
+      if (U.mateFor(l, color) != null || best - U.cpFor(l, color) > PRESS_SAME) return;
+      var v = pressValue(fen, l.pv[0], color);
+      if (v != null && v > top) { top = v; pick = l.pv[0]; }
+    });
+    return pick || lines[0].pv[0];
+  }
   /* Grade the player's move from the engine's view before and after it. */
-  function judge(before, after, uci, color) {
-    var wb = U.winFor(before, color), wa = U.winFor(after, color), loss = before.pv[0] === uci ? 0 : Math.max(0, wb - wa);
+  function judge(before, after, uci, color, fen) {
+    var wb = U.winFor(before, color), wa = U.winFor(after, color), same = before.pv[0] === uci, loss = same ? 0 : Math.max(0, wb - wa);
     var verdict = loss >= 20 ? "blunder" : loss >= 10 ? "mistake" : loss >= 5 ? "inaccuracy" : "ok";
+    /* Winning chances say little once a game is lopsided: a rook hung a queen up costs seven points of them, a
+     * knight given away two pawns down costs fewer than that. So a move also counts when it plainly gives material
+     * away: the engine's reply line wins a piece or more that the best move would have kept, and the evaluation
+     * drops by a pawn and a half or more with it (a sacrifice that works does neither). `fen` is the position
+     * before the move; without it only the winning chances are looked at. */
+    var gave = 0;
+    if (fen && !same && wb > 8 && U.cpFor(before, color) - U.cpFor(after, color) >= 150) {
+      var played = U.lineMaterial(fen, [uci].concat(after.pv || []), color), best = U.lineMaterial(fen, before.pv || [], color);
+      if (played <= -3 && played <= best - 3) gave = -played;
+    }
     // The safety net stops the game for a real blunder, unless the game is decided either way.
-    return { loss: round1(loss), win_before: round1(wb), win_after: round1(wa), verdict: verdict, stop: loss >= 18 && !(wb >= 97 && wa >= 88) };
+    return { loss: round1(loss), win_before: round1(wb), win_after: round1(wa), verdict: verdict, gave: gave, stop: (loss >= 18 || gave > 0) && !(wb >= 97 && wa >= 88) };
   }
   /* The review's own wording for a move played against the bot. */
   function explain(fen, uci, before, after, S, oppErred) {
@@ -910,8 +1001,8 @@
     newState: newState, normalise: normalise, addXp: addXp, logAttempt: logAttempt, completeBlock: completeBlock, skillAcc: skillAcc, streak: streak, lastDays: lastDays, level: level, prune: prune,
     merge: merge, blockDays: blockDays, dailyPlan: dailyPlan, chesscomArchivesUrl: chesscomArchivesUrl, chesscomPick: chesscomPick, lichessUrl: lichessUrl,
     cleanSettings: cleanSettings, mergeSettings: mergeSettings,
-    MIN_THEME: MIN_THEME, PACK_ROTATION: PACK_ROTATION, LEVELS: LEVELS, botMove: botMove, judge: judge, explain: explain, gameEnd: gameEnd,
+    MIN_THEME: MIN_THEME, PACK_ROTATION: PACK_ROTATION, LEVELS: LEVELS, botMove: botMove, pressMove: pressMove, pressTries: pressTries, judge: judge, explain: explain, gameEnd: gameEnd,
     ENDGAMES: ENDGAMES, randomEndgame: randomEndgame, endgameStart: endgameStart, endgameMastered: endgameMastered, nextEndgame: nextEndgame, recordEndgame: recordEndgame,
-    _: { parseLine: parseLine, whyStrong: whyStrong, strongFacts: strongFacts, pinnedBy: pinnedBy, quickMate: quickMate, looksRisky: looksRisky, looseSquares: looseSquares, hangingSquares: hangingSquares, checkCount: checkCount, legalUcis: legalUcis }
+    _: { parseLine: parseLine, whyStrong: whyStrong, strongFacts: strongFacts, leftToTake: leftToTake, pinnedBy: pinnedBy, quickMate: quickMate, looksRisky: looksRisky, looseSquares: looseSquares, hangingSquares: hangingSquares, checkCount: checkCount, legalUcis: legalUcis }
   };
 });

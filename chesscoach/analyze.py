@@ -17,7 +17,7 @@ from .chessutil import (
     find_threats,
     threat_remains,
     threat_text,
-    line_material,
+    settle,
     pass_turn,
     phase_of,
     san_list,
@@ -110,8 +110,8 @@ def _describe(
     pv_after = after_ev.pv
     reply = pv_after[0] if pv_after else None
 
-    mat_played = line_material(before, [played] + pv_after, me)
-    mat_best = line_material(before, pv_best, me) if pv_best else 0
+    mat_played, plies_played, quiet_played = settle(before, [played] + pv_after, me)
+    mat_best, plies_best, quiet_best = settle(before, pv_best, me) if pv_best else (0, 0, False)
     mate_for_me = best_ev.mate_for(me)
     mate_vs_me = after_ev.mate_for(me)  # negative: opponent mates
     played_l = move_label(before, played)
@@ -119,6 +119,12 @@ def _describe(
     best_line = variation_san(before, pv_best)
     refutation = variation_san(after, pv_after)
     reply_l = move_label(after, reply) if reply else None
+    # A number of points is only given where the reader can count it: next to a line that is printed up
+    # to the quiet position the count was taken in, and as that count, not as a difference to another line.
+    ref_shown = variation_san(after, pv_after, max(1, plies_played - 1)) if quiet_played else refutation
+    best_shown = variation_san(before, pv_best, plies_best) if quiet_best else best_line
+    lost_pts = _points(mat_played) if quiet_played and mat_played < 0 else "material"
+    won_pts = _points(mat_best) if quiet_best and mat_best > 0 else "material"
 
     theme, motif, text = "positional", None, ""
     flags: list[str] = []
@@ -171,8 +177,9 @@ def _describe(
                 if before.is_capture(played):
                     theme = "bad_capture"
                     text = (
-                        f"{played_l} loses material: after {refutation} "
-                        f"you come out {_points(mat_played - min(0, mat_best))} worse off."
+                        f"{played_l} loses material: after {ref_shown} you come out {lost_pts} worse off."
+                        if lost_pts != "material"
+                        else f"{played_l} loses material: {refutation}."
                     )
                 else:
                     theme = "hung_piece_moved"
@@ -212,23 +219,23 @@ def _describe(
             theme = "allowed_tactic"
             motif = detect_motif(after, reply)
             what = f"a {MOTIF_LABELS[motif]} that" if motif in MOTIF_LABELS else "which"
-            text = f"{played_l} allows {reply_l}, {what} wins {_points(mat_played - min(0, mat_best))}: {refutation}."
+            text = f"{played_l} allows {reply_l}, {what} wins {lost_pts}: {ref_shown}."
         if had_mate:
             flags.append("missed_mate")
         elif could_win and mat_best >= 2:
             flags.append("missed_win")
-            text += f" You also had {best_l}, which wins {_points(mat_best)}."
+            text += f" You also had {best_l}, which wins {won_pts}."
     elif could_win and best is not None:
         if before.is_capture(best) and see(before, best) >= 1:
             theme = "missed_free_piece"
             victim = NAMES[captured_piece_type(before, best)]
             victim_sq = chess.square_name(best.to_square)
-            text = f"{best_l} simply wins material: the {victim} on {victim_sq} was not properly defended ({best_line})."
+            text = f"{best_l} simply wins material: the {victim} on {victim_sq} was not properly defended ({best_shown})."
         else:
             theme = "missed_tactic"
             motif = detect_motif(before, best)
             what = f"a {MOTIF_LABELS[motif]}" if motif in MOTIF_LABELS else "a tactic"
-            text = f"{best_l} was {what} winning {_points(mat_best - max(0, mat_played))}: {best_line}."
+            text = f"{best_l} was {what} winning {won_pts}: {best_shown}."
     else:
         theme = "missed_opportunity" if (opp_erred and held_status_quo) else "positional"
         text = f"{best_l} was stronger. Engine line: {best_line}."

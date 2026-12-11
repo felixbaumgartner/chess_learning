@@ -1,10 +1,13 @@
 """End-to-end classification checks on positions where the right diagnosis is known."""
 
+import re
+from pathlib import Path
+
 import chess
 import pytest
 
 from chesscoach.analyze import analyse_game, classify
-from chesscoach.chessutil import older_threat
+from chesscoach.chessutil import balance, older_threat
 from chesscoach.pgnio import cat_of, read_games, read_games_report, site_category
 from chesscoach.profile import build_puzzles
 
@@ -318,3 +321,63 @@ def test_thirty_minute_chess_com_game_is_rapid(engine):
     assert cat_of({"id": "x1", "link": "https://www.chess.com/game/live/5", "time_control": {"category": "classical"}}) == "rapid"
     assert cat_of({"id": "li-abcdefgh", "link": "https://lichess.org/abcdefgh", "time_control": {"category": "classical"}}) == "classical"
     assert cat_of({"id": "cc-3"}) == "unknown"
+
+
+NUMBER = r"(a pawn|\d+ points of material)"
+
+
+def _points_said(text):
+    return 1 if text == "a pawn" else int(text.split()[0])
+
+
+def _count_on_line(fen, first_uci, san_line, pov):
+    """The material `pov` nets when the moves are simply played out and counted."""
+    b = chess.Board(fen)
+    start = balance(b, pov)
+    if first_uci:
+        b.push_uci(first_uci)
+    for token in san_line.split():
+        san = re.sub(r"^\d+\.(\.\.)?", "", token)
+        if san:
+            b.push_san(san)
+    return balance(b, pov) - start
+
+
+def counted_claims(error, pov):
+    """Every "N points" in an explanation that stands next to a line, with the count that line really shows."""
+    text = error["explanation"].split(" You also had ")[0]
+    out = []
+    m = re.search(r"loses material: after (.+) you come out " + NUMBER + r" worse off\.$", text)
+    if m:
+        out.append((-_points_said(m.group(2)), _count_on_line(error["fen"], error["played_uci"], m.group(1), pov)))
+    m = re.search(r"(?:that|which) wins " + NUMBER + r": (.+)\.$", text)
+    if m:
+        out.append((-_points_said(m.group(1)), _count_on_line(error["fen"], error["played_uci"], m.group(2), pov)))
+    m = re.search(r" winning " + NUMBER + r": (.+)\.$", text)
+    if m:
+        out.append((_points_said(m.group(1)), _count_on_line(error["fen"], None, m.group(2), pov)))
+    return out
+
+
+def test_a_number_of_points_can_be_counted_on_the_line_printed_next_to_it(engine):
+    """From a review of the app: "after 15...Rxf7 16. Qc2 Nd3+ 17. Kf1 Nxf4 18. Rd1 Qc8 19. Ne2 you come
+    out 6 points of material worse off" next to a line that loses 5. The habit text tells the player to
+    count along the line, so the number has to be the one they get."""
+    root = Path(__file__).resolve().parent.parent
+    games = read_games((root / "tests" / "fixtures" / "lichess_blitz.pgn").read_text())
+    games += read_games((root / "examples" / "sample_games.pgn").read_text())[:3]
+    checked = 0
+    for pg in games:
+        for color in (chess.WHITE, chess.BLACK):
+            for e in analyse_game(pg, color, engine, 10)["errors"]:
+                for said, counted in counted_claims(e, color):
+                    assert said == counted, f"{e['label']}: {e['explanation']} (the line shows {counted})"
+                    checked += 1
+    assert checked >= 5, f"only {checked} explanations with a number were found to check"
+    # The desperado from the same review, on its own.
+    fen = "r2q1rk1/p1p1ppbp/1p4p1/2n1P3/2B1QB2/2P2P2/PP4PP/R3K1NR w KQ - 1 15"
+    e = first_error(run(engine, fen, "15. Bxf7+ Rxf7 16. Qc4 Nd3+ 17. Ke2 Nxf4+", chess.WHITE))
+    assert e["explanation"].startswith("15.Bxf7+ loses material: ")
+    # While a pawn is still hanging at the end of the line there is no honest number, and none is given.
+    assert all(said == counted for said, counted in counted_claims(e, chess.WHITE)), e["explanation"]
+    assert ("points of material" in e["explanation"]) == bool(counted_claims(e, chess.WHITE))

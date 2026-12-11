@@ -113,12 +113,13 @@ def is_quiet(board: chess.Board, next_move: chess.Move | None) -> bool:
     return flipped is None or best_capture_see(flipped) <= 0
 
 
-def line_material(board: chess.Board, moves: list[chess.Move], pov: chess.Color, max_plies: int = 10) -> int:
-    """Net material change for `pov` once the forcing play started by `moves` has settled.
+def settle(board: chess.Board, moves: list[chess.Move], pov: chess.Color, max_plies: int = 10) -> tuple[int, int, bool]:
+    """The forcing play started by `moves`, followed to the first quiet position after the reply.
 
-    Reads the balance at the first quiet position after the reply to the first move,
-    so later, unrelated captures in a long engine line are not blamed on this move.
-    If the line never calms down, the pending capture is settled statically.
+    Returns (net material for `pov` there, how many moves that took, quiet). Later, unrelated captures
+    in a long engine line are not blamed on the first move. If the line never calms down, the capture
+    still hanging is settled statically and `quiet` is False: the count is then no longer what the
+    moves themselves show, so an explanation should not put a number next to them.
     """
     b = board.copy(stack=False)
     start = balance(b, pov)
@@ -129,14 +130,19 @@ def line_material(board: chess.Board, moves: list[chess.Move], pov: chess.Color,
         b.push(mv)
         played += 1
         if b.is_game_over():
-            return balance(b, pov) - start
+            return balance(b, pov) - start, played, True
         nxt = moves[i + 1] if i + 1 < len(moves) else None
         if i >= 1 and is_quiet(b, nxt):
-            return balance(b, pov) - start
+            return balance(b, pov) - start, played, True
     if played == 0:
-        return 0
+        return 0, 0, False
     pending = best_capture_see(b)
-    return balance(b, pov) - start + (pending if b.turn == pov else -pending)
+    return balance(b, pov) - start + (pending if b.turn == pov else -pending), played, False
+
+
+def line_material(board: chess.Board, moves: list[chess.Move], pov: chess.Color, max_plies: int = 10) -> int:
+    """Net material change for `pov` once the forcing play started by `moves` has settled (see `settle`)."""
+    return settle(board, moves, pov, max_plies)[0]
 
 
 def variation_san(board: chess.Board, moves: list[chess.Move], max_plies: int = 8) -> str:

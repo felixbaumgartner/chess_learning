@@ -10,7 +10,8 @@ you games, and then makes you practise exactly those, every day, in about twenty
 - **Sparring with a safety net**: play the engine, and when you blunder the game stops before the reply. You
   play the punishing move for your opponent, see why, take it back and carry on.
 - **Drills for the habit that decides games at this level**, the blunder check: "safe or blunder?", board
-  vision, your own mistakes on a spaced-repetition schedule, and your opponents' mistakes to punish.
+  vision, your own mistakes on a spaced-repetition schedule, the threats in your opponents' moves, and your
+  opponents' mistakes to punish.
 - **A built-in tactics pack** of engine-checked puzzles, picked to match the error types in your profile.
 - **An endgame gym**, **won positions from your own games to convert**, and **opening leaks** (positions where
   you repeat the same slip).
@@ -32,7 +33,7 @@ Games are analysed on your own device, a few seconds each. Everything else then 
 
 | Tab | What it is for |
 |---|---|
-| **Today** | The day's workout, about twenty minutes: a one-minute board-vision warm-up, your own mistakes that are due, safe-or-blunder, a tactics set on the theme that costs you most, and one extra that changes with the weekday (sparring, an endgame, punishing your opponents' mistakes, converting a won game, or an opening leak). |
+| **Today** | The day's workout, fifteen to twenty minutes: a one-minute board-vision warm-up, your own mistakes that are due, safe-or-blunder, a tactics set on the theme that costs you most, and one extra that changes with the weekday (sparring, an endgame, punishing your opponents' mistakes, converting a won game, or an opening leak). |
 | **Train** | Every drill on its own, whenever you want more. |
 | **Play** | Sparring against the engine at four levels, the endgame gym, and positions you were winning but did not win. All of them with the safety net: a blunder stops the game until you have understood it. |
 | **Games** | Your reviews. Any position in a review can be played on against the engine. |
@@ -149,12 +150,19 @@ What an explanation says can be counted on the board. The line it prints is play
 engine's choice in the position it is played in, until the position is quiet. What is won is counted on exactly
 that line and said in pieces ("wins a rook for a bishop"). A move is called a fork, pin or skewer only when the
 line cashes it in that way, and a mate is called a back-rank mate only when it is the textbook one. Near
-duplicates from the same opening are left out. Among the captures, as many sound ones as losing ones are
-take-backs by the side that is behind on material, so "I am behind, so taking is safe" answers nothing.
-`tests/js/test_gym.js` checks all of this again for every record, without the miner's code.
+duplicates from the same opening are left out. `tests/js/test_gym.js` checks all of this again for every
+record, without the miner's code.
+
+"Safe or blunder?" should not be answerable by a rule of thumb, so the choice of records works against three
+of them. Half the moves on each side are captures. Nearly every losing capture is a bigger piece taking a
+smaller one, so the sound captures of that kind are chosen first: you have to count the defenders. And the
+losing captures get the same share of take-backs by the side that is behind as the sound ones. A sound move
+that is the only sensible move is left out, because it is no question.
 
 Each record's id is derived from its position and answer, so a re-mined pack never hands an old puzzle's review
-history to a different puzzle.
+history to a different puzzle. When the pack is rebuilt, the records of the old pack are tried first: a puzzle
+that still passes every check stays in with the same id, so what you solved stays solved. A puzzle that no
+longer passes is gone, and so is its history.
 
 ```bash
 .venv/bin/python tools/mine_pack.py --games 1600
