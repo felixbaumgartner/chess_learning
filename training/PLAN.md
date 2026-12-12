@@ -15,7 +15,7 @@ Gaining 450 points in six months is ambitious but realistic from this starting l
 
 | What | How much | How |
 |---|---|---|
-| Daily workout | about 20 min | The Today tab in the app: a one-minute board-vision warm-up, your own mistakes, safe-or-blunder, a tactics set on your focus theme, then the day's extra. Accuracy over speed: aim for 85%+, no guessing. |
+| Daily workout | 15 to 20 min | The Today tab in the app: a one-minute board-vision warm-up, your own mistakes, safe-or-blunder, a tactics set on your focus theme, then the day's extra. Accuracy over speed: aim for 85%+, no guessing. |
 | Rapid games | 3-5 per week | 15|10 or 10-minute games. No bullet. Stop for the day after two losses in a row. |
 | Review every game | 15 min each | First find your three worst moves on your own. Then add the game in the app (or share the PGN) for the engine review and compare. |
 | Sparring with the safety net | 2-3 games per week | A full game against the engine in the Play tab. It stops you when you blunder: work out why before you take the move back. |

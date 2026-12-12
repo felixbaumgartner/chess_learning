@@ -18,7 +18,7 @@ function createEngine() {
   const send = s => proc.stdin.write(s + "\n");
   send("uci"); send("setoption name Threads value 1"); send("setoption name Hash value 32");
   let chain = Promise.resolve();
-  function analyse(fen, depth, multipv) {
+  function analyse(fen, depth, multipv, moves) {
     const run = () => new Promise(resolve => {
       const lines = {}, black = fen.split(" ")[1] === "b";
       onLine = line => {
@@ -34,7 +34,7 @@ function createEngine() {
       };
       send("setoption name MultiPV value " + (multipv || 1));
       send("position fen " + fen);
-      send("go depth " + depth);
+      send("go depth " + depth + (moves && moves.length ? " searchmoves " + moves.join(" ") : ""));
     });
     chain = chain.then(run, run);
     return chain;

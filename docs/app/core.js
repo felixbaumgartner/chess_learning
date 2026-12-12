@@ -22,7 +22,7 @@
   var PHASES = ["opening", "middlegame", "endgame"];
   var OPENING_TOLERANCE_MOVES = 8;
   var MAJOR = { blunder: 1, mistake: 1 };
-  var ANALYSIS_VERSION = 2; // bump when stored games should be re-analysed (new fields, better rules)
+  var ANALYSIS_VERSION = 4; // bump when stored games should be re-analysed (new fields, better rules)
   var GENERIC_NAMES = { "": 1, "?": 1, anonymous: 1, anon: 1, white: 1, black: 1, player: 1 };
 
   /* ------------------------------------------------------------ evaluation maths */
@@ -67,7 +67,18 @@
   function turnOf(fen) { return fen.split(" ")[1]; }
   function moveNoOf(fen) { return parseInt(fen.split(" ")[5], 10) || 1; }
   function uciOf(m) { return m.from + m.to + (m.promotion || ""); }
-  function legal(ch) { return ch.moves({ verbose: true }); }
+  /* The legal moves of a position, with their names. The chess library names a move by generating every move
+   * again, so one list costs as much as forty; the same positions are asked for many times while a view is
+   * built, and each is worked out once. The clocks at the end of a FEN do not change the moves. */
+  var LEGAL = {}, LEGAL_N = 0;
+  function legal(ch) {
+    var f = ch.fen(), k = f.slice(0, f.lastIndexOf(" ", f.lastIndexOf(" ") - 1)), hit = LEGAL[k];
+    if (!hit) {
+      if (LEGAL_N >= 6000) { LEGAL = {}; LEGAL_N = 0; }
+      hit = LEGAL[k] = ch.moves({ verbose: true }); LEGAL_N++;
+    }
+    return hit.slice();
+  }
   function findMove(ch, uci) {
     var ms = legal(ch);
     for (var i = 0; i < ms.length; i++) if (uciOf(ms[i]) === uci) return ms[i];
@@ -129,8 +140,12 @@
     push(ch, m);
     var replies = legal(ch).filter(function (x) { return x.to === m.to && isCapture(x); });
     if (replies.length) {
-      var lva = replies.reduce(function (a, b) { return VAL[b.piece] < VAL[a.piece] ? b : a; });
-      gain -= Math.max(0, see(ch, lva));
+      // The cheapest man takes back. Where two of the same value can (two knights, a pawn promoting to one piece
+      // or another), which of them goes is the capturer's choice: one may be holding something else together.
+      // The better of them counts, so the answer does not hang on the order of a move list.
+      var low = Math.min.apply(null, replies.map(function (x) { return VAL[x.piece]; })), back = -Infinity;
+      replies.forEach(function (x) { if (VAL[x.piece] === low) back = Math.max(back, see(ch, x)); });
+      gain -= Math.max(0, back);
     }
     ch.undo();
     return gain;
@@ -150,38 +165,105 @@
   function hangingPieces(ch, color) {
     var b = ch;
     if (ch.turn() === color) { b = passTurn(ch); if (!b) return []; }
-    var out = {};
+    var out = {}, by = {};
     legal(b).forEach(function (m) {
       if (!isCapture(m) || m.flags.indexOf("e") >= 0) return;
-      var s = see(b, m);
-      if (s > 0 && (!out[m.to] || s > out[m.to].wins)) out[m.to] = { square: m.to, piece: NAME[m.captured], taken_by: m.san, wins: s };
+      var s = see(b, m), cur = out[m.to], u = uciOf(m);
+      if (s <= 0) return;
+      // Of two captures that win the same, the one whose name sorts first is given; equal pieces are listed by
+      // square. The list is then the same wherever it is made.
+      if (!cur || s > cur.wins || (s === cur.wins && u < by[m.to])) { by[m.to] = u; out[m.to] = { square: m.to, piece: NAME[m.captured], taken_by: m.san, wins: s }; }
     });
-    return Object.keys(out).map(function (k) { return out[k]; }).sort(function (a, b2) { return b2.wins - a.wins; });
+    return Object.keys(out).map(function (k) { return out[k]; }).sort(function (a, b2) { return b2.wins - a.wins || (a.square < b2.square ? -1 : a.square > b2.square ? 1 : 0); });
   }
+  /* Nothing forcing is going on: no check, no capture, promotion or check coming next in the line, no profitable
+   * capture on either side. (A check that comes next belongs to the play before it: Bxf7+ Rxf7, Qd4 Nd3+ and the
+   * knight takes a second bishop. Stopping the count in front of that check made it a loss of two.) */
   function isQuiet(ch, nextUci) {
     if (ch.in_check()) return false;
     if (nextUci) {
       var nm = findMove(ch, nextUci);
-      if (nm && (isCapture(nm) || nm.promotion)) return false;
+      if (nm && (isCapture(nm) || nm.promotion || /[+#]$/.test(nm.san))) return false;
     }
     if (bestCaptureSee(ch) > 0) return false;
     var flipped = passTurn(ch);
     return !flipped || bestCaptureSee(flipped) <= 0;
   }
   /* Net material change for pov once the forcing play started by the line has settled. */
-  function lineMaterial(fen, ucis, pov, maxPlies) {
+  /* The forcing play started by `ucis`, followed to the first quiet position after the reply: the net material for
+   * `pov` there, how many moves that took, and whether the line got that far. Later, unrelated captures in a long
+   * engine line are not blamed on the first move. If the line never calms down, the capture still hanging is settled
+   * statically and `quiet` is false: the count is then no longer what the moves themselves show, so an explanation
+   * should not put a number next to them. */
+  function settle(fen, ucis, pov, maxPlies) {
     maxPlies = maxPlies || 10;
     var ch = board(fen), start = balance(ch, pov), played = 0;
     for (var i = 0; i < Math.min(ucis.length, maxPlies); i++) {
       var m = findMove(ch, ucis[i]);
       if (!m) break;
       push(ch, m); played++;
-      if (ch.game_over()) return balance(ch, pov) - start;
-      if (i >= 1 && isQuiet(ch, ucis[i + 1])) return balance(ch, pov) - start;
+      if (ch.game_over()) return { mat: balance(ch, pov) - start, plies: played, quiet: true };
+      if (i >= 1 && isQuiet(ch, ucis[i + 1])) return { mat: balance(ch, pov) - start, plies: played, quiet: true };
     }
-    if (!played) return 0;
+    if (!played) return { mat: 0, plies: 0, quiet: false };
     var pending = bestCaptureSee(ch);
-    return balance(ch, pov) - start + (ch.turn() === pov ? pending : -pending);
+    return { mat: balance(ch, pov) - start + (ch.turn() === pov ? pending : -pending), plies: played, quiet: false };
+  }
+  function lineMaterial(fen, ucis, pov, maxPlies) { return settle(fen, ucis, pov, maxPlies).mat; }
+  /* The places in a line where a count of material can stop, each with the count for `pov` there. A count can
+   * stop after a move that is followed by neither a capture, a promotion nor a check: stopped anywhere else it
+   * shows a number nobody ends up with (the middle of an exchange, a piece about to be won back with a check).
+   * Where the line itself ends, it can stop only if nobody is in check and neither side has a capture that pays.
+   * Returns [moves played, count] pairs, shortest first. */
+  function closedCounts(fen, ucis, pov, maxPlies) {
+    var ch = board(fen), start = balance(ch, pov), out = [];
+    for (var i = 0; i < Math.min(ucis.length, maxPlies || 8); i++) {
+      var m = findMove(ch, ucis[i]);
+      if (!m) break;
+      push(ch, m);
+      var nm = i + 1 < ucis.length ? findMove(ch, ucis[i + 1]) : null;
+      var closed = nm ? !(isCapture(nm) || nm.promotion || /[+#]$/.test(nm.san)) : isQuiet(ch, null);
+      if (closed) out.push([i + 1, balance(ch, pov) - start]);
+    }
+    return out;
+  }
+  /* How much of a line that never calms down can be printed next to "wins material" (0: none of it): the longest
+   * start of it, up to maxPlies moves, at which a count can stop (closedCounts) and shows `pov` ahead (sign 1) or
+   * behind (sign -1). */
+  function countablePrefix(fen, ucis, pov, sign, maxPlies) {
+    var best = 0;
+    closedCounts(fen, ucis, pov, maxPlies).forEach(function (c) { if (c[1] * sign > 0) best = c[0]; });
+    return best;
+  }
+  /* A piece that stood to be taken as soon as the move was played, where the engine's line plays something else first (a pin,
+   * a check) and takes it later (piece_left_to_take in chessutil.py, same rules): the capture the side to move has in `fen`
+   * that wins material on its square (see of 1 or more), whose piece the printed line goes on to take where it stands, and
+   * which is more than half of the `loss` the line shows. Of two, the one that wins more, then the capture the line itself
+   * plays, then the one whose name sorts first. null where there is no such capture. */
+  function pieceLeftToTake(fen, ucis, loss) {
+    var ch = board(fen), taker = ch.turn(), alive = {}, cands = {}, any = false;
+    legal(ch).forEach(function (m) {
+      if (!isCapture(m) || m.flags.indexOf("e") >= 0) return;
+      var s = see(ch, m);
+      if (s < 1 || (loss >= s + 3 && loss >= 2 * s)) return;
+      (cands[m.to] = cands[m.to] || []).push({ s: s, m: m, u: uciOf(m) });
+      alive[m.to] = true; any = true;
+    });
+    if (!any) return null;
+    var taken = {}, played = {}, b = board(fen);
+    for (var i = 0; i < ucis.length; i++) {
+      if (!Object.keys(alive).length) break;
+      var mv = findMove(b, ucis[i]);
+      if (!mv) break;
+      if (b.turn() === taker && isCapture(mv) && alive[mv.to]) { taken[mv.to] = true; played[uciOf(mv)] = true; delete alive[mv.to]; }
+      else if (b.turn() !== taker && alive[mv.from]) delete alive[mv.from];
+      push(b, mv);
+    }
+    var pick = [];
+    Object.keys(taken).forEach(function (sq) { pick = pick.concat(cands[sq]); });
+    if (!pick.length) return null;
+    pick.sort(function (a, c) { return c.s - a.s || (played[a.u] ? 0 : 1) - (played[c.u] ? 0 : 1) || (a.u < c.u ? -1 : a.u > c.u ? 1 : 0); });
+    return pick[0].m;
   }
   function sanList(fen, ucis, maxPlies) {
     var ch = board(fen), out = [];
@@ -214,13 +296,49 @@
     if (VAL[p.type] > VAL[attackerType]) return true;
     return p.type !== "p" && attackers(g, p.color, sq).length === 0;
   }
-  /* Name the tactical idea behind a move, conservatively. `fen` is the position before it. */
+  /* A pin or skewer made by the slider standing on `to`: its name, the man in front and the man behind. */
+  function lineMotif(g, to, type, mover) {
+    var opp = mover === "w" ? "b" : "w", dirs = sliderDirs(type);
+    for (var i = 0; i < dirs.length; i++) {
+      // Walked in the order the Python twin walks them: its ranks count upwards, the rows of this grid downwards.
+      var df = dirs[i][0], dr = -dirs[i][1], hits = [], f = (to % 8) + df, r = Math.floor(to / 8) + dr;
+      while (f >= 0 && f < 8 && r >= 0 && r < 8 && hits.length < 2) { if (g[r * 8 + f]) hits.push(r * 8 + f); f += df; r += dr; }
+      if (hits.length < 2) continue;
+      var p1 = g[hits[0]], p2 = g[hits[1]];
+      if (p1.color === mover || p2.color === mover) continue;
+      var v1 = VAL[p1.type], v2 = VAL[p2.type], name = null;
+      if (p2.type === "k" && p1.type !== "p") name = "pin";
+      else if (p1.type === "k" && v2 >= 3) name = "skewer";
+      else if (v1 > v2 && v2 >= 3 && v1 > VAL[type]) name = "skewer";
+      else if (v2 > v1 && v1 >= 3 && v2 > VAL[type] && attackers(g, opp, hits[1]).length === 0) name = "pin";
+      if (name) return { motif: name, front: hits[0], behind: hits[1] };
+    }
+    return null;
+  }
+  /* [slider, target] for every friendly slider that hits a real target through the square just left. */
+  function discoveries(g, from, to, mover) {
+    var out = [];
+    for (var i = 0; i < 64; i++) {
+      var s = g[i];
+      if (!s || s.color !== mover || i === to || "brq".indexOf(s.type) < 0) continue;
+      var at = attacksFrom(g, i);
+      for (var j = 0; j < at.length; j++) {
+        var tp = g[at[j]];
+        if (!tp || tp.color === mover) continue;
+        if (between(i, at[j]).indexOf(from) >= 0 && isTarget(g, s.type, at[j])) out.push([i, at[j]]);
+      }
+    }
+    return out;
+  }
+  function forkTargets(g, to, type, mover) { return attacksFrom(g, to).filter(function (t) { return g[t] && g[t].color !== mover && isTarget(g, type, t); }); }
+  /* Name the tactical idea behind a move, conservatively. `fen` is the position before it. This is the shape of
+   * the move alone; whether a line cashes it in is motifPays. */
   function detectMotif(fen, uci) {
     var ch = board(fen), m = findMove(ch, uci);
     if (!m) return null;
     var mover = m.color, opp = mover === "w" ? "b" : "w", type = m.promotion || m.piece;
     push(ch, m);
-    var g = grid(ch), to = sqIdx(m.to), from = sqIdx(m.from), i, j;
+    var g = grid(ch), to = sqIdx(m.to), from = sqIdx(m.from), i;
     if (ch.in_checkmate()) {
       var kingSq = -1;
       for (i = 0; i < 64; i++) if (g[i] && g[i].type === "k" && g[i].color === opp) kingSq = i;
@@ -228,32 +346,63 @@
       if (kingSq >= 0 && Math.floor(kingSq / 8) === backRank && (type === "r" || type === "q") && Math.floor(to / 8) === backRank) return "back_rank_mate";
       return "checkmate";
     }
-    for (i = 0; i < 64; i++) {
-      var s = g[i];
-      if (!s || s.color !== mover || i === to || "brq".indexOf(s.type) < 0) continue;
-      var at = attacksFrom(g, i);
-      for (j = 0; j < at.length; j++) {
-        var tp = g[at[j]];
-        if (!tp || tp.color === mover) continue;
-        if (between(i, at[j]).indexOf(from) >= 0 && isTarget(g, s.type, at[j])) return tp.type === "k" ? "discovered_check" : "discovered_attack";
+    var found = discoveries(g, from, to, mover);
+    if (found.length) return found.some(function (d) { return g[d[1]].type === "k"; }) ? "discovered_check" : "discovered_attack";
+    if (forkTargets(g, to, type, mover).length >= 2) return "fork";
+    var line = lineMotif(g, to, type, mover);
+    return line ? line.motif : null;
+  }
+  /* Is the idea named for the first move of a line what the line then cashes in? A name is only worth giving
+   * when the moves next to it show it. Fork: the forking piece is not simply taken, and it is the piece that
+   * takes one of the men it attacked. Skewer: the same piece takes the man in front or the one behind. Pin: the
+   * pinned man is taken where it stands (by anything), or the pinning piece takes the man behind it. Discovered
+   * attack: the uncovered piece takes what it was opened onto, or the piece that stepped aside takes one of the
+   * men it went for. Discovered check: the piece that stepped aside takes something, with that move or later.
+   * Whatever else the line wins is not this idea. (The same rule as the tactics pack's, tools/mine_pack.py.) A
+   * mate is its own proof. */
+  function motifPays(fen, ucis, motif) {
+    if (["fork", "pin", "skewer", "discovered_attack", "discovered_check"].indexOf(motif) < 0) return true;
+    var ch = board(fen), m1 = ch && ucis.length ? findMove(ch, ucis[0]) : null;
+    if (!m1) return false;
+    var solver = m1.color, type = m1.promotion || m1.piece, firstTakes = isCapture(m1);
+    push(ch, m1);
+    // takers: square of a piece -> the squares it has to capture on (null: anything it takes counts).
+    var g = grid(ch), here = sqIdx(m1.to), takers = {}, anyone = {}, k;
+    function setOf(list) { var o = {}; list.forEach(function (x) { o[x] = true; }); return o; }
+    if (motif === "fork") takers[here] = setOf(forkTargets(g, here, type, solver));
+    else if (motif === "pin" || motif === "skewer") {
+      var lm = lineMotif(g, here, type, solver);
+      if (!lm || lm.motif !== motif) return false;
+      if (motif === "pin") { anyone[lm.front] = true; takers[here] = setOf([lm.behind]); }
+      else takers[here] = setOf([lm.front, lm.behind]);
+    } else if (motif === "discovered_check") {
+      if (firstTakes) return true;
+      takers[here] = null;
+    } else {
+      discoveries(g, sqIdx(m1.from), here, solver).forEach(function (d) { (takers[d[0]] = takers[d[0]] || {})[d[1]] = true; });
+      takers[here] = setOf(forkTargets(g, here, type, solver));
+    }
+    for (var i = 1; i < ucis.length; i++) {
+      var mv = findMove(ch, ucis[i]);
+      if (!mv) return false;
+      var from = sqIdx(mv.from), to = sqIdx(mv.to);
+      if (mv.color !== solver) {
+        var taken = mv.flags.indexOf("e") >= 0 ? sqIdx(mv.to.charAt(0) + mv.from.charAt(1)) : to;
+        if (taken === here && (motif === "fork" || motif === "pin" || motif === "skewer")) return false; // the piece is simply taken
+        delete takers[taken];
+        for (k in takers) if (takers[k]) delete takers[k][from];
+        delete anyone[from];
+      } else {
+        if (isCapture(mv)) {
+          if (anyone[to]) return true;
+          if (from in takers && (takers[from] === null || takers[from][to])) return true;
+        }
+        delete takers[from]; // it went somewhere else: whatever is won, it is not this idea
       }
+      if (!Object.keys(takers).length && !Object.keys(anyone).length) return false;
+      push(ch, mv);
     }
-    var targets = attacksFrom(g, to).filter(function (t) { return g[t] && g[t].color !== mover && isTarget(g, type, t); });
-    if (targets.length >= 2) return "fork";
-    var dirs = sliderDirs(type);
-    for (i = 0; i < dirs.length; i++) {
-      var hits = [], f = (to % 8) + dirs[i][0], r = Math.floor(to / 8) + dirs[i][1];
-      while (f >= 0 && f < 8 && r >= 0 && r < 8 && hits.length < 2) { if (g[r * 8 + f]) hits.push(r * 8 + f); f += dirs[i][0]; r += dirs[i][1]; }
-      if (hits.length < 2) continue;
-      var p1 = g[hits[0]], p2 = g[hits[1]];
-      if (p1.color === mover || p2.color === mover) continue;
-      var v1 = VAL[p1.type], v2 = VAL[p2.type];
-      if (p2.type === "k" && p1.type !== "p") return "pin";
-      if (p1.type === "k" && v2 >= 3) return "skewer";
-      if (v1 > v2 && v2 >= 3 && v1 > VAL[type]) return "skewer";
-      if (v2 > v1 && v1 >= 3 && v2 > VAL[type] && attackers(g, opp, hits[1]).length === 0) return "pin";
-    }
-    return null;
+    return false;
   }
   function majorsAndMinors(ch) { return grid(ch).filter(function (p) { return p && "nbrq".indexOf(p.type) >= 0; }).length; }
   function phaseOf(ch) {
@@ -281,57 +430,255 @@
     }
     return tc;
   }
+  /* chess.com calls every live game of ten minutes or more rapid (30|0, 60|0 as well); only Lichess has "classical". */
+  function webLink(v) { v = String(v || "").trim(); return /^https?:\/\/[^\s"'<>]+$/i.test(v) ? v : null; }
+  function fromChessCom(headers) { return /chess\.com/i.test((headers.Site || "") + " " + (headers.Link || "")); }
+  function siteCategory(category, onChessCom) { return category === "classical" && onChessCom ? "rapid" : category; }
+  /* The time-control class of a stored game. Games stored before the rule above was known are read by it too. */
+  function catOf(g) { return siteCategory((g.time_control || {}).category || "unknown", /chess\.com/i.test(g.link || "") || /^cc-/.test(g.id || "")); }
   function parseClock(comment) {
-    var m = /\[%clk\s+(\d+):(\d{1,2}):(\d{1,2}(?:\.\d+)?)\]/.exec(comment || "");
+    var m = /\[%clk[ \t\n\r\f\v]+([0-9]+):([0-9]{1,2}):([0-9]{1,2}(?:\.[0-9]+)?)\]/.exec(comment || "");
     return m ? parseInt(m[1], 10) * 3600 + parseInt(m[2], 10) * 60 + parseFloat(m[3]) : null;
+  }
+  /* ------------------------------------------------------------------ reading a PGN
+   * Everything from here to readGames is written twice: here and in chesscoach/pgnio.py, rule for rule, so
+   * that a file gives the same games, the same refusals and the same ids in the app and on the command line.
+   * tests/fixtures/pgn_cases.json holds the odd inputs with the one answer both must give. */
+  var WS = " \t\n\r\f\v";
+  /* Spaces of every other kind (a no-break space from a web page, a byte-order mark) become plain spaces, and
+   * characters that take no room are dropped, before anything is read. */
+  function cleanText(text) {
+    return String(text == null ? "" : text).replace(/\r\n?/g, "\n").replace(/[\u200b-\u200d\u2060]/g, "").replace(/[\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/g, " ");
+  }
+  /* The same characters Python's str.strip() takes for ASCII text. Two scans, not a regular expression: "[ws]+$" is tried again
+   from every place inside a run of spaces, which made a pasted run of 200,000 spaces freeze the page. */
+  var TRIM = { " ": 1, "\t": 1, "\n": 1, "\r": 1, "\f": 1, "\v": 1 };
+  function trimWs(s) {
+    var a = 0, b = s.length;
+    while (a < b && TRIM[s.charAt(a)]) a++;
+    while (b > a && TRIM[s.charAt(b - 1)]) b--;
+    return a === 0 && b === s.length ? s : s.slice(a, b);
+  }
+  /* Variants are other games with other rules: reviewing one by the rules of chess would teach the wrong thing. */
+  function standardVariant(v) { v = trimWs(String(v == null ? "" : v)).toLowerCase(); return !v || v === "standard" || v === "from position" || v === "chess"; }
+  /* A start position whose castling rights only make sense in Chess960 (king off the e-file, or a rook off its corner). */
+  function chess960Start(fen) {
+    var parts = String(fen).split(" "), rights = parts[2] || "-", rows = (parts[0] || "").split("/");
+    if (rights === "-" || rows.length !== 8) return false;
+    if (/[^KQkq]/.test(rights)) return true;
+    function rank(row) { return row.replace(/[1-8]/g, function (d) { return "        ".slice(0, +d); }); }
+    function odd(row, king, rook, k, q) {
+      var r = rank(row), kf = r.indexOf(king), f, rf;
+      if (kf < 0) return false;
+      if (rights.indexOf(k) >= 0) { rf = -1; for (f = 7; f > kf; f--) if (r[f] === rook) { rf = f; break; } if (rf >= 0 && (kf !== 4 || rf !== 7)) return true; }
+      if (rights.indexOf(q) >= 0) { rf = -1; for (f = 0; f < kf; f++) if (r[f] === rook) { rf = f; break; } if (rf >= 0 && (kf !== 4 || rf !== 0)) return true; }
+      return false;
+    }
+    return odd(rows[7], "K", "R", "K", "Q") || odd(rows[0], "k", "r", "k", "q");
+  }
+  /* The start position a FEN header names: { fen } as both twins write it (spaces collapsed, missing fields
+   * filled in, castling rights kept only where king and rook stand at home, an en passant square kept only
+   * where a pawn has just made the double step), { variant: true } for a Chess960 start, or null when it is
+   * not a position a game of chess can go on from. */
+  function readStart(raw) {
+    var p = trimWs(String(raw == null ? "" : raw)).split(/[ \t\n\r\f\v]+/), def = ["", "w", "-", "-", "0", "1"], i, r, c, k;
+    if (!p[0] || p.length > 6) return null;
+    for (i = p.length; i < 6; i++) p.push(def[i]);
+    var rows = p[0].split("/"), g = [], kings = { K: 0, k: 0 };
+    if (rows.length !== 8) return null;
+    for (r = 0; r < 8; r++) {
+      var n = 0, digit = false;
+      for (c = 0; c < rows[r].length; c++) {
+        var x = rows[r][c];
+        if (x >= "1" && x <= "8") { if (digit) return null; digit = true; n += +x; for (k = 0; k < +x; k++) g.push(""); }
+        else if ("pnbrqkPNBRQK".indexOf(x) >= 0) {
+          if ((x === "p" || x === "P") && (r === 0 || r === 7)) return null;
+          if (x === "K" || x === "k") kings[x]++;
+          digit = false; n++; g.push(x);
+        } else return null;
+      }
+      if (n !== 8) return null;
+    }
+    if (kings.K !== 1 || kings.k !== 1) return null;
+    if (p[1] !== "w" && p[1] !== "b") return null;
+    if (!/^(-|[KQkqA-Ha-h]{1,4})$/.test(p[2]) || !/^(-|[a-h][36])$/.test(p[3]) || !/^[0-9]{1,4}$/.test(p[4]) || !/^[0-9]{1,4}$/.test(p[5])) return null;
+    if (chess960Start(p.join(" "))) return { variant: true };
+    var rights = "";
+    if (p[2].indexOf("K") >= 0 && g[60] === "K" && g[63] === "R") rights += "K";
+    if (p[2].indexOf("Q") >= 0 && g[60] === "K" && g[56] === "R") rights += "Q";
+    if (p[2].indexOf("k") >= 0 && g[4] === "k" && g[7] === "r") rights += "k";
+    if (p[2].indexOf("q") >= 0 && g[4] === "k" && g[0] === "r") rights += "q";
+    p[2] = rights || "-";
+    if (p[3] !== "-") {
+      var f = p[3].charCodeAt(0) - 97;
+      var stepped = p[1] === "w" ? p[3][1] === "6" && g[24 + f] === "p" && !g[16 + f] && !g[8 + f] : p[3][1] === "3" && g[32 + f] === "P" && !g[40 + f] && !g[48 + f];
+      if (!stepped) p[3] = "-";
+    }
+    p[4] = String(parseInt(p[4], 10)); p[5] = String(Math.max(1, parseInt(p[5], 10)));
+    var ch = board(p.join(" "));
+    if (!ch) return null;
+    // The side that has just moved may not be standing in check: no game goes on from there.
+    var q = p.slice(); q[1] = p[1] === "w" ? "b" : "w"; q[3] = "-";
+    var other = board(q.join(" "));
+    if (!other || other.in_check()) return null;
+    return { fen: p.join(" ") };
   }
   function looksLikeFen(text) {
     text = text.trim();
     if (text.indexOf("\n") >= 0 || text.indexOf("[") >= 0) return false;
     return text.split("/").length === 8 && !!board(text);
   }
-  /* Every game in a PGN string: {headers, sans, ucis, clocks, startFen, tc, pgn}. */
-  function readGames(text) {
-    text = text.replace(/\r\n?/g, "\n").replace(/^﻿/, "").trim();
-    var chunks = /^\[Event\s/m.test(text) ? text.split(/\n(?=\[Event\s)/) : [text], out = [];
+  /* One header line as [name, value], or null. A quote inside the value may be written \" or, as some sites
+   * do, left as it is: then the value runs to the last quote of the line. */
+  var HEADER = /^[ \t]*\[[ \t]*([A-Za-z0-9_+#=:-]+)[ \t]*"((?:[^"\\]|\\.)*)"[ \t]*\][ \t]*$/, HEADER_LOOSE = /^[ \t]*\[[ \t]*([A-Za-z0-9_+#=:-]+)[ \t]*"(.*)"[ \t]*\][ \t]*$/;
+  function headerOf(ln) {
+    var m = HEADER.exec(ln);
+    if (m) return [m[1], m[2].replace(/\\([\\"])/g, "$1")];
+    m = HEADER_LOOSE.exec(ln);
+    return m && m[2].indexOf('"]') < 0 ? [m[1], m[2]] : null;
+  }
+  /* The games in a PGN text: a new one starts at an [Event] line, or at any header line that follows move text.
+   * A line inside a { comment } is part of the comment, whatever it looks like; only an [Event] line after an
+   * empty line starts a new game there (the comment was never closed, and the games after it are still games). */
+  function splitGames(text) {
+    // A result and the next game's first header on one line, or two headers on one: each header starts a line of its own.
+    text = text.replace(/((?:^|[ \t\n])(?:1-0|0-1|1\/2-1\/2|\*)|"[ \t]*\])[ \t]+(?=\[[ \t]*[A-Za-z0-9_+#=:-]+[ \t]*")/g, "$1\n");
+    var chunks = [], cur = [], moves = false, inComment = false, blank = true;
+    text.split("\n").forEach(function (ln) {
+      var head = !!headerOf(ln), event = head && /^[ \t]*\[[ \t]*Event[ \t]*"/.test(ln), empty = !trimWs(ln);
+      if (inComment && !(event && blank)) head = false;
+      if (head && cur.length && (moves || event)) { chunks.push(cur.join("\n")); cur = []; moves = false; }
+      if (head) inComment = false;
+      else {
+        if (!empty) moves = true;
+        for (var i = 0; i < ln.length; i++) {
+          var c = ln[i];
+          if (inComment) { if (c === "}") inComment = false; }
+          else if (c === "{") inComment = true;
+          else if (c === ";") break;
+        }
+      }
+      blank = empty;
+      cur.push(ln);
+    });
+    if (cur.length) chunks.push(cur.join("\n"));
+    return chunks;
+  }
+  /* The header lines a game starts with, and the move text after them. */
+  function splitChunk(chunk) {
+    var lines = chunk.split("\n"), headers = {}, i = 0, h;
+    for (; i < lines.length; i++) {
+      if (!trimWs(lines[i])) continue;
+      h = headerOf(lines[i]);
+      if (!h) break;
+      headers[h[0]] = h[1];
+    }
+    return { headers: headers, body: lines.slice(i).join("\n") };
+  }
+  function plyLabel(startFen, done, tok) {
+    var parts = startFen.split(" "), black = parts[1] === "b", no = parseInt(parts[5], 10) || 1, k = done + (black ? 1 : 0);
+    return (no + Math.floor(k / 2)) + (k % 2 ? "..." : ".") + tok;
+  }
+  /* One written move, matched against the legal moves of the position. The text has to name exactly one of
+   * them: "Nf3", "Ngf3", "N1f3", "Ng1f3", "g1f3", "exd5", "ed5", "e8=Q", "e8Q", "e8q", "O-O", "0-0", each with
+   * or without x, +, #, ! and ?. A pawn move written without its file is a push. A piece has a capital letter
+   * (b is the b-pawn, B a bishop), castling is written with O or 0, and a promotion names its piece. */
+  var SAN = /^([KQRBN]?)([a-h]?)([1-8]?)([x-]?)([a-h][1-8])(?:=?([QRBNqrbn]))?$/;
+  function matchSan(ch, tok) {
+    var t = tok.replace(/[!?+#]+$/, ""), ms = legal(ch), i, found = null, count = 0;
+    var castle = /^(O-O-O|0-0-0)$/.test(t) ? "q" : /^(O-O|0-0)$/.test(t) ? "k" : null;
+    if (castle) {
+      for (i = 0; i < ms.length; i++) if (ms[i].flags.indexOf(castle) >= 0) return ms[i];
+      return null;
+    }
+    var m = SAN.exec(t);
+    if (!m) return null;
+    var full = !!(m[2] && m[3]), piece = m[1] ? m[1].toLowerCase() : full ? null : "p", promo = m[6] ? m[6].toLowerCase() : null;
+    for (i = 0; i < ms.length; i++) {
+      var x = ms[i], castles = x.flags.indexOf("k") >= 0 || x.flags.indexOf("q") >= 0;
+      if (x.to !== m[5] || (piece && x.piece !== piece)) continue;
+      if (m[2] && x.from[0] !== m[2]) continue;
+      if (m[3] && x.from[1] !== m[3]) continue;
+      if ((x.promotion || null) !== promo) continue;
+      // Castling is written as castling, or square to square ("e1g1"); "Kg1" is a king move of one square.
+      if (castles && !(full && !m[1])) continue;
+      if (x.piece === "p" && !m[2] && isCapture(x)) continue;
+      found = x; count++;
+    }
+    return count === 1 ? found : null;
+  }
+  var RESULT = /^(1-0|0-1|1\/2-1\/2|½-½|\*)$/, NULL_MOVE = /^(--|Z0|0000|@@@@)$/;
+  var MOVE_SHAPED = /^(?:[KQRBN]?[a-h]?[1-8]?[x-]?[a-h][1-8](?:=?[QRBNqrbn])?|O-O(?:-O)?|0-0(?:-0)?)[!?+#]*$/;
+  /* Every game in a PGN string, and what was left out and why:
+   * { games: [{headers, sans, ucis, clocks, startFen, tc, pgn}], variants: how many games of a chess variant,
+   *   broken: [{white, black, move, why}] games that cannot be read }.
+   * `why` is "move" (`move` cannot be played where it stands), "null_move" (a move left out: "--"),
+   * "after_result" (a move after the result: two games run together), "side_line" or "comment" (opened and
+   * never closed, so what follows is lost) or "fen" (no start position); `move` is the place, where there is one.
+   * A game is taken whole or not at all: the part before an unreadable move is not a game the player played. */
+  function readGamesReport(text) {
+    text = trimWs(cleanText(text));
+    var chunks = splitGames(text), out = [], variants = 0, broken = [];
     chunks.forEach(function (chunk) {
-      chunk = chunk.trim();
+      chunk = trimWs(chunk);
       if (!chunk) return;
-      var headers = {}, re = /^\s*\[(\w+)\s+"((?:[^"\\]|\\.)*)"\]\s*$/gm, h;
-      while ((h = re.exec(chunk))) headers[h[1]] = h[2].replace(/\\"/g, '"');
-      var body = chunk.replace(/^\s*\[\w+\s+"(?:[^"\\]|\\.)*"\]\s*$/gm, "");
-      var startFen = headers.FEN || START_FEN, ch = board(startFen);
-      if (!ch) return;
-      var sans = [], ucis = [], clocks = [], i = 0, depth = 0, n = body.length;
-      while (i < n) {
+      var part = splitChunk(chunk), headers = part.headers, body = part.body, white = headers.White || "?", black = headers.Black || "?";
+      if (!standardVariant(headers.Variant)) { variants++; return; }
+      var start = headers.FEN != null && trimWs(String(headers.FEN)) ? readStart(headers.FEN) : { fen: START_FEN };
+      if (!start) { if (trimWs(body)) broken.push({ white: white, black: black, move: null, why: "fen" }); return; }
+      if (start.variant) { variants++; return; }
+      var ch = board(start.fen), sans = [], ucis = [], clocks = [], i = 0, depth = 0, n = body.length, bad = null, why = null, ended = false;
+      while (i < n && !why) {
         var c = body[i];
         if (c === "{") {
           var end = body.indexOf("}", i);
-          if (end < 0) end = n;
+          if (end < 0) { why = "comment"; break; }
           if (depth === 0 && sans.length && clocks[sans.length - 1] == null) clocks[sans.length - 1] = parseClock(body.slice(i, end));
           i = end + 1;
         } else if (c === "(") { depth++; i++; }
         else if (c === ")") { depth = Math.max(0, depth - 1); i++; }
+        else if (c === "}") i++;
         else if (c === ";") { var nl = body.indexOf("\n", i); i = nl < 0 ? n : nl + 1; }
-        else if (/\s/.test(c)) i++;
+        else if (WS.indexOf(c) >= 0) i++;
         else {
           var j = i;
-          while (j < n && !/[\s{}();]/.test(body[j])) j++;
-          var tok = body.slice(i, j);
+          while (j < n && WS.indexOf(body[j]) < 0 && "{}();".indexOf(body[j]) < 0) j++;
+          var tok = body.slice(i, j).replace(/^[0-9]+\.+/, "");
           i = j;
           if (depth > 0) continue;
-          tok = tok.replace(/^\d+\.+/, "");
-          if (!tok || /^\$\d+$/.test(tok) || /^(1-0|0-1|1\/2-1\/2|\*)$/.test(tok) || /^\d+\.*$/.test(tok)) continue;
-          var mv = ch.move(tok.replace(/[!?]+$/, ""), { sloppy: true });
-          if (!mv) break;
+          if (RESULT.test(tok)) { ended = true; continue; }
+          // A move that was left out is not a move of chess: the game cannot be followed past it.
+          if (NULL_MOVE.test(tok)) { bad = plyLabel(start.fen, sans.length, tok); why = "null_move"; break; }
+          // Not moves: annotation glyphs, bare move numbers, "e.p.", evaluation signs.
+          if (!tok || /^\$[0-9]+$/.test(tok) || /^[0-9]+\.*$/.test(tok) || /^[!?]+$/.test(tok) || /^[eE]\.?[pP]\.?$/.test(tok) || /^[-+=\/~∞±∓]+$/.test(tok)) continue;
+          // After the result a move means two games run together. Any other word there is a note, not a game.
+          if (ended) { if (MOVE_SHAPED.test(tok)) { bad = plyLabel(start.fen, sans.length, tok); why = "after_result"; } continue; }
+          var mv = matchSan(ch, tok);
+          if (!mv) { bad = plyLabel(start.fen, sans.length, tok); why = "move"; break; }
+          mv = push(ch, mv);
           sans.push(mv.san); ucis.push(uciOf(mv)); clocks.push(null);
         }
       }
+      if (!why && depth > 0) why = "side_line";
+      // Text with no headers and no first move is not a game at all, rather than a game that cannot be read.
+      if (why && !sans.length && !Object.keys(headers).length) return;
+      if (why) { broken.push({ white: white, black: black, move: bad, why: why }); return; }
       if (!sans.length) return;
-      out.push({ headers: headers, sans: sans, ucis: ucis, clocks: clocks, startFen: startFen, tc: parseTimeControl(headers.TimeControl), pgn: chunk, white: headers.White || "?", black: headers.Black || "?" });
+      out.push({ headers: headers, sans: sans, ucis: ucis, clocks: clocks, startFen: start.fen, tc: parseTimeControl(headers.TimeControl), pgn: chunk, white: white, black: black });
     });
-    return out;
+    return { games: out, variants: variants, broken: broken };
   }
+  /* Why a game was left out, in words (the same words in both twins). */
+  function brokenReason(b) {
+    var w = b.why || "move";
+    return w === "fen" ? "its starting position (the FEN line) cannot be read"
+      : w === "comment" ? "a comment is opened with { and never closed"
+      : w === "side_line" ? "a side line is opened with ( and never closed"
+      : w === "null_move" ? b.move + " stands for a move that was left out"
+      : w === "after_result" ? b.move + " comes after the result, as if two games ran together"
+      : b.move + " cannot be played where it stands";
+  }
+  function readGames(text) { return readGamesReport(text).games; }
   function hashStr(s) {
     var h1 = 0x811c9dc5, h2 = 0x1b873593;
     for (var i = 0; i < s.length; i++) { h1 = Math.imul(h1 ^ s.charCodeAt(i), 16777619); h2 = Math.imul(h2 + s.charCodeAt(i), 0x85ebca6b) ^ (h2 >>> 13); }
@@ -339,8 +686,8 @@
   }
   function gameId(pg) {
     var link = pg.headers.Link || pg.headers.Site || "", m;
-    if ((m = /chess\.com\/game\/(?:live|daily)\/(\d+)/.exec(link))) return "cc-" + m[1];
-    if ((m = /lichess\.org\/(?:game\/)?(\w{8})/.exec(link))) return "li-" + m[1];
+    if ((m = /chess\.com\/game\/(?:live|daily)\/([0-9]+)/.exec(link))) return "cc-" + m[1];
+    if ((m = /lichess\.org\/(?:game\/)?([A-Za-z0-9_]{8})/.exec(link))) return "li-" + m[1];
     return "g-" + hashStr(pg.startFen + pg.ucis.join(" ") + (pg.headers.Date || "") + pg.white + pg.black);
   }
   function gameDate(headers) {
@@ -400,13 +747,23 @@
     var me = turnOf(fenBefore), before = board(fenBefore), after = board(fenAfter);
     var played = findMove(before, playedUci), pvBest = bestEv.pv, pvAfter = afterEv.pv;
     var best = pvBest.length ? findMove(before, pvBest[0]) : null, reply = pvAfter.length ? findMove(after, pvAfter[0]) : null;
-    var matPlayed = lineMaterial(fenBefore, [playedUci].concat(pvAfter), me);
-    var matBest = pvBest.length ? lineMaterial(fenBefore, pvBest, me) : 0;
+    var sp = settle(fenBefore, [playedUci].concat(pvAfter), me), sb = pvBest.length ? settle(fenBefore, pvBest, me) : { mat: 0, plies: 0, quiet: false };
+    var matPlayed = sp.mat, matBest = sb.mat;
     var mateForMe = mateFor(bestEv, me), mateVsMe = mateFor(afterEv, me);
     var playedL = moveLabel(fenBefore, playedSan), bestL = best ? moveLabel(fenBefore, best.san) : "?";
     var bestLine = variationSan(fenBefore, pvBest), refutation = variationSan(fenAfter, pvAfter);
     var replyL = reply ? moveLabel(fenAfter, reply.san) : null;
-    var theme = "positional", motif = null, text = "", flags = [], victimSq = null;
+    // A number of points is only given where the reader can count it: next to a line that is printed up to the
+    // quiet position the count was taken in, and as that count, not as a difference to another line.
+    // A line that never calms down gets no number, and "wins material" only next to a print the reader can check
+    // it on: the line is cut where the count stands in that direction and nothing is about to be taken. Where no
+    // such place exists the sentence makes no claim about material at all.
+    var refN = sp.quiet ? Math.max(1, sp.plies - 1) : Math.max(0, countablePrefix(fenBefore, [playedUci].concat(pvAfter), me, -1, 9) - 1);
+    var bestN = sb.quiet ? sb.plies : countablePrefix(fenBefore, pvBest, me, 1);
+    var refShown = refN ? variationSan(fenAfter, pvAfter, refN) : refutation;
+    var bestShown = bestN ? variationSan(fenBefore, pvBest, bestN) : bestLine;
+    var lostPts = sp.quiet && matPlayed < 0 ? points(matPlayed) : "material", wonPts = sb.quiet && matBest > 0 ? points(matBest) : "material";
+    var theme = "positional", motif = null, text = "", flags = [], victimSq = null, saidLess = false;
 
     var hadMate = mateForMe != null && mateForMe > 0 && mateForMe <= 5;
     var allowsMate = mateVsMe != null && mateVsMe < 0 && !(mateForMe != null && mateForMe < 0);
@@ -415,6 +772,8 @@
     var couldWin = gain > 0 && gain > loss && matBest > matPlayed;
     var threatIgnored = !!(reply && threatUci && uciOf(reply) === threatUci && threatReal);
     function won(pts, victimType, square) { return pts >= VAL[victimType] ? "wins the " + NAME[victimType] : "wins " + points(pts) + " in the exchange on " + square; }
+    // A mate the player had is said in every case, also when the story of the move is what it lost.
+    var mateAlso = !hadMate ? "" : mateForMe === 1 ? " You also had checkmate in one move: " + bestL + "." : " You also had a forced mate in " + mateForMe + " starting with " + bestL + ".";
 
     if (allowsMate) {
       theme = "allowed_mate";
@@ -428,55 +787,102 @@
       }
       text = n <= 3 ? playedL + " allows a forced mate in " + n + ": " + refutation + "."
         : playedL + " allows a winning attack on your king starting with " + replyL + " (the engine sees a forced mate in " + n + "): " + refutation + ".";
+      if (hadMate) { flags.push("missed_mate"); text += mateAlso; }
     } else if (hadMate && !lostMaterial) {
       theme = "missed_mate"; motif = "checkmate";
       text = "You had a forced mate in " + mateForMe + " starting with " + bestL + ": " + bestLine + ".";
     } else if (lostMaterial && reply) {
       var replySee = isCapture(reply) ? see(after, reply) : 0;
-      if (isCapture(reply) && replySee >= 1) {
-        var victimType = reply.captured, victim = NAME[victimType];
-        victimSq = reply.to;
-        if (reply.to === played.to && reply.flags.indexOf("e") < 0) {
+      // An en passant capture takes the pawn beside the square it lands on: the pawn that has just moved.
+      var ep = reply.flags.indexOf("e") >= 0, takenOn = ep ? reply.to.charAt(0) + reply.from.charAt(1) : reply.to;
+      var takesMoved = isCapture(reply) && takenOn === played.to;
+      // The first capture is the story while it is more than half of what is lost. Where the line goes on to win
+      // a piece or more beyond it and that is the larger part (a pawn taken with check, then the queen), naming
+      // the pawn would hide the point: then the whole line is printed with its count. A queen taken and a knight
+      // picked up later is still the story of the queen.
+      var more = loss >= replySee + 3 && loss >= 2 * replySee && !(takesMoved && isCapture(played));
+      // Said without a claim about material, where the printed line cannot carry one.
+      var plain = playedL + " allows " + replyL + ", which is the problem: " + refutation + ".";
+      // The piece the line wins may have stood to be taken as soon as the move was played, while the engine plays something
+      // else first (a pin, a check) and takes it later. Then the piece left to be taken is the story, told with the capture
+      // that was there, not a tactic that wins nothing the capture did not.
+      var cap = isCapture(reply) && replySee >= 1 && !more ? reply : null, later = false;
+      if (!cap && refN) {
+        cap = pieceLeftToTake(fenAfter, pvAfter.slice(0, refN), loss);
+        if (cap) { later = true; replySee = see(after, cap); ep = false; takenOn = cap.to; takesMoved = takenOn === played.to; replyL = moveLabel(fenAfter, cap.san); }
+      }
+      if (cap) {
+        var victimType = cap.captured, victim = NAME[victimType];
+        victimSq = takenOn;
+        // The exchange on one square cannot see a recapture somewhere else (the queen is taken, and a queen is
+        // taken back). Where the engine's line has settled on less than that exchange promises, the line is
+        // what is told.
+        var byLine = sp.quiet && loss < Math.min(replySee, VAL[victimType]);
+        var outcome = "after " + refShown + " you come out " + lostPts + " worse off";
+        // How it is lost. Where the engine takes the piece later in its line, the capture is not claimed to work at
+        // once: the printed line is what is told, with its count where it has one.
+        var lostHow = function (colon) {
+          if (byLine || (later && lostPts !== "material")) return ": " + outcome + ".";
+          if (later) return ", and the engine's line takes it: " + refShown + ".";
+          return colon + replyL + " " + won(replySee, victimType, victimSq) + ".";
+        };
+        if (takesMoved) {
           if (isCapture(played)) {
             theme = "bad_capture";
-            text = playedL + " loses material: after " + refutation + " you come out " + points(matPlayed - Math.min(0, matBest)) + " worse off.";
+            if (lostPts !== "material") text = playedL + " loses material: " + outcome + ".";
+            else if (refN) text = playedL + " loses material: " + refShown + ".";
+            else { saidLess = true; text = plain; }
           } else {
             theme = "hung_piece_moved";
-            text = playedL + " puts your " + victim + " on " + victimSq + ", where it can be taken: " + replyL + " " + won(replySee, victimType, victimSq) + ".";
+            text = playedL + " puts your " + victim + " on " + victimSq + ", where it can be taken" + (ep ? " en passant" : "") + lostHow(": ");
           }
         } else {
-          var existed = threatIgnored, nb = passTurn(before);
-          if (!existed && nb) { var rm = findMove(nb, uciOf(reply)); existed = !!(rm && isCapture(rm) && see(nb, rm) >= 1); }
-          else if (!existed) {
-            var g = grid(before), fromI = sqIdx(reply.from), toI = sqIdx(reply.to);
+          // "Already under attack" only where taking it already won material before the move: a piece that was attacked but
+          // defended, and lost because the move took its defender away, was left without protection.
+          var existed = false, nb = passTurn(before);
+          if (nb) { var rm = findMove(nb, uciOf(cap)); existed = !!(rm && isCapture(rm) && see(nb, rm) >= 1); }
+          else if (threatIgnored) existed = true;
+          else {
+            var g = grid(before), fromI = sqIdx(cap.from), toI = sqIdx(cap.to);
             existed = !!(g[fromI] && g[fromI].color !== me && attacksFrom(g, fromI).indexOf(toI) >= 0 && g[toI] && g[toI].color === me);
           }
           if (existed) {
             theme = "hung_piece_ignored"; threatIgnored = true;
-            text = "Your " + victim + " on " + victimSq + " was already under attack. " + playedL + " does not deal with it, and " + replyL + " " + won(replySee, victimType, victimSq) + ".";
+            text = "Your " + victim + " on " + victimSq + " was already under attack. " + playedL + " does not deal with it" + lostHow(", and ");
           } else {
             theme = "hung_piece_unguarded";
-            text = playedL + " leaves your " + victim + " on " + victimSq + " without enough protection: " + replyL + " " + won(replySee, victimType, victimSq) + ".";
+            text = playedL + " leaves your " + victim + " on " + victimSq + " without enough protection" + lostHow(": ");
           }
         }
       } else {
         theme = "allowed_tactic";
-        motif = detectMotif(fenAfter, uciOf(reply));
-        text = playedL + " allows " + replyL + ", " + (MOTIF_LABELS[motif] ? "a " + MOTIF_LABELS[motif] + " that" : "which") + " wins " + points(matPlayed - Math.min(0, matBest)) + ": " + refutation + ".";
+        if (refN) {
+          // A fork, pin or skewer is named when the printed moves cash it in; otherwise it is "which wins".
+          motif = detectMotif(fenAfter, uciOf(reply));
+          if (!motifPays(fenAfter, pvAfter.slice(0, refN), motif)) motif = null;
+          text = playedL + " allows " + replyL + ", " + (MOTIF_LABELS[motif] ? "a " + MOTIF_LABELS[motif] + " that" : "which") + " wins " + lostPts + ": " + refShown + ".";
+        } else { saidLess = true; text = plain; }
       }
-      if (hadMate) flags.push("missed_mate");
-      else if (couldWin && matBest >= 2) { flags.push("missed_win"); text += " You also had " + bestL + ", which wins " + points(matBest) + "."; }
-    } else if (couldWin && best) {
+      if (hadMate) { flags.push("missed_mate"); text += mateAlso; }
+      else if (couldWin && matBest >= 2) { flags.push("missed_win"); text += " You also had " + bestL + ", which wins " + wonPts + "."; }
+      else if (saidLess && best) text += " " + bestL + " was stronger.";
+    } else if (couldWin && best && bestN) {
       if (isCapture(best) && see(before, best) >= 1) {
         theme = "missed_free_piece"; victimSq = best.to;
-        text = bestL + " simply wins material: the " + NAME[best.captured] + " on " + victimSq + " was not properly defended (" + bestLine + ").";
+        text = bestL + " simply wins material: the " + NAME[best.captured] + " on " + victimSq + " was not properly defended (" + bestShown + ").";
       } else {
         theme = "missed_tactic";
         motif = detectMotif(fenBefore, uciOf(best));
-        text = bestL + " was " + (MOTIF_LABELS[motif] ? "a " + MOTIF_LABELS[motif] : "a tactic") + " winning " + points(matBest - Math.max(0, matPlayed)) + ": " + bestLine + ".";
+        if (!motifPays(fenBefore, pvBest.slice(0, bestN), motif)) motif = null;
+        text = bestL + " was " + (MOTIF_LABELS[motif] ? "a " + MOTIF_LABELS[motif] : "a tactic") + " winning " + wonPts + ": " + bestShown + ".";
       }
     } else {
-      theme = oppErred && heldStatusQuo ? "missed_opportunity" : "positional";
+      // Also a win of material the engine's line never shows on the board within the moves printed: the kind of
+      // error stays what it was, and the sentence claims nothing it cannot show.
+      if (couldWin && best) {
+        theme = isCapture(best) && see(before, best) >= 1 ? "missed_free_piece" : "missed_tactic";
+        if (theme === "missed_free_piece") victimSq = best.to;
+      } else theme = oppErred && heldStatusQuo ? "missed_opportunity" : "positional";
       text = bestL + " was stronger. Engine line: " + bestLine + ".";
       if (replyL) text += " After " + playedL + " the reply " + replyL + " is the problem (" + refutation + ").";
     }
@@ -508,6 +914,7 @@
       out.push({ uci: uciOf(m), san: m.san, mate: mate, wins: gain, victim: m.captured || null, piece: m.piece, square: m.to });
     });
     if (!out.length) return out;
+    out.sort(function (a, b) { return a.uci < b.uci ? -1 : a.uci > b.uci ? 1 : 0; });
     var mates = out.filter(function (t) { return t.mate; });
     if (mates.length) return mates;
     var top = Math.max.apply(null, out.map(function (t) { return t.wins; }));
@@ -516,24 +923,36 @@
   /* The biggest threat that was on the board before the opponent's last move and still is: 100 for a mate in
    * one, otherwise what a capture wins (0: none). A threat drill asks what the last move threatens; when
    * something at least as big was hanging anyway, that question has no clean answer and no drill is made. */
-  function olderThreat(fen, prevFen) {
+  function olderThreat(fen, prevFen, need) {
     var b = board(fen), nb = b && passTurn(b), prev = prevFen ? board(prevFen) : null, top = 0;
     if (!nb || !prev) return 0;
-    legal(nb).forEach(function (m) {
-      push(nb, m);
-      var mate = nb.in_checkmate();
-      nb.undo();
-      var gain = !mate && isCapture(m) ? see(nb, m) : 0;
-      if (!mate && gain < 2) return;
-      var pm = findMove(prev, uciOf(m));
-      if (!pm) return;
-      if (mate) { push(prev, pm); if (prev.in_checkmate()) top = 100; prev.undo(); }
-      else if (isCapture(pm) && see(prev, pm) >= 2) top = Math.max(top, gain);
-    });
+    // With `need`, only a threat at least that big is looked for: moves that cannot reach it are not searched.
+    var floor = Math.max(2, need || 0), before = null, moves = legal(nb);
+    function was(m) {
+      if (!before) { before = {}; legal(prev).forEach(function (x) { before[uciOf(x)] = x; }); }
+      return before[uciOf(m)] || null;
+    }
+    for (var i = 0; i < moves.length; i++) {
+      var m = moves[i], pm;
+      if (/#$/.test(m.san)) { pm = was(m); if (pm && /#$/.test(pm.san)) return 100; continue; }
+      if (floor >= 100 || !isCapture(m)) continue;
+      // A capture nets at most what it takes: one that cannot beat the best so far is not worth an exchange count.
+      var most = (m.captured ? VAL[m.captured] : 0) + (m.promotion ? VAL[m.promotion] - 1 : 0);
+      if (most < floor || most <= top) continue;
+      pm = was(m);
+      if (!pm || !isCapture(pm)) continue;
+      var gain = see(nb, m);
+      if (gain < 2 || gain <= top) continue;
+      if (see(prev, pm) >= 2) { top = gain; if (need && top >= need) return top; }
+    }
     return top;
   }
   function threatText(t) {
     if (t.mate) return t.san + " is checkmate";
+    // "Wins" is said when the engine's own line bears it out (see the threat block of analyseGame). Where the line
+    // settles on less, what it keeps is said; where it does not get far enough to tell, only what is taken.
+    if (t.say === "ahead") return t.san + " takes the " + NAME[t.victim] + " on " + t.square + " and comes out " + points(t.wins) + " ahead";
+    if (t.say === "takes") return t.san + " takes the " + NAME[t.victim] + " on " + t.square;
     if (t.wins >= VAL[t.victim]) return t.san + " wins the " + NAME[t.victim] + " on " + t.square;
     if (t.wins === VAL[t.victim] - VAL[t.piece]) return t.san + " wins the " + NAME[t.victim] + " on " + t.square + " for a " + NAME[t.piece];
     return t.san + " wins " + points(t.wins) + " on " + t.square;
@@ -666,15 +1085,36 @@
       if (isPlayer && i >= 1 && !before.in_check()) {
         var thr = findThreats(fenB, fens[i - 1]);
         if (thr.length) {
-          var passed = passTurn(before), passEv = (await evaluate(passed.fen(), Math.max(8, depth - 4), 1))[0];
-          if (winFor(bestEv, mover) - winFor(passEv, mover) >= 8) {
+          var passed = passTurn(before), passEv = (await evaluate(passed.fen(), Math.max(8, depth - 4), 1))[0], free = passEv.pv[0] || null;
+          // "The threat" is the one move the engine would play if the player did nothing, and only when it is
+          // among the captures and mates found on the board. Another capture that looks the same by the count on
+          // one square (two men can take the knight) is not stored as an answer: one of them may lose the queen,
+          // and nothing has searched it.
+          var hit = thr.filter(function (t) { return t.uci === free; })[0] || null;
+          if (hit && !hit.mate) {
+            // The count on one square says what the capture wins; the engine's own line has to bear it out (the
+            // bishop is taken, and a check wins the knight back). Where the line settles on less, that is what
+            // is said, and under two points it is no threat worth a drill. Where the line never settles, "wins"
+            // is kept only if the last place a count can stop, the reply included, shows at least as much;
+            // otherwise the drill says what is taken, no more.
+            var them = mover === "w" ? "b" : "w", kept = settle(passed.fen(), passEv.pv, them), say = null, wins = hit.wins;
+            if (kept.quiet && kept.plies >= 2) { if (kept.mat < hit.wins) { say = kept.mat >= 2 ? "ahead" : "drop"; wins = kept.mat; } }
+            else {
+              var stops = closedCounts(passed.fen(), passEv.pv, them, 10), lastStop = stops[stops.length - 1];
+              if (!lastStop || lastStop[0] < 2 || lastStop[1] < hit.wins) say = "takes";
+            }
+            hit = say === "drop" ? null : { uci: hit.uci, san: hit.san, mate: false, wins: wins, victim: hit.victim, piece: hit.piece, square: hit.square, say: say };
+          }
+          if (hit && winFor(bestEv, mover) - winFor(passEv, mover) >= 8) {
+            // dealt: threat gone and the move was fine; dealt_but_error: gone, but the move lost ground anyway;
+            // allowed_ok: still there, yet the move was fine (something stronger); allowed_slip: still there and
+            // the move gave up a little (an inaccuracy); missed: still there and it cost.
+            var remains = threatRemains(fenA, hit);
+            var outcome = remains ? (MAJOR[klass] ? "missed" : klass === "inaccuracy" ? "allowed_slip" : "allowed_ok") : (MAJOR[klass] ? "dealt_but_error" : "dealt");
             threats.push({ ply: i + 1, fen: fenB, last_move: pg.ucis[i - 1], last_san: pg.sans[i - 1], last_label: moveLabel(fens[i - 1], pg.sans[i - 1]),
-              accept: thr.map(function (t) { return t.uci; }), threat_san: thr[0].san, mate: thr[0].mate, wins: thr[0].wins,
-              text: thr.map(threatText).join("; "), played_san: san, played_label: ply.label, best_san: ply.best_san,
-              // dealt: threat gone and the move was fine; dealt_but_error: gone, but the move lost ground anyway;
-              // allowed_ok: still there, yet the move was fine (something stronger); missed: still there and it cost.
-              outcome: thr.some(function (t) { return threatRemains(fenA, t); }) ? (MAJOR[klass] ? "missed" : "allowed_ok") : (MAJOR[klass] ? "dealt_but_error" : "dealt") });
-            threats[threats.length - 1].handled = threats[threats.length - 1].outcome !== "missed";
+              accept: [hit.uci], threat_san: hit.san, mate: hit.mate, wins: hit.wins,
+              text: threatText(hit), played_san: san, played_label: ply.label, best_san: ply.best_san, outcome: outcome });
+            threats[threats.length - 1].handled = outcome !== "missed";
           }
         }
       }
@@ -734,12 +1174,13 @@
     }
     var name = openingName(pg.headers, pg.sans);
     function rating(key) { var v = parseInt(pg.headers[key], 10); return isNaN(v) ? null : v; }
-    var link = pg.headers.Link || ((pg.headers.Site || "").indexOf("http") >= 0 ? pg.headers.Site : null);
+    // The link becomes something to click on: only a web address is kept, whatever the header says.
+    var link = webLink(pg.headers.Link) || webLink(pg.headers.Site);
     return {
       id: gameId(pg), v: ANALYSIS_VERSION, source: "app", analysed_at: new Date().toISOString(), engine: engine.name || "Stockfish (browser)", depth: depth,
       white: pg.white, black: pg.black, player: color === "w" ? "white" : "black", player_name: color === "w" ? pg.white : pg.black, opponent_name: color === "w" ? pg.black : pg.white,
       player_rating: rating(color === "w" ? "WhiteElo" : "BlackElo"), opponent_rating: rating(color === "w" ? "BlackElo" : "WhiteElo"),
-      date: gameDate(pg.headers), link: link, time_control: { raw: tc.raw, base: tc.base, increment: tc.increment, category: tc.category },
+      date: gameDate(pg.headers), link: link, time_control: { raw: tc.raw, base: tc.base, increment: tc.increment, category: siteCategory(tc.category, fromChessCom(pg.headers)) },
       eco: pg.headers.ECO || null, opening: name, opening_family: openingFamily(name), result: result, termination: term, moves: Math.floor((n + 1) / 2), start_fen: pg.startFen,
       player_summary: sideSummary(true), opponent_summary: sideSummary(false), story: story, opening_review: openingReview(pg, color, winsPlayer), time: timeInfo, errors: errors, threats: threats, plies: plies, coach_notes: "", pgn: pg.pgn
     };
@@ -774,7 +1215,7 @@
   function slimGame(g, S) {
     return {
       id: g.id, date: g.date, headline: headline(g), player: g.player, white: g.white, black: g.black, opponent: g.opponent_name, opponent_rating: g.opponent_rating, player_rating: g.player_rating,
-      result: g.result, termination: g.termination, opening: g.opening, tc: g.time_control.category, moves: g.moves, link: g.link, start: g.start_fen.split(" ")[0], source: g.source || "repo",
+      result: g.result, termination: g.termination, opening: g.opening, tc: catOf(g), moves: g.moves, link: g.link, start: g.start_fen.split(" ")[0], start_turn: g.start_fen.split(" ")[1] === "b" ? "b" : "w", start_no: parseInt(g.start_fen.split(" ")[5], 10) || 1, source: g.source || "repo",
       you: { accuracy: g.player_summary.accuracy, blunder: g.player_summary.blunder, mistake: g.player_summary.mistake, inaccuracy: g.player_summary.inaccuracy },
       opp: { accuracy: g.opponent_summary.accuracy, blunder: g.opponent_summary.blunder, mistake: g.opponent_summary.mistake, inaccuracy: g.opponent_summary.inaccuracy },
       story: g.story, time: g.time, lessons: gameLessons(g, S), opening_issues: g.opening_review.issues.map(function (i) { return S.opening_issues[i]; }), notes: g.coach_notes || "",
@@ -782,23 +1223,47 @@
       errors: g.errors.map(function (e) { return { ply: e.ply, label: e.label, "class": e["class"], theme: e.theme, explanation: e.explanation, best: e.best_san, line: e.best_line, loss: e.win_loss, flags: e.flags.map(function (f) { return S.flags[f]; }).filter(Boolean), spent: e.spent }; })
     };
   }
+  /* A stored game the views can show. A record that is cut off or of a shape no version of the app wrote is left out,
+   * so that one damaged game cannot take the whole page down. */
+  function usableGame(g) {
+    var rec = function (x) { return !!x && typeof x === "object" && !Array.isArray(x); }, str = function (x) { return typeof x === "string"; };
+    if (!(rec(g) && str(g.id) && Array.isArray(g.plies) && Array.isArray(g.errors) && rec(g.time_control) && rec(g.player_summary) && rec(g.opponent_summary) && rec(g.story) &&
+      rec(g.opening_review) && Array.isArray(g.opening_review.issues) && str(g.start_fen) && (g.player === "white" || g.player === "black"))) return false;
+    if (!rec(g.player_summary.by_phase) || !rec(g.opponent_summary.by_phase) || (g.threats != null && !Array.isArray(g.threats))) return false;
+    // One entry of the wrong shape inside a list stops the page as surely as a missing list does. Every version of
+    // the app wrote these fields, so a record without them was damaged on the way, not written by an older version.
+    return g.plies.every(function (p) { return rec(p) && typeof p.ply === "number" && str(p.san) && str(p.uci) && str(p.fen); }) &&
+      g.errors.every(function (e) { return rec(e) && typeof e.ply === "number" && str(e["class"]) && str(e.fen) && Array.isArray(e.flags) && Array.isArray(e.solutions); }) &&
+      (g.threats || []).every(function (t) { return rec(t) && typeof t.ply === "number" && str(t.fen) && Array.isArray(t.accept); });
+  }
+  /* When a game was played, from its own record (UTCDate and UTCTime, else the end stamp chess.com writes): "" when it does not say. */
+  function playedAt(g) {
+    var pgn = g.pgn || "", d = /\[UTCDate\s+"(\d{4})\.(\d{2})\.(\d{2})"\]/.exec(pgn), t = /\[UTCTime\s+"(\d{1,2}):(\d{2}):(\d{2})"\]/.exec(pgn);
+    if (!d || !t) { d = /\[EndDate\s+"(\d{4})\.(\d{2})\.(\d{2})"\]/.exec(pgn); t = /\[EndTime\s+"(\d{1,2}):(\d{2}):(\d{2})/.exec(pgn); }
+    return d && t ? d[1] + "-" + d[2] + "-" + d[3] + "T" + ("0" + t[1]).slice(-2) + ":" + t[2] + ":" + t[3] : "";
+  }
+  /* Oldest first. Games of one day go by the time they were played, not by when they were analysed:
+   * an import hands over the newest game first, and the latest rating must come from the last game played. */
   function sortGames(games) {
-    return games.slice().sort(function (a, b) { var ka = (a.date || "") + "|" + (a.analysed_at || "") + "|" + a.id, kb = (b.date || "") + "|" + (b.analysed_at || "") + "|" + b.id; return ka < kb ? -1 : ka > kb ? 1 : 0; });
+    var keyed = games.map(function (g) { var at = playedAt(g); return { g: g, k: (g.date || (at ? at.slice(0, 10) : "")) + "|" + (at || "~") + "|" + (g.analysed_at || "") + "|" + g.id }; });
+    keyed.sort(function (a, b) { return a.k < b.k ? -1 : a.k > b.k ? 1 : 0; });
+    return keyed.map(function (x) { return x.g; });
   }
   function scorePct(gs) { return round1(100 * mean(gs.map(function (g) { return g.result === "win" ? 1 : g.result === "draw" ? 0.5 : 0; }))); }
   /* Rating points for one time control: ratings in the PGNs plus ones the player typed in. */
   function ratingPoints(cfg, games, category) {
     var pts = [];
-    games.forEach(function (g) { if (g.player_rating && g.time_control.category === category) pts.push({ date: g.date || "", rating: g.player_rating, source: "game" }); });
-    (cfg.ratings || []).forEach(function (r) { if (r.category === category && r.rating) pts.push({ date: r.date || "", rating: r.rating, source: "manual" }); });
+    games.forEach(function (g) { if (g.player_rating && catOf(g) === category) pts.push({ date: g.date || "", rating: g.player_rating, source: "game" }); });
+    (Array.isArray(cfg.ratings) ? cfg.ratings : []).forEach(function (r) { if (r && r.category === category && r.rating) pts.push({ date: r.date || "", rating: r.rating, source: "manual" }); });
     return pts.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : (a.source === b.source ? 0 : a.source === "game" ? -1 : 1); });
   }
   function buildGoal(cfg, games, today) {
+    // Days left are whole calendar days from the player's own date: counted from the clock they dropped by one in the afternoon.
     var d0 = new Date(cfg.start_date + "T00:00:00Z"), d1 = new Date(cfg.target_date + "T00:00:00Z"), now = today || new Date();
     var frac = Math.min(1, Math.max(0, (now - d0) / Math.max(1, d1 - d0)));
     var expected = Math.round(cfg.start_rating + frac * (cfg.target_rating - cfg.start_rating));
     var category = cfg.goal_category || "rapid", pts = ratingPoints(cfg, games, category), current = pts.length ? pts[pts.length - 1].rating : null;
-    return { category: category, start_rating: cfg.start_rating, target_rating: cfg.target_rating, start_date: cfg.start_date, target_date: cfg.target_date, days_left: Math.max(0, Math.round((d1 - now) / 864e5)), expected_today: expected, current_rating: current, rating_history: pts, on_track: current != null ? current >= expected - 15 : null, points_to_go: current != null ? cfg.target_rating - current : cfg.target_rating - cfg.start_rating };
+    return { category: category, start_rating: cfg.start_rating, target_rating: cfg.target_rating, start_date: cfg.start_date, target_date: cfg.target_date, days_left: Math.max(0, Math.round((d1 - Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())) / 864e5)), expected_today: expected, current_rating: current, rating_history: pts, on_track: current != null ? current >= expected - 15 : null, points_to_go: current != null ? cfg.target_rating - current : cfg.target_rating - cfg.start_rating };
   }
   function buildProfile(games, cfg, S, today) {
     games = sortGames(games);
@@ -812,7 +1277,7 @@
       return { games: gs.length, accuracy: avg(gs.map(function (g) { return g.player_summary.accuracy; })), acpl: avg(gs.map(function (g) { return g.player_summary.acpl; })), blunders_per_game: Math.round(100 * mean(gs.map(function (g) { return g.player_summary.blunder; }))) / 100, mistakes_per_game: Math.round(100 * mean(gs.map(function (g) { return g.player_summary.mistake; }))) / 100, score_pct: scorePct(gs) };
     }
     prof.overall = block(games); prof.recent = block(recent); prof.earlier = block(earlier);
-    prof.trend = games.map(function (g) { return { id: g.id, date: g.date, rating: g.player_rating, accuracy: g.player_summary.accuracy, blunders: g.player_summary.blunder, mistakes: g.player_summary.mistake, result: g.result, color: g.player, opponent: g.opponent_name, opponent_rating: g.opponent_rating, opening: g.opening, moves: g.moves, category: g.time_control.category }; });
+    prof.trend = games.map(function (g) { return { id: g.id, date: g.date, rating: g.player_rating, accuracy: g.player_summary.accuracy, blunders: g.player_summary.blunder, mistakes: g.player_summary.mistake, result: g.result, color: g.player, opponent: g.opponent_name, opponent_rating: g.opponent_rating, opening: g.opening, moves: g.moves, category: catOf(g) }; });
 
     var themes = {}, flagCounts = {}, totalBig = 0, totalLost = 0;
     games.forEach(function (g, gi) {
@@ -846,7 +1311,7 @@
       prof.phases[ph] = { games: rows.length, moves: moves, accuracy: round1(rows.reduce(function (a, r) { return a + r.accuracy * r.moves; }, 0) / moves), errors: errs, errors_per_100_moves: round1(100 * errs / moves), win_lost: round1(rows.reduce(function (a, r) { return a + r.win_lost; }, 0)) };
     });
     var cats = {};
-    games.forEach(function (g) { (cats[g.time_control.category] = cats[g.time_control.category] || []).push(g); });
+    games.forEach(function (g) { var c = catOf(g); (cats[c] = cats[c] || []).push(g); });
     prof.by_category = Object.keys(cats).map(function (c) {
       var b = block(cats[c]), pts = ratingPoints(cfg, games, c);
       b.category = c; b.rating = pts.length ? pts[pts.length - 1].rating : null;
@@ -893,9 +1358,9 @@
     return focus.slice(0, 3);
   }
   function legalUcis(fen) { var ch = board(fen); return ch ? legal(ch).map(uciOf) : []; }
-  function buildPuzzles(games, S) {
+  /* The drills made from one game. */
+  function gamePuzzles(g, S) {
     var out = [];
-    sortGames(games).forEach(function (g) {
       g.errors.forEach(function (e) {
         if (!MAJOR[e["class"]] && e["class"] !== "missed_mate") return;
         if (!e.solutions.length || e.solutions.indexOf(e.played_uci) >= 0) return;
@@ -908,30 +1373,55 @@
           follow: (e.follow || []).map(function (st) { return { reply: st.reply, accept: st.accept, accept_san: st.accept_san, legal: legalUcis(st.fen) }; }) });
       });
       /* "What is the threat?": the player clicks the move the opponent wants to play next. */
-      (g.threats || []).filter(function (t) {
-        var prevFen = g.start_fen;
+      // The six biggest, the ones the player missed first. The check for an older threat costs a search of the
+      // board, so it is made in that order and only until six have passed.
+      var kept = [];
+      (g.threats || []).slice().sort(function (a, b) { return (b.mate ? 100 : b.wins) - (a.mate ? 100 : a.wins) || (a.handled ? 1 : 0) - (b.handled ? 1 : 0); }).forEach(function (t) {
+        if (kept.length >= 6) return;
+        var prevFen = g.start_fen, need = t.mate ? 100 : t.wins;
         g.plies.forEach(function (p) { if (p.ply === t.ply - 2) prevFen = p.fen; });
-        return olderThreat(t.fen, prevFen) < (t.mate ? 100 : t.wins);
-      }).sort(function (a, b) { return (b.mate ? 100 : b.wins) - (a.mate ? 100 : a.wins) || (a.handled ? 1 : 0) - (b.handled ? 1 : 0); }).slice(0, 6).forEach(function (t) {
+        if (olderThreat(t.fen, prevFen, need) < need) kept.push(t);
+      });
+      kept.forEach(function (t) {
         var ch = board(t.fen), flipped = ch && passTurn(ch);
         if (!flipped) return;
         var me = turnOf(t.fen), opp = me === "w" ? "b" : "w";
         out.push({ id: g.id + "-t" + t.ply, kind: "threat", game: g.id, date: g.date, opponent: g.opponent_name, label: t.last_label, fen: t.fen, placement: t.fen.split(" ")[0], side: me, move_side: opp, last_move: t.last_move, last_san: t.last_san, solutions: t.accept, best_san: t.threat_san, line_uci: [], line_san: [], follow: [], theme: "threat", theme_label: "Spot the threat", win_loss: (t.mate ? 100 : t.wins * 10) + (t.handled ? 0 : 5),
           prompt: "Your opponent just played " + t.last_label + ". What is the threat? Play the move they want to make next.",
-          explanation: t.text + ". In the game you played " + t.played_label + ({ dealt: ", which dealt with it.", dealt_but_error: ", which stopped the threat but was a mistake for another reason" + (t.best_san ? "; " + t.best_san + " was better." : "."), allowed_ok: ", which was fine: you had something stronger than defending.", missed: ", which did not deal with it." + (t.best_san ? " The engine's answer was " + t.best_san + "." : "") }[t.outcome] || "."),
+          explanation: t.text + ". In the game you played " + t.played_label + ({ dealt: ", which dealt with it.", dealt_but_error: ", which stopped the threat but was a mistake for another reason" + (t.best_san ? "; " + t.best_san + " was better." : "."), allowed_ok: ", which was fine: you had something stronger than defending.", allowed_slip: ", which left the threat on the board and gave up a little" + (t.best_san ? "; " + t.best_san + " was better." : "."), missed: ", which did not deal with it." + (t.best_san ? " The engine's answer was " + t.best_san + "." : "") }[t.outcome] || "."),
           handled: t.handled, legal: legal(flipped).map(uciOf) });
       });
+    return out;
+  }
+  /* A stored game does not change, so what is made from it is made once: the page rebuilds its view after every
+   * save, and with a hundred games that must not mean a hundred games of board work each time. */
+  var PUZZLES = typeof WeakMap === "function" ? new WeakMap() : null;
+  function buildPuzzles(games, S) {
+    var out = [];
+    sortGames(games).forEach(function (g) {
+      var hit = PUZZLES && PUZZLES.get(g);
+      if (!hit || hit.S !== S) { hit = { S: S, list: gamePuzzles(g, S) }; if (PUZZLES) PUZZLES.set(g, hit); }
+      // Copies, so that nothing a caller does to a drill is still there after the next rebuild.
+      hit.list.forEach(function (p) { var c = {}; Object.keys(p).forEach(function (k) { c[k] = p[k]; }); out.push(c); });
     });
     return out;
   }
+  /* The drills of one game as they were made, for keeping between visits, and the way back in. What is handed back
+   * must have been made by this same code from this same record: the caller keeps a stamp that says so. */
+  function puzzlesOf(g, S) { var hit = PUZZLES && PUZZLES.get(g); return hit && hit.S === S ? hit.list : null; }
+  function primePuzzles(g, S, list) { if (PUZZLES && g && Array.isArray(list)) PUZZLES.set(g, { S: S, list: list }); }
   /* Everything the page renders, from full game objects. */
   function buildView(games, cfg, S, today) {
     var sorted = sortGames(games);
-    return { profile: buildProfile(sorted, cfg, S, today), games: sorted.slice().reverse().map(function (g) { return slimGame(g, S); }), games_total: sorted.length, puzzles: buildPuzzles(sorted, S) };
+    // "Your mistakes" is what went wrong: the errors and the threats that were missed. A threat the player dealt with in the
+    // game is practice, not a mistake (in six sample games 18 of 19 threat positions were of that kind): a drill of its own.
+    var all = buildPuzzles(sorted, S);
+    return { profile: buildProfile(sorted, cfg, S, today), games: sorted.slice().reverse().map(function (g) { return slimGame(g, S); }), games_total: sorted.length,
+      puzzles: all.filter(function (p) { return !(p.kind === "threat" && p.handled); }), spotted: all.filter(function (p) { return p.kind === "threat" && p.handled; }) };
   }
   /* The facts a written coach review must stick to. */
   function coachBrief(g, prof, S) {
-    var lines = [headline(g), (g.date || "") + " | " + g.time_control.category + " " + g.time_control.raw + " | " + g.opening + " | " + g.moves + " moves",
+    var lines = [headline(g), (g.date || "") + " | " + catOf(g) + " " + g.time_control.raw + " | " + g.opening + " | " + g.moves + " moves",
       "Player accuracy " + g.player_summary.accuracy + ", blunders " + g.player_summary.blunder + ", mistakes " + g.player_summary.mistake + ". Opponent accuracy " + g.opponent_summary.accuracy + ", blunders " + g.opponent_summary.blunder + ".",
       "Winning chances ranged " + g.story.min_win + "% to " + g.story.max_win + "%, ended " + g.story.final_win + "%." + (g.story.threw_win ? " Threw a clearly winning position." : "") + (g.story.comeback ? " Came back from a clearly lost position." : "")];
     if (g.time) lines.push("Clock: " + g.time.avg_spent + "s per move on average, " + fmtClock(g.time.clock_left) + " left at the end (" + g.time.clock_left_pct + "% unused).");
@@ -947,10 +1437,10 @@
   }
 
   return {
-    init: init, ANALYSIS_VERSION: ANALYSIS_VERSION, readGames: readGames, looksLikeFen: looksLikeFen, resolveSide: resolveSide, gameId: gameId, analyseGame: analyseGame,
+    init: init, ANALYSIS_VERSION: ANALYSIS_VERSION, readGames: readGames, readGamesReport: readGamesReport, brokenReason: brokenReason, usableGame: usableGame, puzzlesOf: puzzlesOf, primePuzzles: primePuzzles, looksLikeFen: looksLikeFen, resolveSide: resolveSide, gameId: gameId, analyseGame: analyseGame,
     buildView: buildView, buildProfile: buildProfile, buildPuzzles: buildPuzzles, slimGame: slimGame, gameLessons: gameLessons, headline: headline, coachBrief: coachBrief,
     // exposed for tests
-    _: { findThreats: findThreats, olderThreat: olderThreat, ratingPoints: ratingPoints, see: see, lineMaterial: lineMaterial, detectMotif: detectMotif, hangingPieces: hangingPieces, board: board, findMove: findMove, variationSan: variationSan, winPct: winPct, parseTimeControl: parseTimeControl, termination: termination, openingName: openingName, openingFamily: openingFamily, passTurn: passTurn, GENERIC_NAMES: GENERIC_NAMES,
+    _: { findThreats: findThreats, olderThreat: olderThreat, ratingPoints: ratingPoints, catOf: catOf, webLink: webLink, sortGames: sortGames, playedAt: playedAt, see: see, lineMaterial: lineMaterial, settle: settle, closedCounts: closedCounts, countablePrefix: countablePrefix, pieceLeftToTake: pieceLeftToTake, detectMotif: detectMotif, motifPays: motifPays, threatText: threatText, evalText: evalText, round1: round1, hangingPieces: hangingPieces, board: board, findMove: findMove, variationSan: variationSan, winPct: winPct, parseTimeControl: parseTimeControl, termination: termination, openingName: openingName, openingFamily: openingFamily, passTurn: passTurn, GENERIC_NAMES: GENERIC_NAMES,
       // used by gym.js (drills, sparring): board facts only, no change to the analysis itself
       describe: describe, attackers: attackers, grid: grid, legal: legal, uciOf: uciOf, isCapture: isCapture, push: push, moveLabel: moveLabel, sanList: sanList, winFor: winFor, mateFor: mateFor, cpFor: cpFor, sqIdx: sqIdx, sqName: sqName, turnOf: turnOf, balance: balance, sortGames: sortGames, NAME: NAME, VAL: VAL, MOTIF_LABELS: MOTIF_LABELS, points: points }
   };

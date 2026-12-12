@@ -1,0 +1,1220 @@
+[
+ {
+  "name": "a fork that the line cashes in is named",
+  "fen": "6k1/pp3ppp/8/4n3/8/6P1/PP3P1P/3Q2K1 w - - 0 1",
+  "played": "d1d4",
+  "best": {
+   "cp": null,
+   "mate": 1,
+   "pv": [
+    "d1d8"
+   ]
+  },
+  "after": {
+   "cp": -543,
+   "mate": null,
+   "pv": [
+    "e5f3",
+    "g1g2",
+    "f3d4",
+    "f2f4",
+    "g8f8",
+    "g3g4",
+    "d4c6",
+    "f4f5"
+   ]
+  },
+  "threat": "e5f3",
+  "threat_real": true,
+  "opp_erred": false,
+  "held": false,
+  "expect": {
+   "theme": "allowed_tactic",
+   "motif": "fork",
+   "flags": [
+    "missed_mate",
+    "missed_threat"
+   ],
+   "explanation": "1.Qd4 allows 1...Nf3+, a fork that wins 9 points of material: 1...Nf3+ 2. Kg2 Nxd4. You also had checkmate in one move: 1.Qd8#.",
+   "material_played": -9,
+   "material_best": 0,
+   "victim_square": null,
+   "best_line": "1. Qd8#",
+   "refutation": "1...Nf3+ 2. Kg2 Nxd4 3. f4 Kf8 4. g4 Nc6 5. f5"
+  }
+ },
+ {
+  "name": "a missed fork that pays is named",
+  "fen": "6k1/pp3ppp/8/4n3/8/6P1/PP1Q1P1P/6K1 b - - 0 1",
+  "played": "h7h6",
+  "best": {
+   "cp": -511,
+   "mate": null,
+   "pv": [
+    "e5f3",
+    "g1f1",
+    "f3d2",
+    "f1e2",
+    "d2c4",
+    "g3g4",
+    "c4d6",
+    "e2d3",
+    "g8f8",
+    "g4g5",
+    "f8e7",
+    "g5g6",
+    "h7g6",
+    "a2a4",
+    "e7e6",
+    "a4a5"
+   ]
+  },
+  "after": {
+   "cp": 560,
+   "mate": null,
+   "pv": [
+    "d2d8",
+    "g8h7",
+    "g3g4",
+    "b7b6",
+    "g1g2",
+    "e5g4",
+    "g2g3",
+    "g4f2",
+    "g3f3"
+   ]
+  },
+  "threat": "d2d8",
+  "threat_real": true,
+  "opp_erred": false,
+  "held": false,
+  "expect": {
+   "theme": "missed_tactic",
+   "motif": "fork",
+   "flags": [],
+   "explanation": "1...Nf3+ was a fork winning 9 points of material: 1...Nf3+ 2. Kf1 Nxd2+ 3. Ke2 Nc4 4. g4 Nd6.",
+   "material_played": 0,
+   "material_best": 9,
+   "victim_square": null,
+   "best_line": "1...Nf3+ 2. Kf1 Nxd2+ 3. Ke2 Nc4 4. g4 Nd6 5. Kd3",
+   "refutation": "2. Qd8+ Kh7 3. g4 b6 4. Kg2 Nxg4 5. Kg3 Nxf2"
+  }
+ },
+ {
+  "name": "the queen stood to be taken: the check that comes first is not a skewer",
+  "fen": "3r2k1/ppp1bp2/2n3p1/3r4/4p1Q1/P3B2N/1PP2PPP/4KB1R w K - 3 18",
+  "played": "g4f5",
+  "best": {
+   "cp": 613,
+   "mate": null,
+   "pv": [
+    "f1e2",
+    "e7c5",
+    "h3g5",
+    "c5e3",
+    "f2e3",
+    "c6e5",
+    "g4h4"
+   ]
+  },
+  "after": {
+   "cp": -447,
+   "mate": null,
+   "pv": [
+    "d5d1",
+    "e1e2",
+    "g6f5",
+    "g2g4",
+    "f5g4",
+    "h1g1",
+    "c6e5",
+    "e3f4",
+    "d1d5",
+    "h3g5",
+    "e7g5",
+    "f4g5",
+    "e5f3",
+    "g1g4",
+    "d5g5",
+    "g4g5",
+    "f3g5"
+   ]
+  },
+  "threat": "e7c5",
+  "threat_real": false,
+  "opp_erred": false,
+  "held": false,
+  "expect": {
+   "theme": "hung_piece_moved",
+   "motif": null,
+   "flags": [],
+   "explanation": "18.Qf5 puts your queen on f5, where it can be taken: after 18...Rd1+ 19. Ke2 gxf5 you come out 9 points of material worse off.",
+   "material_played": -9,
+   "material_best": 0,
+   "victim_square": "f5",
+   "best_line": "18. Be2 Bc5 19. Ng5 Bxe3 20. fxe3 Ne5 21. Qh4",
+   "refutation": "18...Rd1+ 19. Ke2 gxf5 20. g4 fxg4 21. Rg1 Ne5 22. Bf4"
+  }
+ },
+ {
+  "name": "the rook that pins is taken at once: a tactic, not a pin",
+  "fen": "r1bqr1k1/1p1n1pb1/p1p3pp/P2P4/8/1N3P2/1PP3PP/R1BQRBK1 b - - 0 17",
+  "played": "h6h5",
+  "best": {
+   "cp": 32,
+   "mate": null,
+   "pv": [
+    "e8e1",
+    "d1e1",
+    "c6d5",
+    "c2c3",
+    "d7e5",
+    "c1e3",
+    "c8d7",
+    "e1d2",
+    "e5c4",
+    "f1c4",
+    "d5c4",
+    "e3b6",
+    "d8c8"
+   ]
+  },
+  "after": {
+   "cp": 161,
+   "mate": null,
+   "pv": [
+    "d5c6",
+    "b7c6",
+    "e1e8",
+    "d8e8",
+    "d1e2",
+    "e8f8",
+    "c2c3",
+    "g7e5",
+    "b3d2"
+   ]
+  },
+  "threat": "e1e8",
+  "threat_real": true,
+  "opp_erred": false,
+  "held": false,
+  "expect": {
+   "theme": "missed_tactic",
+   "motif": null,
+   "flags": [],
+   "explanation": "17...Rxe1 was a tactic winning a pawn: 17...Rxe1 18. Qxe1 cxd5.",
+   "material_played": 0,
+   "material_best": 1,
+   "victim_square": null,
+   "best_line": "17...Rxe1 18. Qxe1 cxd5 19. c3 Ne5 20. Be3 Bd7 21. Qd2",
+   "refutation": "18. dxc6 bxc6 19. Rxe8+ Qxe8 20. Qe2 Qf8 21. c3 Be5"
+  }
+ },
+ {
+  "name": "the queen is taken and a queen is taken back: told by the line",
+  "fen": "r1b1k2r/pppnqpp1/5n1p/4N3/1bQPp2B/2N5/PPP2PPP/R3KB1R w KQkq - 4 10",
+  "played": "c4d5",
+  "best": {
+   "cp": 68,
+   "mate": null,
+   "pv": [
+    "a2a3",
+    "b4c3",
+    "c4c3",
+    "f6d5",
+    "c3b3",
+    "e7h4",
+    "b3d5",
+    "h4e7",
+    "e1c1",
+    "d7e5",
+    "d4e5",
+    "e7g5",
+    "d1d2"
+   ]
+  },
+  "after": {
+   "cp": -515,
+   "mate": null,
+   "pv": [
+    "f6d5",
+    "h4e7",
+    "d5e7",
+    "e1d1",
+    "b4c3",
+    "b2c3",
+    "h6h5",
+    "f2f3"
+   ]
+  },
+  "threat": "d7b6",
+  "threat_real": true,
+  "opp_erred": false,
+  "held": false,
+  "expect": {
+   "theme": "hung_piece_moved",
+   "motif": null,
+   "flags": [],
+   "explanation": "10.Qd5 puts your queen on d5, where it can be taken: after 10...Nxd5 11. Bxe7 Nxe7 you come out 3 points of material worse off.",
+   "material_played": -3,
+   "material_best": 0,
+   "victim_square": "d5",
+   "best_line": "10. a3 Bxc3+ 11. Qxc3 Nd5 12. Qb3 Qxh4 13. Qxd5 Qe7",
+   "refutation": "10...Nxd5 11. Bxe7 Nxe7 12. Kd1 Bxc3 13. bxc3 h5 14. f3"
+  }
+ },
+ {
+  "name": "a pawn is won on a line that is printed to where it calms down",
+  "fen": "r2qkbnr/pp3pp1/2p1pn2/6Np/3P3P/1Q1P2N1/PP3PP1/R1B1K2R b KQkq - 2 11",
+  "played": "a8b8",
+  "best": {
+   "cp": -120,
+   "mate": null,
+   "pv": [
+    "d8b6",
+    "c1d2",
+    "g8e7",
+    "b3d1",
+    "b6d4",
+    "d2c3"
+   ]
+  },
+  "after": {
+   "cp": 61,
+   "mate": null,
+   "pv": [
+    "c1f4",
+    "f8d6",
+    "g5e6",
+    "f7e6",
+    "b3e6",
+    "d6e7",
+    "f4b8",
+    "d8b8",
+    "g3f5",
+    "e8d8",
+    "e1g1",
+    "f6d5",
+    "a1e1"
+   ]
+  },
+  "threat": "b3b7",
+  "threat_real": true,
+  "opp_erred": false,
+  "held": false,
+  "expect": {
+   "theme": "allowed_tactic",
+   "motif": null,
+   "flags": [],
+   "explanation": "11...Rb8 allows 12.Bf4, which wins a pawn: 12. Bf4 Bd6 13. Nxe6 fxe6 14. Qxe6+ Be7 15. Bxb8 Qxb8.",
+   "material_played": -1,
+   "material_best": 1,
+   "victim_square": null,
+   "best_line": "11...Qb6 12. Bd2 Ne7 13. Qd1 Qxd4 14. Bc3",
+   "refutation": "12. Bf4 Bd6 13. Nxe6 fxe6 14. Qxe6+ Be7 15. Bxb8 Qxb8"
+  }
+ },
+ {
+  "name": "a line that never calms down is printed to where the count stands (the queens come off later)",
+  "fen": "1k1r1r2/1bq5/pp2ppp1/4N2p/P1BP3P/4Q1R1/2P2PP1/1R4K1 w - - 0 33",
+  "played": "e5f3",
+  "best": {
+   "cp": 533,
+   "mate": null,
+   "pv": [
+    "e5g6",
+    "f8g8",
+    "c4e6",
+    "d8e8",
+    "d4d5",
+    "b7d5",
+    "e3b6",
+    "c7b6",
+    "b1b6"
+   ]
+  },
+  "after": {
+   "cp": 180,
+   "mate": null,
+   "pv": [
+    "f8g8",
+    "c4d3"
+   ]
+  },
+  "threat": null,
+  "threat_real": false,
+  "opp_erred": false,
+  "held": false,
+  "expect": {
+   "theme": "missed_free_piece",
+   "motif": null,
+   "flags": [],
+   "explanation": "33.Nxg6 simply wins material: the pawn on g6 was not properly defended (33. Nxg6 Rg8 34. Bxe6 Rde8).",
+   "material_played": 0,
+   "material_best": 2,
+   "victim_square": "g6",
+   "best_line": "33. Nxg6 Rg8 34. Bxe6 Rde8 35. d5 Bxd5 36. Qxb6+ Qxb6",
+   "refutation": "33...Rg8 34. Bd3"
+  }
+ },
+ {
+  "name": "nothing is lost on the printed line: no claim about material",
+  "fen": "r2qkbnr/pp3pp1/2p1pn2/6Np/3P3P/1Q1P2N1/PP3PP1/R1B1K2R b KQkq - 2 11",
+  "played": "a8b8",
+  "best": {
+   "cp": -60,
+   "mate": null,
+   "pv": [
+    "d8d5",
+    "b3d5",
+    "c6d5"
+   ]
+  },
+  "after": {
+   "cp": 180,
+   "mate": null,
+   "pv": [
+    "c1f4",
+    "f8d6",
+    "g5e6",
+    "f7e6",
+    "b3e6",
+    "d6e7",
+    "g3f5",
+    "e8f8"
+   ]
+  },
+  "threat": null,
+  "threat_real": false,
+  "opp_erred": false,
+  "held": false,
+  "expect": {
+   "theme": "allowed_tactic",
+   "motif": null,
+   "flags": [],
+   "explanation": "11...Rb8 allows 12.Bf4, which is the problem: 12. Bf4 Bd6 13. Nxe6 fxe6 14. Qxe6+ Be7 15. Nf5 Kf8. 11...Qd5 was stronger.",
+   "material_played": -1,
+   "material_best": 0,
+   "victim_square": null,
+   "best_line": "11...Qd5 12. Qxd5 cxd5",
+   "refutation": "12. Bf4 Bd6 13. Nxe6 fxe6 14. Qxe6+ Be7 15. Nf5 Kf8"
+  }
+ },
+ {
+  "name": "a win the engine's line stops short of showing is not claimed",
+  "fen": "6k1/pp3ppp/8/4n3/8/6P1/PP1Q1P1P/6K1 b - - 0 1",
+  "played": "h7h6",
+  "best": {
+   "cp": -900,
+   "mate": null,
+   "pv": [
+    "e5f3",
+    "g1f1"
+   ]
+  },
+  "after": {
+   "cp": 0,
+   "mate": null,
+   "pv": [
+    "g1g2",
+    "g8h7"
+   ]
+  },
+  "threat": null,
+  "threat_real": false,
+  "opp_erred": false,
+  "held": false,
+  "expect": {
+   "theme": "missed_tactic",
+   "motif": null,
+   "flags": [],
+   "explanation": "1...Nf3+ was stronger. Engine line: 1...Nf3+ 2. Kf1. After 1...h6 the reply 2.Kg2 is the problem (2. Kg2 Kh7).",
+   "material_played": 0,
+   "material_best": 9,
+   "victim_square": null,
+   "best_line": "1...Nf3+ 2. Kf1",
+   "refutation": "2. Kg2 Kh7"
+  }
+ },
+ {
+  "name": "a queen put where it can be taken is the story, whatever the line picks up after it",
+  "fen": "2b1r1k1/2pn1p1p/2pp1q2/p7/4P1PQ/P1N5/1PP1BP2/2KR3R b - - 0 17",
+  "played": "f6d4",
+  "best": {
+   "cp": -40,
+   "mate": null,
+   "pv": [
+    "f6h4",
+    "h1h4"
+   ]
+  },
+  "after": {
+   "cp": 1250,
+   "mate": null,
+   "pv": [
+    "d1d4",
+    "d7f6",
+    "h4g5",
+    "g8f8",
+    "g5f6"
+   ]
+  },
+  "threat": null,
+  "threat_real": false,
+  "opp_erred": false,
+  "held": false,
+  "expect": {
+   "theme": "hung_piece_moved",
+   "motif": null,
+   "flags": [],
+   "explanation": "17...Qd4 puts your queen on d4, where it can be taken: 18.Rxd4 wins the queen.",
+   "material_played": -12,
+   "material_best": 0,
+   "victim_square": "d4",
+   "best_line": "17...Qxh4 18. Rxh4",
+   "refutation": "18. Rxd4 Nf6 19. Qg5+ Kf8 20. Qxf6"
+  }
+ },
+ {
+  "name": "a pawn taken with check before the queen: the queen left to be taken is the story",
+  "fen": "2b1r1k1/2pn1p1p/2pp1q2/p7/4P1PQ/P1N5/1PP1BP2/2KR3R b - - 0 17",
+  "played": "f6d4",
+  "best": {
+   "cp": -40,
+   "mate": null,
+   "pv": [
+    "f6h4",
+    "h1h4"
+   ]
+  },
+  "after": {
+   "cp": 1100,
+   "mate": null,
+   "pv": [
+    "h4h7",
+    "g8f8",
+    "d1d4"
+   ]
+  },
+  "threat": null,
+  "threat_real": false,
+  "opp_erred": false,
+  "held": false,
+  "expect": {
+   "theme": "hung_piece_moved",
+   "motif": null,
+   "flags": [],
+   "explanation": "17...Qd4 puts your queen on d4, where it can be taken: after 18. Qxh7+ Kf8 19. Rxd4 you come out 10 points of material worse off.",
+   "material_played": -10,
+   "material_best": 0,
+   "victim_square": "d4",
+   "best_line": "17...Qxh4 18. Rxh4",
+   "refutation": "18. Qxh7+ Kf8 19. Rxd4"
+  }
+ },
+ {
+  "name": "a capture that loses material on a line that never calms down: the print stops where the count stands",
+  "fen": "r2r2k1/pp3pp1/2n2n1p/P2p3P/Rq4b1/2N1PN2/1P1QBPP1/4K2R b K - 7 17",
+  "played": "b4c3",
+  "best": {
+   "cp": -28,
+   "mate": null,
+   "pv": [
+    "b4e7",
+    "f3d4",
+    "g4e2",
+    "d2e2",
+    "a7a6",
+    "e1g1",
+    "e7e5",
+    "f1c1",
+    "f6h5",
+    "d4c6",
+    "b7c6",
+    "c3a2",
+    "d8c8",
+    "a2b4",
+    "c6c5",
+    "b4d3",
+    "e5e8",
+    "a4a1",
+    "c5c4",
+    "e2h5",
+    "c4d3",
+    "h5d5"
+   ]
+  },
+  "after": {
+   "cp": 517,
+   "mate": null,
+   "pv": [
+    "b2c3",
+    "d5d4",
+    "c3d4",
+    "a8c8",
+    "e1g1",
+    "g4f3"
+   ]
+  },
+  "threat": "a4b4",
+  "threat_real": true,
+  "opp_erred": false,
+  "held": false,
+  "expect": {
+   "theme": "bad_capture",
+   "motif": null,
+   "flags": [],
+   "explanation": "17...Qxc3 loses material: 18. bxc3 d4 19. cxd4 Rac8.",
+   "material_played": -7,
+   "material_best": 0,
+   "victim_square": "c3",
+   "best_line": "17...Qe7 18. Nd4 Bxe2 19. Qxe2 a6 20. O-O Qe5 21. Rc1",
+   "refutation": "18. bxc3 d4 19. cxd4 Rac8 20. O-O Bxf3"
+  }
+ },
+ {
+  "name": "a capture that loses material, with the number the line shows",
+  "fen": "4r3/1pk1r3/2p1P1bn/p4ppp/P1BN4/1PP1KRPP/8/2R5 w - - 1 39",
+  "played": "d4c6",
+  "best": {
+   "cp": 86,
+   "mate": null,
+   "pv": [
+    "c1d1",
+    "h5h4",
+    "g3h4"
+   ]
+  },
+  "after": {
+   "cp": -354,
+   "mate": null,
+   "pv": [
+    "b7c6",
+    "c1e1",
+    "e8d8",
+    "b3b4",
+    "g5g4"
+   ]
+  },
+  "threat": "h6f7",
+  "threat_real": false,
+  "opp_erred": false,
+  "held": false,
+  "expect": {
+   "theme": "bad_capture",
+   "motif": null,
+   "flags": [],
+   "explanation": "39.Nxc6 loses material: after 39...bxc6 you come out 2 points of material worse off.",
+   "material_played": -2,
+   "material_best": 0,
+   "victim_square": "c6",
+   "best_line": "39. Rd1 h4 40. gxh4",
+   "refutation": "39...bxc6 40. Re1 Rd8 41. b4 g4"
+  }
+ },
+ {
+  "name": "a tactic allowed on a line that never calms down: material, no number, the print cut short",
+  "fen": "4r1n1/pppk4/8/1b6/3P2P1/2P2qB1/P1PK1P2/R1N3R1 w - - 4 27",
+  "played": "a1b1",
+  "best": {
+   "cp": -475,
+   "mate": null,
+   "pv": [
+    "g4g5",
+    "d7c8",
+    "a1b1",
+    "b5a6",
+    "a2a4",
+    "f3f5",
+    "g1e1",
+    "f5g5",
+    "f2f4",
+    "g5d8"
+   ]
+  },
+  "after": {
+   "cp": -657,
+   "mate": null,
+   "pv": [
+    "g8f6",
+    "b1b5",
+    "f6e4",
+    "d2e1",
+    "e4g3",
+    "b5e5",
+    "f3c3",
+    "e1d1",
+    "c3f3",
+    "d1d2",
+    "f3f2",
+    "d2d3",
+    "f2f3",
+    "d3c4",
+    "e8e5"
+   ]
+  },
+  "threat": null,
+  "threat_real": false,
+  "opp_erred": false,
+  "held": false,
+  "expect": {
+   "theme": "allowed_tactic",
+   "motif": null,
+   "flags": [],
+   "explanation": "27.Rb1 allows 27...Nf6, which wins material: 27...Nf6 28. Rxb5 Ne4+ 29. Ke1 Nxg3+ 30. Re5 Qxc3+.",
+   "material_played": -1,
+   "material_best": 0,
+   "victim_square": null,
+   "best_line": "27. g5 Kc8 28. Rb1 Ba6 29. a4 Qf5 30. Re1 Qxg5+",
+   "refutation": "27...Nf6 28. Rxb5 Ne4+ 29. Ke1 Nxg3+ 30. Re5 Qxc3+ 31. Kd1"
+  }
+ },
+ {
+  "name": "a strong reply that wins nothing on the printed moves is called the problem, no more",
+  "fen": "r2k1r2/2p3pp/b1nbp3/pN1n4/P3N3/8/1PP1BPPP/R1BR2K1 b - a3 0 17",
+  "played": "d8e8",
+  "best": {
+   "cp": 375,
+   "mate": null,
+   "pv": [
+    "d8e7",
+    "e4d6",
+    "c7d6",
+    "c2c4",
+    "d5f4",
+    "e2f1",
+    "e6e5",
+    "c1e3",
+    "f4e6",
+    "b5d6",
+    "c6d4"
+   ]
+  },
+  "after": {
+   "cp": 495,
+   "mate": null,
+   "pv": [
+    "e4d6",
+    "c7d6",
+    "c2c4",
+    "d5f4",
+    "c1f4",
+    "f8f4",
+    "b5c7",
+    "e8d7",
+    "c7a8",
+    "c6d4",
+    "e2f1",
+    "d4b3",
+    "a1a3"
+   ]
+  },
+  "threat": null,
+  "threat_real": false,
+  "opp_erred": false,
+  "held": false,
+  "expect": {
+   "theme": "allowed_tactic",
+   "motif": null,
+   "flags": [],
+   "explanation": "17...Ke8 allows 18.Nexd6+, which is the problem: 18. Nexd6+ cxd6 19. c4 Nf4 20. Bxf4 Rxf4 21. Nc7+ Kd7. 17...Ke7 was stronger.",
+   "material_played": -4,
+   "material_best": 0,
+   "victim_square": null,
+   "best_line": "17...Ke7 18. Nexd6 cxd6 19. c4 Nf4 20. Bf1 e5 21. Be3",
+   "refutation": "18. Nexd6+ cxd6 19. c4 Nf4 20. Bxf4 Rxf4 21. Nc7+ Kd7"
+  }
+ },
+ {
+  "name": "a piece left to be taken where the line keeps less than the piece: told by the line",
+  "fen": "r7/1p2k1pp/3N4/1P3P1P/pPP5/K7/8/8 w - - 3 39",
+  "played": "f5f6",
+  "best": {
+   "cp": 254,
+   "mate": null,
+   "pv": [
+    "d6b7",
+    "a8f8",
+    "a3a4",
+    "f8f5",
+    "b5b6",
+    "e7d7",
+    "c4c5",
+    "f5h5",
+    "a4b5",
+    "h5g5",
+    "b7a5",
+    "h7h5",
+    "b5a6",
+    "h5h4"
+   ]
+  },
+  "after": {
+   "cp": -436,
+   "mate": null,
+   "pv": [
+    "e7d6",
+    "c4c5",
+    "d6d7",
+    "f6g7",
+    "h7h6",
+    "a3a2",
+    "a8g8",
+    "a2b1",
+    "d7e6",
+    "b5b6"
+   ]
+  },
+  "threat": "e7d6",
+  "threat_real": true,
+  "opp_erred": false,
+  "held": false,
+  "expect": {
+   "theme": "hung_piece_ignored",
+   "motif": null,
+   "flags": [
+    "missed_threat"
+   ],
+   "explanation": "Your knight on d6 was already under attack. 39.f6+ does not deal with it: after 39...Kxd6 40. c5+ Kd7 41. fxg7 you come out 2 points of material worse off.",
+   "material_played": -2,
+   "material_best": 0,
+   "victim_square": "d6",
+   "best_line": "39. Nxb7 Rf8 40. Kxa4 Rxf5 41. b6 Kd7 42. c5 Rxh5",
+   "refutation": "39...Kxd6 40. c5+ Kd7 41. fxg7 h6 42. Ka2 Rg8 43. Kb1"
+  }
+ },
+ {
+  "name": "a discovered check that takes with the same move is named",
+  "fen": "1k1r3r/pp3p2/nbbN4/3pQ1p1/3P3p/3qP1PP/5P2/RR3BK1 b - - 1 27",
+  "played": "d3g6",
+  "best": {
+   "cp": -269,
+   "mate": null,
+   "pv": [
+    "f7f6",
+    "e5f6",
+    "d3h7",
+    "d6b7",
+    "c6b7",
+    "f1a6",
+    "h4g3",
+    "b1b6",
+    "a7b6",
+    "f6b6",
+    "h7c7",
+    "b6b3",
+    "g3f2",
+    "g1f2"
+   ]
+  },
+  "after": {
+   "cp": -143,
+   "mate": null,
+   "pv": [
+    "d6b7",
+    "a6c7",
+    "b7d8",
+    "h8d8",
+    "e5e7",
+    "d8e8",
+    "e7a3",
+    "b8c8",
+    "f1d3",
+    "g6f6",
+    "g3g4",
+    "c8d8",
+    "d3f5",
+    "c7b5",
+    "a3a6",
+    "b5d6"
+   ]
+  },
+  "threat": "d6b7",
+  "threat_real": true,
+  "opp_erred": false,
+  "held": false,
+  "expect": {
+   "theme": "allowed_tactic",
+   "motif": "discovered_check",
+   "flags": [
+    "missed_threat"
+   ],
+   "explanation": "27...Qg6 allows 28.Nxb7+, a discovered check that wins 3 points of material: 28. Nxb7+ Nc7 29. Nxd8 Rxd8.",
+   "material_played": -3,
+   "material_best": 1,
+   "victim_square": null,
+   "best_line": "27...f6 28. Qxf6 Qh7 29. Nxb7 Bxb7 30. Bxa6 hxg3 31. Rxb6",
+   "refutation": "28. Nxb7+ Nc7 29. Nxd8 Rxd8 30. Qe7 Re8 31. Qa3 Kc8"
+  }
+ },
+ {
+  "name": "a free piece on a line that never calms down: the print stops where the count stands",
+  "fen": "r1bq1rk1/p5pp/2pB4/3pp3/P1Pp1p2/1P1P2N1/5PPP/1R1Q1RK1 b - - 0 19",
+  "played": "f4g3",
+  "best": {
+   "cp": -368,
+   "mate": null,
+   "pv": [
+    "d8d6",
+    "g3h1",
+    "e5e4",
+    "f1e1",
+    "c8f5",
+    "c4d5",
+    "c6d5",
+    "b3b4",
+    "a8e8",
+    "b4b5"
+   ]
+  },
+  "after": {
+   "cp": 240,
+   "mate": null,
+   "pv": [
+    "d6f8",
+    "g3h2",
+    "g1h1",
+    "d8f8",
+    "c4d5",
+    "c6d5",
+    "d1e2",
+    "f8e7",
+    "b3b4",
+    "c8f5"
+   ]
+  },
+  "threat": "d6f8",
+  "threat_real": true,
+  "opp_erred": false,
+  "held": false,
+  "expect": {
+   "theme": "missed_free_piece",
+   "motif": null,
+   "flags": [],
+   "explanation": "19...Qxd6 simply wins material: the bishop on d6 was not properly defended (19...Qxd6 20. Nh1).",
+   "material_played": 2,
+   "material_best": 3,
+   "victim_square": "d6",
+   "best_line": "19...Qxd6 20. Nh1 e4 21. Re1 Bf5 22. cxd5 cxd5 23. b4",
+   "refutation": "20. Bxf8 gxh2+ 21. Kh1 Qxf8 22. cxd5 cxd5 23. Qe2 Qe7"
+  }
+ },
+ {
+  "name": "a missed tactic whose material the printed moves never show keeps its kind and claims nothing",
+  "fen": "r1b3nB/ppp2k2/8/8/q1nP1N1p/2P4P/P1P2PP1/R2QKB1R w KQ - 0 14",
+  "played": "h1g1",
+  "best": {
+   "cp": 1340,
+   "mate": null,
+   "pv": [
+    "d1h5",
+    "f7f8",
+    "f4g6",
+    "f8e8",
+    "f1c4",
+    "a4c4",
+    "g6e5",
+    "e8e7",
+    "h5h4",
+    "e7e8",
+    "h4h5",
+    "e8d8",
+    "e5c4"
+   ]
+  },
+  "after": {
+   "cp": 744,
+   "mate": null,
+   "pv": [
+    "a4e8",
+    "d1e2",
+    "c8f5",
+    "h8e5",
+    "c4e5",
+    "d4e5",
+    "f7f8",
+    "a1d1"
+   ]
+  },
+  "threat": null,
+  "threat_real": false,
+  "opp_erred": false,
+  "held": false,
+  "expect": {
+   "theme": "missed_tactic",
+   "motif": null,
+   "flags": [],
+   "explanation": "14.Qh5+ was stronger. Engine line: 14. Qh5+ Kf8 15. Ng6+ Ke8 16. Bxc4 Qxc4 17. Ne5+ Ke7. After 14.Rg1 the reply 14...Qe8+ is the problem (14...Qe8+ 15. Qe2 Bf5 16. Be5 Nxe5 17. dxe5 Kf8 18. Rd1).",
+   "material_played": 0,
+   "material_best": 10,
+   "victim_square": null,
+   "best_line": "14. Qh5+ Kf8 15. Ng6+ Ke8 16. Bxc4 Qxc4 17. Ne5+ Ke7",
+   "refutation": "14...Qe8+ 15. Qe2 Bf5 16. Be5 Nxe5 17. dxe5 Kf8 18. Rd1"
+  }
+ },
+ {
+  "name": "a free piece the printed moves never show as won keeps its kind and claims nothing",
+  "fen": "r3kr2/2p3pp/b1nbp3/pN1n4/P3N3/8/1PP1BPPP/R1BR2K1 w - - 1 18",
+  "played": "e2f3",
+  "best": {
+   "cp": 496,
+   "mate": null,
+   "pv": [
+    "e4d6",
+    "c7d6",
+    "c2c4",
+    "d5f4",
+    "b5c7",
+    "e8d7",
+    "c1f4",
+    "f8f4",
+    "c7a8",
+    "c6d4",
+    "e2f1",
+    "d7c6",
+    "a1c1",
+    "d4b3",
+    "g2g3"
+   ]
+  },
+  "after": {
+   "cp": 350,
+   "mate": null,
+   "pv": [
+    "f8f3",
+    "g2f3",
+    "c6e5",
+    "b5d4",
+    "e8d7",
+    "f3f4",
+    "e5g6",
+    "f4f5",
+    "e6f5",
+    "d4f5"
+   ]
+  },
+  "threat": null,
+  "threat_real": false,
+  "opp_erred": false,
+  "held": true,
+  "expect": {
+   "theme": "missed_free_piece",
+   "motif": null,
+   "flags": [],
+   "explanation": "18.Nexd6+ was stronger. Engine line: 18. Nexd6+ cxd6 19. c4 Nf4 20. Nc7+ Kd7 21. Bxf4 Rxf4. After 18.Bf3 the reply 18...Rxf3 is the problem (18...Rxf3 19. gxf3 Ne5 20. Nd4 Kd7 21. f4 Ng6 22. f5).",
+   "material_played": 2,
+   "material_best": 5,
+   "victim_square": "d6",
+   "best_line": "18. Nexd6+ cxd6 19. c4 Nf4 20. Nc7+ Kd7 21. Bxf4 Rxf4",
+   "refutation": "18...Rxf3 19. gxf3 Ne5 20. Nd4 Kd7 21. f4 Ng6 22. f5"
+  }
+ },
+ {
+  "name": "an ordinary hung piece: the capture and what it wins",
+  "fen": "r5k1/p5pp/2bq4/4p3/P2p2Q1/1P1P4/5PPK/2R2R2 b - - 3 25",
+  "played": "c6f3",
+  "best": {
+   "cp": 232,
+   "mate": null,
+   "pv": [
+    "a8f8",
+    "h2g1",
+    "h7h6",
+    "f2f3",
+    "f8f6",
+    "c1e1",
+    "c6d5",
+    "g4h5",
+    "f6e6",
+    "e1c1",
+    "d5b3",
+    "f1e1",
+    "b3a4",
+    "c1c8",
+    "g8h7"
+   ]
+  },
+  "after": {
+   "cp": 472,
+   "mate": null,
+   "pv": [
+    "g2f3",
+    "e5e4",
+    "h2g1",
+    "d6h6",
+    "c1c8",
+    "a8c8",
+    "g4c8",
+    "g8f7",
+    "c8f5",
+    "f7g8"
+   ]
+  },
+  "threat": "h2g1",
+  "threat_real": false,
+  "opp_erred": false,
+  "held": false,
+  "expect": {
+   "theme": "hung_piece_moved",
+   "motif": null,
+   "flags": [],
+   "explanation": "25...Bf3 puts your bishop on f3, where it can be taken: 26.gxf3 wins the bishop.",
+   "material_played": -3,
+   "material_best": 0,
+   "victim_square": "f3",
+   "best_line": "25...Rf8 26. Kg1 h6 27. f3 Rf6 28. Rce1 Bd5 29. Qh5",
+   "refutation": "26. gxf3 e4+ 27. Kg1 Qh6 28. Rc8+ Rxc8 29. Qxc8+ Kf7"
+  }
+ },
+ {
+  "name": "a queen left under attack is the story, though the knight that takes it forks a rook too",
+  "fen": "r2qk1nr/1pp2pbp/3p2p1/p2P4/2PnP2P/5P2/PPQ2P2/RNB1KB1R w KQkq - 1 11",
+  "played": "e4e5",
+  "best": {
+   "cp": 103,
+   "mate": null,
+   "pv": [
+    "c2d3",
+    "c7c5",
+    "d5c6",
+    "b7c6",
+    "b1c3",
+    "g8e7",
+    "h4h5",
+    "a8b8",
+    "h5h6",
+    "g7f6",
+    "f3f4",
+    "e8g8",
+    "f1h3"
+   ]
+  },
+  "after": {
+   "cp": -911,
+   "mate": null,
+   "pv": [
+    "d4c2",
+    "e1d1",
+    "c2a1",
+    "c1g5",
+    "f7f6",
+    "e5f6",
+    "g7f6",
+    "b1c3",
+    "f6g5"
+   ]
+  },
+  "threat": "d4c2",
+  "threat_real": true,
+  "opp_erred": false,
+  "held": false,
+  "expect": {
+   "theme": "hung_piece_ignored",
+   "motif": null,
+   "flags": [
+    "missed_threat"
+   ],
+   "explanation": "Your queen on c2 was already under attack. 11.e5 does not deal with it, and 11...Nxc2+ wins the queen.",
+   "material_played": -15,
+   "material_best": 0,
+   "victim_square": "c2",
+   "best_line": "11. Qd3 c5 12. dxc6 bxc6 13. Nc3 Ne7 14. h5 Rb8",
+   "refutation": "11...Nxc2+ 12. Kd1 Nxa1 13. Bg5 f6 14. exf6 Bxf6 15. Nc3"
+  }
+ },
+ {
+  "name": "a knight put where a pawn takes it is the story, not the pin the engine plays first",
+  "fen": "rnbqkb1r/1pp2ppp/3p1n2/p2P4/3PP3/1P5P/P4PP1/R1BQKB1R b KQkq - 0 10",
+  "played": "b8c6",
+  "best": {
+   "cp": -640,
+   "mate": null,
+   "pv": [
+    "f6e4",
+    "f1d3",
+    "e4f6",
+    "c1g5",
+    "f8e7"
+   ]
+  },
+  "after": {
+   "cp": -391,
+   "mate": null,
+   "pv": [
+    "f1b5",
+    "c8d7",
+    "d5c6",
+    "b7c6",
+    "b5d3",
+    "f8e7",
+    "e1g1",
+    "e8g8"
+   ]
+  },
+  "threat": null,
+  "threat_real": false,
+  "opp_erred": false,
+  "held": false,
+  "expect": {
+   "theme": "hung_piece_moved",
+   "motif": null,
+   "flags": [],
+   "explanation": "10...Nc6 puts your knight on c6, where it can be taken: after 11. Bb5 Bd7 12. dxc6 bxc6 13. Bd3 you come out 2 points of material worse off.",
+   "material_played": -2,
+   "material_best": 1,
+   "victim_square": "c6",
+   "best_line": "10...Nxe4 11. Bd3 Nf6 12. Bg5 Be7",
+   "refutation": "11. Bb5 Bd7 12. dxc6 bxc6 13. Bd3 Be7 14. O-O O-O"
+  }
+ },
+ {
+  "name": "a defended rook whose defender walks away was left without protection, not already under attack",
+  "fen": "1k5r/pp1bb1p1/4r1p1/7p/2Pp4/PP3N1P/1B3PP1/R2KR3 b - - 5 26",
+  "played": "d7e8",
+  "best": {
+   "cp": 0,
+   "mate": null,
+   "pv": [
+    "e7f6",
+    "d1d2",
+    "h8d8",
+    "b2d4",
+    "e6d6",
+    "d2c3",
+    "d6d4",
+    "f3d4"
+   ]
+  },
+  "after": {
+   "cp": 586,
+   "mate": null,
+   "pv": [
+    "e1e6",
+    "e7f6",
+    "a1c1",
+    "g6g5",
+    "f3d4",
+    "g5g4",
+    "e6f6",
+    "g7f6"
+   ]
+  },
+  "threat": "e1e6",
+  "threat_real": true,
+  "opp_erred": false,
+  "held": false,
+  "expect": {
+   "theme": "hung_piece_unguarded",
+   "motif": null,
+   "flags": [
+    "missed_threat"
+   ],
+   "explanation": "26...Be8 leaves your rook on e6 without enough protection: 27.Rxe6 wins the rook.",
+   "material_played": -6,
+   "material_best": -1,
+   "victim_square": "e6",
+   "best_line": "26...Bf6 27. Kd2 Rd8 28. Bxd4 Rd6 29. Kc3 Rxd4 30. Nxd4",
+   "refutation": "27. Rxe6 Bf6 28. Rc1 g5 29. Nxd4 g4 30. Rxf6 gxf6"
+  }
+ }
+]

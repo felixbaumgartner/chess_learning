@@ -6,6 +6,7 @@ import math
 import os
 import shutil
 from dataclasses import dataclass, field
+from decimal import ROUND_HALF_UP, Decimal
 
 import chess
 import chess.engine
@@ -93,13 +94,20 @@ class Eval:
         m = self.mate_for(color)
         if m is not None:
             return f"mate in {abs(m)}" if m > 0 else f"mated in {abs(m)}"
-        return f"{self.cp_for(color) / 100:+.1f}"
+        return fixed1(self.cp_for(color))
 
     def text(self) -> str:
         """Human readable, White's point of view: +1.3, -0.4, #5, #-2."""
         if self.mate is not None:
             return f"#{self.mate}"
-        return f"{(self.cp or 0) / 100:+.1f}"
+        return fixed1(self.cp or 0)
+
+
+def fixed1(cp: int) -> str:
+    """Pawns to one decimal with a sign, printed the way the app prints them: a tie goes away from zero
+    (JavaScript's toFixed on the same number), so 25 centipawns is +0.3 in both and not +0.2 in one."""
+    v = cp / 100
+    return ("+" if v >= 0 else "-") + str(Decimal(abs(v)).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
 
 
 def terminal_eval(board: chess.Board) -> Eval | None:

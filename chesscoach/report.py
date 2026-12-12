@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 
 from .analyze import OPENING_ISSUES
+from .pgnio import cat_of, web_link
 from .themes import CLASS_SYMBOL, FLAGS, THEMES, theme_label
 
 MAJOR = ("blunder", "mistake")
@@ -72,8 +73,8 @@ def render(g: dict) -> str:
     tc = g["time_control"]
     out: list[str] = []
     out.append(f"# Game review: {headline(g)}")
-    meta = [g["date"] or "undated", f"{tc['category']} ({tc['raw'] or '?'})", g["opening"], f"{g['moves']} moves"]
-    if g.get("link"):
+    meta = [g["date"] or "undated", f"{cat_of(g)} ({tc['raw'] or '?'})", g["opening"], f"{g['moves']} moves"]
+    if web_link(g.get("link")):
         meta.append(f"[game link]({g['link']})")
     out.append(" · ".join(meta))
     out.append(f"\nGame id: `{g['id']}` · engine: {g['engine']} at depth {g['depth']}\n")

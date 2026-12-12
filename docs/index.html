@@ -77,6 +77,7 @@ main { padding-top: 24px; display: grid; gap: 32px; }
 section.view { display: grid; gap: 32px; }
 .block { display: grid; gap: 12px; min-width: 0; align-content: start; }
 .banner { background: var(--accent-soft); color: var(--ink); padding: 10px 14px; border-radius: var(--radius); font-size: .9rem; }
+.banner.warn { background: var(--surface); border: 1px solid var(--bad); }
 .empty { background: var(--surface); border: 1px dashed var(--line); border-radius: var(--radius); padding: 28px 20px; display: grid; gap: 8px; }
 .empty code { font-family: var(--font-mono); background: var(--bg); padding: 2px 6px; border-radius: 4px; }
 
@@ -110,7 +111,11 @@ section.view { display: grid; gap: 32px; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .8rem; color: var(--muted); }
 .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; }
 
-.tbl-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+/* A table wider than its box: the shadow on an edge says there is more that way (it moves with the box, the cover moves with the table). */
+.tbl-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius); background-color: var(--surface); background-repeat: no-repeat; background-size: 28px 100%, 28px 100%, 12px 100%, 12px 100%;
+  background-position: left center, right center, left center, right center; background-attachment: local, local, scroll, scroll;
+  background-image: linear-gradient(to right, var(--surface) 40%, transparent), linear-gradient(to left, var(--surface) 40%, transparent),
+    radial-gradient(farthest-side at 0 50%, color-mix(in srgb, var(--ink) 28%, transparent), transparent), radial-gradient(farthest-side at 100% 50%, color-mix(in srgb, var(--ink) 28%, transparent), transparent); }
 table { border-collapse: collapse; width: 100%; font-size: .9rem; }
 th, td { text-align: left; padding: 8px 12px; border-top: 1px solid var(--line); white-space: nowrap; }
 thead th { border-top: 0; font-size: .72rem; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
@@ -123,7 +128,7 @@ tr.click { cursor: pointer; } tr.click:hover td { background: var(--accent-soft)
 ul.plain { margin: 0; padding-left: 1.1rem; display: grid; gap: 6px; }
 
 /* board */
-.board { position: relative; display: grid; grid-template-columns: repeat(8, 1fr); aspect-ratio: 1; width: 100%; max-width: 480px; border-radius: 4px; overflow: hidden; user-select: none; touch-action: manipulation; }
+.board { position: relative; display: grid; grid-template-columns: repeat(8, 1fr); aspect-ratio: 1; width: 100%; max-width: min(480px, calc(100vh - 24px)); max-width: min(480px, calc(100dvh - 24px)); border-radius: 4px; overflow: hidden; user-select: none; touch-action: manipulation; }
 .sq { position: relative; aspect-ratio: 1; }
 .sq.l { background: var(--sq-light); } .sq.d { background: var(--sq-dark); }
 .sq.last::before, .sq.sel::before, .sq.hint::before { content: ""; position: absolute; inset: 0; background: var(--sq-mark); opacity: .55; }
@@ -145,11 +150,22 @@ ul.plain { margin: 0; padding-left: 1.1rem; display: grid; gap: 6px; }
 @media (max-width: 800px) { .split { grid-template-columns: minmax(0, 1fr); } }
 .panel { display: grid; gap: 14px; min-width: 0; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; display: grid; gap: 8px; min-width: 0; }
+.board-wrap { position: relative; }
+.promo-pick { position: absolute; z-index: 3; top: 0; left: 0; width: 100%; max-width: min(480px, calc(100vh - 24px)); max-width: min(480px, calc(100dvh - 24px)); aspect-ratio: 1; display: flex; align-items: center; justify-content: center; background: rgba(16, 20, 27, .55); border-radius: 4px; }
+.promo-pick > .card { margin: 0 12px; box-shadow: 0 8px 28px rgba(0, 0, 0, .35); }
+.promo-pick .btns { justify-content: center; }
 .card.bad { border-left: 4px solid var(--bad); } .card.warn { border-left: 4px solid var(--warn); } .card.mild { border-left: 4px solid var(--mild); } .card.good { border-left: 4px solid var(--good); }
 .btns { display: flex; flex-wrap: wrap; gap: 8px; }
 .btn { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 7px 14px; font-weight: 500; }
 .btn:hover { border-color: var(--accent); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.btn.warn { border-color: var(--bad); color: var(--bad); }
+@media (pointer: coarse) {
+  .btn { min-height: 44px; }
+  .chip { min-height: 40px; padding-inline: 14px; }
+  .movelist button { min-height: 36px; }
+  #back, #run-back, #play-back { min-height: 40px; padding: 8px 10px 8px 0; }
+}
 .btn[disabled] { opacity: .45; cursor: default; }
 .nav { display: flex; gap: 6px; align-items: center; margin-top: 10px; max-width: 480px; }
 .nav .btn { flex: 1; padding: 7px 0; font-family: var(--font-mono); }
@@ -166,6 +182,7 @@ ul.plain { margin: 0; padding-left: 1.1rem; display: grid; gap: 6px; }
 .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .line { font-family: var(--font-mono); font-size: .88rem; overflow-wrap: anywhere; }
 .feedback { font-weight: 600; min-height: 1.5em; }
+.panel > .feedback:first-child:empty { min-height: 0; margin: 0; }
 
 /* plan */
 .steps { margin: 0; padding: 0; list-style: none; counter-reset: s; display: grid; gap: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
@@ -220,6 +237,17 @@ textarea { font-family: var(--font-mono); font-size: .82rem; min-height: 120px; 
 .strip i.now { outline: 2px solid var(--ink); outline-offset: 1px; }
 label.check { display: flex; gap: 8px; align-items: center; font-size: .9rem; color: var(--muted); } label.check input { width: auto; }
 @media (max-width: 480px) { .tabs { gap: 0; } .tabs button { padding: 8px 8px; font-size: .92rem; } .tabs .count { margin-left: 2px; padding: 1px 5px; } }
+/* On a phone seven tabs do not fit in one row, and a sticky Add button would cover the last two. It goes up beside the title instead and the six tabs keep the row. */
+@media (max-width: 600px) {
+  .top { position: relative; }
+  .brand { flex-wrap: wrap; gap: 0 10px; padding-right: 116px; min-height: 42px; }
+  .tabs .spacer { display: none; }
+  .tabs .add-tab { position: absolute; top: 10px; right: 0; border-radius: var(--radius); border-bottom: 0; padding: 9px 12px; font-size: .9rem; }
+  .tabs button:not(.add-tab) { padding: 8px 7px; font-size: .9rem; }
+  th, td { padding: 8px 8px; }
+  thead th { white-space: normal; }
+}
+@media (max-width: 380px) { .tabs button:not(.add-tab) { padding: 8px 4px; font-size: .86rem; } .tabs .count { margin-left: 1px; padding: 0 4px; } }
 @media (prefers-reduced-motion: no-preference) { .track .fill, .bar-row .bar i { transition: width .4s ease; } }
 </style>
 </head>
@@ -253,6 +281,7 @@ label.check { display: flex; gap: 8px; align-items: center; font-size: .9rem; co
     </nav>
   </header>
   <main>
+    <div class="banner warn" id="store-banner" role="alert" hidden></div>
     <div class="banner" id="work-banner" role="status" hidden></div>
     <div class="banner" id="sample-banner" hidden>Sample data. These games are examples so you can see how the tool works. They are replaced as soon as your first game is analysed.</div>
     <section class="view" id="view-today"></section>
@@ -264,11 +293,11 @@ label.check { display: flex; gap: 8px; align-items: center; font-size: .9rem; co
     <section class="view" id="view-add" hidden></section>
   </main>
 </div>
-<script id="data" type="application/json">{"sample":false,"static":{"themes":{"hung_piece_moved":{"label":"Moved a piece onto an attacked square","short":"Moved into capture","group":"safety","habit":"Before you let go of a piece, look at the square it lands on: count attackers and defenders of that square.","drill":"Blunder-check drill: before every move in your next 5 games, say (in your head) what your opponent captures next.","puzzles":["https://lichess.org/training/hangingPiece","https://lichess.org/training/defensiveMove"]},"hung_piece_ignored":{"label":"Left an attacked piece hanging","short":"Ignored a threat","group":"safety","habit":"After every opponent move ask: what does that move attack now? Check every piece of yours it touches.","drill":"For each opponent move, name its threat before you look at your own ideas.","puzzles":["https://lichess.org/training/hangingPiece","https://lichess.org/training/defensiveMove"]},"hung_piece_unguarded":{"label":"Moved a defender away / unguarded a piece","short":"Removed a defender","group":"safety","habit":"Before moving a piece ask: what was this piece doing? If it was guarding something, that thing needs a new guard first.","drill":"Loose-pieces scan: each move, count your undefended pieces. Two or more is a warning.","puzzles":["https://lichess.org/training/hangingPiece","https://lichess.org/training/capturingDefender"]},"bad_capture":{"label":"Miscounted an exchange","short":"Bad capture","group":"calculation","habit":"Before a capture, count: attackers vs defenders on that square, and trade the cheapest piece first.","drill":"Exchange counting: 10 puzzles a day where you only write down who wins the capture sequence before moving.","puzzles":["https://lichess.org/training/advantage","https://lichess.org/training/short"]},"allowed_tactic":{"label":"Walked into a tactic","short":"Allowed a tactic","group":"safety","habit":"Blunder check: after choosing a move, look for the opponent's checks, captures and threats in the new position before you play it.","drill":"Solve puzzles from the losing side's view: after each solution, say what the previous move should have been.","puzzles":["https://lichess.org/training/fork","https://lichess.org/training/pin","https://lichess.org/training/discoveredAttack"]},"allowed_mate":{"label":"Allowed a forced checkmate","short":"Allowed mate","group":"safety","habit":"Every move, check your king: which enemy pieces point at it, and does it have an escape square (luft)?","drill":"Mate patterns: back-rank, smothered, queen+bishop battery on h7/h2, ladder mate.","puzzles":["https://lichess.org/training/mateIn1","https://lichess.org/training/mateIn2","https://lichess.org/training/backRankMate"]},"missed_mate":{"label":"Missed a forced checkmate","short":"Missed mate","group":"vision","habit":"When your pieces are near the enemy king, look at every check first, even the ones that look silly.","drill":"20 mate-in-1 and mate-in-2 puzzles daily until they feel automatic.","puzzles":["https://lichess.org/training/mateIn1","https://lichess.org/training/mateIn2","https://lichess.org/training/mateIn3"]},"missed_free_piece":{"label":"Did not take free material","short":"Missed free material","group":"vision","habit":"After every opponent move ask: did that move leave something undefended? Scan all captures, every move.","drill":"Hanging-piece puzzles at speed; aim for 90%+ accuracy.","puzzles":["https://lichess.org/training/hangingPiece"]},"missed_tactic":{"label":"Missed a winning tactic","short":"Missed tactic","group":"vision","habit":"Checks, captures, threats: list the forcing moves before considering quiet ones.","drill":"30 minutes of themed tactics a day (forks, pins, skewers, discovered attacks).","puzzles":["https://lichess.org/training/fork","https://lichess.org/training/pin","https://lichess.org/training/skewer","https://lichess.org/training/discoveredAttack"]},"missed_opportunity":{"label":"Did not punish an opponent error","short":"Missed chance","group":"vision","habit":"When the opponent plays something odd, pause: odd moves are often mistakes.","drill":"Review opponent blunders in your own games and find the punishment.","puzzles":["https://lichess.org/training/advantage"]},"positional":{"label":"Positional or strategic slip","short":"Positional slip","group":"strategy","habit":"With no tactic available: improve your worst-placed piece, or contest an open file.","drill":"Low priority below 1500. Fix the tactical themes first.","puzzles":[]}},"flags":{"missed_threat":"the threat was already on the board before your move","too_fast":"played almost instantly","time_trouble":"played in time trouble","long_think":"played after a long think","while_winning":"you were clearly winning","while_losing":"you were already clearly worse","opp_just_blundered":"the opponent had just made a mistake","missed_mate":"a forced mate was available","missed_win":"a winning move was available instead"},"groups":{"safety":"Safety (giving material or mate away)","vision":"Vision (missing what was there to win)","calculation":"Calculation (miscounting a sequence)","strategy":"Strategy (no immediate tactic)"},"opening_issues":{"never_castled":"Your king never castled.","late_castling":"You castled late (after move 12).","early_queen":"Your queen came out in the first 5 moves.","moved_piece_twice":"You moved the same piece more than once before finishing development.","slow_development":"Only two or fewer minor pieces were developed by move 10.","too_many_pawn_moves":"Six or more of your first 10 moves were pawn moves."}},"plan":{"checklist":[{"step":"Their move","text":"What did the opponent's last move change? What does it attack, and what did it stop defending?"},{"step":"Forcing moves","text":"Look at every check, capture and threat you have, even the ones that look bad."},{"step":"Pick a candidate","text":"Choose the move you want. If nothing is forcing, improve your worst piece."},{"step":"Blunder check","text":"Picture the board after your move. What are their checks, captures and threats now? Only then move."}],"week":[{"what":"Daily workout","how_much":"about 20 min","how":"The Today tab in the app: a one-minute board-vision warm-up, your own mistakes, safe-or-blunder, a tactics set on your focus theme, then the day's extra. Accuracy over speed: aim for 85%+, no guessing."},{"what":"Rapid games","how_much":"3-5 per week","how":"15|10 or 10-minute games. No bullet. Stop for the day after two losses in a row."},{"what":"Review every game","how_much":"15 min each","how":"First find your three worst moves on your own. Then add the game in the app (or share the PGN) for the engine review and compare."},{"what":"Sparring with the safety net","how_much":"2-3 games per week","how":"A full game against the engine in the Play tab. It stops you when you blunder: work out why before you take the move back."},{"what":"Endgames","how_much":"twice a week, in the workout","how":"One ending from the endgame gym in the Play tab. Play it out against the engine until you win it three times in a row without a stop or a hint."},{"what":"Openings","how_much":"20 min, once a week","how":"Only fix what your reviews showed: the Opening leaks drill has the positions, up to move 12. No memorising beyond that."},{"what":"Weekly check-in","how_much":"10 min, Sunday","how":"Read the Progress tab (or PROGRESS.md). If the top error type changed, change what you drill."}],"phases":[{"key":"safety","title":"Stop giving pieces away","weeks":[1,6],"rating":[1050,1150],"why":"Below 1200 most games are decided by a piece left hanging or a one-move threat that went unnoticed. Fixing this alone is worth 100+ points.","work":["Use the four-step checklist on every move until it is automatic.","Puzzles: hanging pieces, mate in 1, mate in 2. Slow and accurate.","Opening principles only: centre pawn, knights and bishops out, castle by move 10, do not move a piece twice.","Endgames: checkmate with king and queen, and with king and rook, without thinking."],"targets":{"blunders_per_game":2.5,"note":"Hung-piece errors (the three 'safety' types) cut in half."},"from":"2026-12-02","to":"2027-01-12"},{"key":"tactics","title":"See the standard tactics","weeks":[7,12],"rating":[1150,1250],"why":"Once you stop giving material away, games are won by spotting the opponent's loose pieces first.","work":["Themed puzzles: forks, pins, skewers, discovered attacks, removing the defender, back-rank mates.","Before each move, count the opponent's undefended pieces. Two or more usually means a tactic exists.","Pick one simple repertoire and stay with it: one first move as White, one reply to 1.e4, one reply to 1.d4.","Endgames: king and pawn versus king (opposition, the square of the pawn)."],"targets":{"blunders_per_game":2.0,"note":"'Missed free material' and 'missed tactic' errors trending down."},"from":"2027-01-13","to":"2027-02-23"},{"key":"calculation","title":"Calculate and convert","weeks":[13,18],"rating":[1250,1375],"why":"At 1300 opponents stop collapsing on their own. You need to calculate two or three moves reliably and win the won games.","work":["Calculation puzzles: write down the full line before touching a piece. Check all of it.","When ahead: trade pieces, not pawns; shut down counterplay before attacking; keep the blunder check going.","Time: use most of your clock. Slow down whenever there is contact between the armies.","Endgames: basic rook endings (cut the king off, rook behind the passed pawn, the Lucena and Philidor ideas)."],"targets":{"blunders_per_game":1.5,"note":"Win at least 80% of the games where you reach a clearly winning position."},"from":"2027-02-24","to":"2027-04-06"},{"key":"planning","title":"Play with a plan","weeks":[19,26],"rating":[1375,1500],"why":"With tactics under control, the remaining points come from better piece placement and from knowing your openings' typical middlegames.","work":["Quiet positions: improve the worst piece, put rooks on open files, create and attack a weakness.","Study the pawn structures your own openings lead to, using your own games as the examples.","Deepen the repertoire only where your results by opening are poor.","Keep the daily tactics. They are never finished."],"targets":{"blunders_per_game":1.2,"note":"Accuracy steady across all three phases of the game."},"from":"2027-04-07","to":"2027-06-01"}],"current":0},"cfg":{"usernames":[],"start_rating":1050,"target_rating":1500,"start_date":"2026-12-02","target_date":"2027-06-02","goal_category":"rapid","ratings":[{"date":"2026-12-09","category":"rapid","rating":1100}]},"games_full":[]}</script>
-<script src="app/chess.js"></script>
-<script src="app/core.js"></script>
-<script src="app/gym.js"></script>
-<script src="app/engine.js"></script>
+<script id="data" type="application/json">{"sample":false,"build":"e0491035b924","static":{"themes":{"hung_piece_moved":{"label":"Moved a piece onto an attacked square","short":"Moved into capture","group":"safety","habit":"Before you let go of a piece, look at the square it lands on: count attackers and defenders of that square.","drill":"Blunder-check drill: before every move in your next 5 games, say (in your head) what your opponent captures next.","puzzles":["https://lichess.org/training/hangingPiece","https://lichess.org/training/defensiveMove"]},"hung_piece_ignored":{"label":"Left an attacked piece hanging","short":"Ignored a threat","group":"safety","habit":"After every opponent move ask: what does that move attack now? Check every piece of yours it touches.","drill":"For each opponent move, name its threat before you look at your own ideas.","puzzles":["https://lichess.org/training/hangingPiece","https://lichess.org/training/defensiveMove"]},"hung_piece_unguarded":{"label":"Moved a defender away / unguarded a piece","short":"Removed a defender","group":"safety","habit":"Before moving a piece ask: what was this piece doing? If it was guarding something, that thing needs a new guard first.","drill":"Loose-pieces scan: each move, count your undefended pieces. Two or more is a warning.","puzzles":["https://lichess.org/training/hangingPiece","https://lichess.org/training/capturingDefender"]},"bad_capture":{"label":"Miscounted an exchange","short":"Bad capture","group":"calculation","habit":"Before a capture, count: attackers vs defenders on that square, and trade the cheapest piece first.","drill":"Exchange counting: 10 puzzles a day where you only write down who wins the capture sequence before moving.","puzzles":["https://lichess.org/training/advantage","https://lichess.org/training/short"]},"allowed_tactic":{"label":"Walked into a tactic","short":"Allowed a tactic","group":"safety","habit":"Blunder check: after choosing a move, look for the opponent's checks, captures and threats in the new position before you play it.","drill":"Solve puzzles from the losing side's view: after each solution, say what the previous move should have been.","puzzles":["https://lichess.org/training/fork","https://lichess.org/training/pin","https://lichess.org/training/discoveredAttack"]},"allowed_mate":{"label":"Allowed a forced checkmate","short":"Allowed mate","group":"safety","habit":"Every move, check your king: which enemy pieces point at it, and does it have an escape square (luft)?","drill":"Mate patterns: back-rank, smothered, queen+bishop battery on h7/h2, ladder mate.","puzzles":["https://lichess.org/training/mateIn1","https://lichess.org/training/mateIn2","https://lichess.org/training/backRankMate"]},"missed_mate":{"label":"Missed a forced checkmate","short":"Missed mate","group":"vision","habit":"When your pieces are near the enemy king, look at every check first, even the ones that look silly.","drill":"20 mate-in-1 and mate-in-2 puzzles daily until they feel automatic.","puzzles":["https://lichess.org/training/mateIn1","https://lichess.org/training/mateIn2","https://lichess.org/training/mateIn3"]},"missed_free_piece":{"label":"Did not take free material","short":"Missed free material","group":"vision","habit":"After every opponent move ask: did that move leave something undefended? Scan all captures, every move.","drill":"Hanging-piece puzzles at speed; aim for 90%+ accuracy.","puzzles":["https://lichess.org/training/hangingPiece"]},"missed_tactic":{"label":"Missed a winning tactic","short":"Missed tactic","group":"vision","habit":"Checks, captures, threats: list the forcing moves before considering quiet ones.","drill":"30 minutes of themed tactics a day (forks, pins, skewers, discovered attacks).","puzzles":["https://lichess.org/training/fork","https://lichess.org/training/pin","https://lichess.org/training/skewer","https://lichess.org/training/discoveredAttack"]},"missed_opportunity":{"label":"Did not punish an opponent error","short":"Missed chance","group":"vision","habit":"When the opponent plays something odd, pause: odd moves are often mistakes.","drill":"Review opponent blunders in your own games and find the punishment.","puzzles":["https://lichess.org/training/advantage"]},"positional":{"label":"Positional or strategic slip","short":"Positional slip","group":"strategy","habit":"With no tactic available: improve your worst-placed piece, or contest an open file.","drill":"Low priority below 1500. Fix the tactical themes first.","puzzles":[]}},"flags":{"missed_threat":"the threat was already on the board before your move","too_fast":"played almost instantly","time_trouble":"played in time trouble","long_think":"played after a long think","while_winning":"you were clearly winning","while_losing":"you were already clearly worse","opp_just_blundered":"the opponent had just made a mistake","missed_mate":"a forced mate was available","missed_win":"a winning move was available instead"},"groups":{"safety":"Safety (giving material or mate away)","vision":"Vision (missing what was there to win)","calculation":"Calculation (miscounting a sequence)","strategy":"Strategy (no immediate tactic)"},"opening_issues":{"never_castled":"Your king never castled.","late_castling":"You castled late (after move 12).","early_queen":"Your queen came out in the first 5 moves.","moved_piece_twice":"You moved the same piece more than once before finishing development.","slow_development":"Only two or fewer minor pieces were developed by move 10.","too_many_pawn_moves":"Six or more of your first 10 moves were pawn moves."}},"plan":{"checklist":[{"step":"Their move","text":"What did the opponent's last move change? What does it attack, and what did it stop defending?"},{"step":"Forcing moves","text":"Look at every check, capture and threat you have, even the ones that look bad."},{"step":"Pick a candidate","text":"Choose the move you want. If nothing is forcing, improve your worst piece."},{"step":"Blunder check","text":"Picture the board after your move. What are their checks, captures and threats now? Only then move."}],"week":[{"what":"Daily workout","how_much":"15 to 20 min","how":"The Today tab in the app: a one-minute board-vision warm-up, your own mistakes, safe-or-blunder, a tactics set on your focus theme, then the day's extra. Accuracy over speed: aim for 85%+, no guessing."},{"what":"Rapid games","how_much":"3-5 per week","how":"15|10 or 10-minute games. No bullet. Stop for the day after two losses in a row."},{"what":"Review every game","how_much":"15 min each","how":"First find your three worst moves on your own. Then add the game in the app (or share the PGN) for the engine review and compare."},{"what":"Sparring with the safety net","how_much":"2-3 games per week","how":"A full game against the engine in the Play tab. It stops you when you blunder: work out why before you take the move back."},{"what":"Endgames","how_much":"twice a week, in the workout","how":"One ending from the endgame gym in the Play tab. Play it out against the engine until you win it three times in a row without a stop or a hint."},{"what":"Openings","how_much":"20 min, once a week","how":"Only fix what your reviews showed: the Opening leaks drill has the positions, up to move 12. No memorising beyond that."},{"what":"Weekly check-in","how_much":"10 min, Sunday","how":"Read the Progress tab (or PROGRESS.md). If the top error type changed, change what you drill."}],"phases":[{"key":"safety","title":"Stop giving pieces away","weeks":[1,6],"rating":[1050,1150],"why":"Below 1200 most games are decided by a piece left hanging or a one-move threat that went unnoticed. Fixing this alone is worth 100+ points.","work":["Use the four-step checklist on every move until it is automatic.","Puzzles: hanging pieces, mate in 1, mate in 2. Slow and accurate.","Opening principles only: centre pawn, knights and bishops out, castle by move 10, do not move a piece twice.","Endgames: checkmate with king and queen, and with king and rook, without thinking."],"targets":{"blunders_per_game":2.5,"note":"Hung-piece errors (the three 'safety' types) cut in half."},"from":"2026-12-02","to":"2027-01-12"},{"key":"tactics","title":"See the standard tactics","weeks":[7,12],"rating":[1150,1250],"why":"Once you stop giving material away, games are won by spotting the opponent's loose pieces first.","work":["Themed puzzles: forks, pins, skewers, discovered attacks, removing the defender, back-rank mates.","Before each move, count the opponent's undefended pieces. Two or more usually means a tactic exists.","Pick one simple repertoire and stay with it: one first move as White, one reply to 1.e4, one reply to 1.d4.","Endgames: king and pawn versus king (opposition, the square of the pawn)."],"targets":{"blunders_per_game":2.0,"note":"'Missed free material' and 'missed tactic' errors trending down."},"from":"2027-01-13","to":"2027-02-23"},{"key":"calculation","title":"Calculate and convert","weeks":[13,18],"rating":[1250,1375],"why":"At 1300 opponents stop collapsing on their own. You need to calculate two or three moves reliably and win the won games.","work":["Calculation puzzles: write down the full line before touching a piece. Check all of it.","When ahead: trade pieces, not pawns; shut down counterplay before attacking; keep the blunder check going.","Time: use most of your clock. Slow down whenever there is contact between the armies.","Endgames: basic rook endings (cut the king off, rook behind the passed pawn, the Lucena and Philidor ideas)."],"targets":{"blunders_per_game":1.5,"note":"Win at least 80% of the games where you reach a clearly winning position."},"from":"2027-02-24","to":"2027-04-06"},{"key":"planning","title":"Play with a plan","weeks":[19,26],"rating":[1375,1500],"why":"With tactics under control, the remaining points come from better piece placement and from knowing your openings' typical middlegames.","work":["Quiet positions: improve the worst piece, put rooks on open files, create and attack a weakness.","Study the pawn structures your own openings lead to, using your own games as the examples.","Deepen the repertoire only where your results by opening are poor.","Keep the daily tactics. They are never finished."],"targets":{"blunders_per_game":1.2,"note":"Accuracy steady across all three phases of the game."},"from":"2027-04-07","to":"2027-06-01"}],"current":0},"cfg":{"usernames":[],"start_rating":1050,"target_rating":1500,"start_date":"2026-12-02","target_date":"2027-06-02","goal_category":"rapid","ratings":[{"date":"2026-12-09","category":"rapid","rating":1100}]},"games_full":[]}</script>
+<script src="app/chess.js?v=e0491035b924"></script>
+<script src="app/core.js?v=e0491035b924"></script>
+<script src="app/gym.js?v=e0491035b924"></script>
+<script src="app/engine.js?v=e0491035b924"></script>
 <script>
 (function () {
 "use strict";
@@ -283,11 +312,37 @@ const fmt = (v, d) => v == null ? "-" : Number(v).toFixed(d == null ? 1 : d);
 const SYM = { blunder: "??", mistake: "?", inaccuracy: "?!" };
 const TONE = { blunder: "bad", mistake: "warn", inaccuracy: "mild", missed_mate: "warn" };
 const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-const LS = { games: "chess-coach-games-v1", settings: "chess-coach-settings-v1", synced: "chess-coach-synced-v1", gym: "chess-coach-gym-v1" };
+const LS = { games: "chess-coach-games-v1", settings: "chess-coach-settings-v1", sync: "chess-coach-sync-v1", gym: "chess-coach-gym-v1" };
 const lsGet = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } };
 const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { return false; } };
 const plain = o => JSON.parse(JSON.stringify(o));
 const lsRaw = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+const isObj = x => !!x && typeof x === "object" && !Array.isArray(x);
+/* The same settings, whatever order their fields are in. */
+const stable = o => JSON.stringify(Object.keys(o || {}).sort().map(k => [k, o[k]]));
+/* Nothing may be lost without a word: when neither this browser nor the account kept something, every tab says so. */
+function saveFailed() { Store.local = false; storeBanner(); }
+/* A write to this browser's storage went through again: the warning no longer holds. */
+function saveWorked() { if (Store.local === false) { Store.local = true; storeBanner(); } }
+function storeBanner() {
+  const b = $("#store-banner");
+  if (Store.db) {
+    // The account keeps what the browser does not, but only once it has answered: a game it has not taken yet
+    // lives in this tab alone.
+    const n = Object.keys(Store.loose).filter(id => App.games[id] && Store.pending[id]).length, st = Store.stateLoose;
+    const what = [];
+    if (n) what.push(n === 1 ? "one game" : n + " games");
+    if (st.cfg) what.push("your goal and settings");
+    if (st.gym || st.srs) what.push("your training progress");
+    if (n && what.length === 1) b.textContent = (n === 1 ? "One game is" : n + " games are") + " not saved yet: this browser keeps nothing for this page, and your Claude account has not taken " + (n === 1 ? "it" : "them") + " so far. Keep this tab open: the app keeps trying.";
+    else if (what.length) b.textContent = "Not saved yet: " + what.slice(0, -1).join(", ") + (what.length > 1 ? " and " : "") + what[what.length - 1] + ". This browser keeps nothing for this page, and your Claude account has not taken them so far. Keep this tab open: the app keeps trying.";
+    b.hidden = !what.length;
+    return;
+  }
+  if (Store.local !== false) { b.hidden = true; return; }
+  b.textContent = "This browser is not saving your games and progress: its storage is full or switched off for this page. What you do from here on will be gone when the page closes. Free some space or allow site data for this page, then reload.";
+  b.hidden = false;
+}
 
 /* ---------- board helpers ---------- */
 const sqIndex = s => (8 - +s[1]) * 8 + (s.charCodeAt(0) - 97);
@@ -349,7 +404,7 @@ function renderHeader() {
     '</span><span>goal <strong class="num">' + g.target_rating + "</strong> by " + esc(g.target_date) + " · " + g.days_left + " days left</span></div>" +
     '<div class="track" role="img" aria-label="Rating progress from ' + g.start_rating + " to " + g.target_rating + '"><div class="fill" style="width:' + pct(cur == null ? g.start_rating : cur) + '%"></div>' +
     '<div class="pace" style="left:' + pct(g.expected_today) + '%" title="Straight-line pace today: ' + g.expected_today + '"></div></div>' +
-    '<div class="goal-line"><span>' + (cur == null ? "No " + esc(g.category) + " rating yet: enter it under Add game" : (g.on_track ? "On pace" : "Behind pace") + " (pace today: " + g.expected_today + ")") + "</span><span>" + g.points_to_go + " points to go</span></div>";
+    '<div class="goal-line"><span>' + (cur == null ? "No " + esc(g.category) + " rating yet: enter it under Add game" : (g.on_track ? "On pace" : "Behind pace") + " (pace today: " + g.expected_today + ")") + "</span><span>" + (g.points_to_go > 0 ? g.points_to_go + (g.points_to_go === 1 ? " point" : " points") + " to go" : "goal reached") + "</span></div>";
   $("#sample-banner").hidden = !D.sample;
 }
 
@@ -362,7 +417,8 @@ function delta(now, before, lowerIsBetter, unit) {
   return '<span class="d ' + (better ? "up" : "down") + '">' + (d > 0 ? "+" : "") + d.toFixed(1) + (unit || "") + " vs the 10 before</span>";
 }
 function trendSVG(values, o) {
-  const W = 520, H = 130, L = 28, R = 8, T = 8, B = 18, n = values.length;
+  // Drawn for the width it gets: scaled down from 520 to a phone's card, 10 px lettering came out at 6 px.
+  const narrow = window.innerWidth < 600, W = narrow ? 320 : 520, H = narrow ? 140 : 130, L = 28, R = 8, T = 8, B = 18, n = values.length;
   const max = o.max, min = o.min || 0, y = v => T + (H - T - B) * (1 - (v - min) / (max - min)), bw = (W - L - R) / Math.max(n, 6);
   let s = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="' + esc(o.label) + '">';
   [min, (min + max) / 2, max].forEach(t => {
@@ -413,7 +469,7 @@ function insightsHTML() {
   const tilt = ses && ses.after_loss.n >= 3 && ses.otherwise.n >= 3;
   if (tilt) tiles += '<div class="stat"><span class="label">Right after a loss</span><span class="v">' + ses.after_loss.score_pct + '%</span><span class="d">Your score in the ' + ses.after_loss.n + " games started within 75 minutes of a loss. Otherwise: " + ses.otherwise.score_pct + "%.</span></div>";
   if (dec && dec.rows.length) {
-    h += '<div class="two"><div class="block"><h2>What decided the games you did not win</h2><p class="muted">For each of your ' + dec.games + " losses and draws: the one error that cost the most while the game was still open.</p><div class=\"bars\">" +
+    h += '<div class="two"><div class="block"><h2>What decided the games you did not win</h2><p class="muted">For ' + (dec.games === 1 ? "the one game you did not win" : "each of the " + dec.games + " games you did not win") + ": the one error that cost the most while the game was still open.</p><div class=\"bars\">" +
       dec.rows.map(r => { const ex = r.examples[r.examples.length - 1]; return barRow(r.label, r.count + "x", r.share + "%", r.share) + '<div style="margin-top:-6px;font-size:.85rem"><button class="linkish" data-open-game="' + esc(ex.game) + '">e.g. ' + esc(ex.label) + " vs " + esc(ex.opponent) + "</button></div>"; }).join("") +
       "</div>" + (dec.none ? '<p class="muted" style="font-size:.8rem">' + dec.none + (dec.none === 1 ? " game" : " games") + " had no single big error: lost bit by bit.</p>" : "") + "</div>" +
       '<div class="block"><h2>Habits in numbers</h2>' + (tiles ? '<div class="stats">' + tiles + "</div>" : '<p class="muted">These fill in after a few more games.</p>') +
@@ -439,7 +495,7 @@ function renderProgress() {
       '<div class="focus-item"><div class="n">' + (i + 1) + '</div><div class="body"><h3>' + esc(f.title) + '</h3><p class="muted">' + esc(f.why) + "</p><dl><dt>Habit</dt><dd>" + esc(f.habit) + "</dd><dt>Drill</dt><dd>" + esc(f.drill) + "</dd>" +
       (f.puzzles.length ? "<dt>Puzzles</dt><dd>" + f.puzzles.map(u => '<a href="' + esc(u) + '" target="_blank" rel="noopener">' + esc(u.split("/").pop()) + "</a>").join(", ") + "</dd>" : "") + "</dl></div></div>").join("") + "</div></div>";
   }
-  h += '<div class="block"><h2>Last ' + r.games + " games</h2><div class=\"stats\">" +
+  h += '<div class="block"><h2>' + (r.games === 1 ? "Your last game" : "Last " + r.games + " games") + "</h2><div class=\"stats\">" +
     '<div class="stat"><span class="label">Blunders per game</span><span class="v">' + fmt(r.blunders_per_game, 2) + "</span>" + delta(r.blunders_per_game, e && e.blunders_per_game, true) + "</div>" +
     '<div class="stat"><span class="label">Mistakes per game</span><span class="v">' + fmt(r.mistakes_per_game, 2) + "</span>" + delta(r.mistakes_per_game, e && e.mistakes_per_game, true) + "</div>" +
     '<div class="stat"><span class="label">Accuracy</span><span class="v">' + fmt(r.accuracy) + "</span>" + delta(r.accuracy, e && e.accuracy, false) + "</div>" +
@@ -487,9 +543,9 @@ function renderGames() {
   const el = $("#view-games");
   if (!D.games.length) { el.innerHTML = '<div class="empty"><h2>No games yet</h2><p>Analysed games show up here with a move-by-move review.</p><div class="btns"><button class="btn primary" data-goto="add">Add a game</button></div></div>'; return; }
   if (review) return renderReview();
-  el.innerHTML = '<div class="block"><h2>Analysed games</h2><div class="tbl-wrap"><table><thead><tr><th>Date</th><th>Opponent</th><th>As</th><th>Result</th><th class="num">Accuracy</th><th class="num">??</th><th class="num">?</th><th>Opening</th></tr></thead><tbody>' +
-    D.games.map((g, i) => '<tr class="click" data-g="' + i + '"><td class="mono">' + esc(g.date || "-") + '</td><td><button class="linkish" data-g="' + i + '">' + esc(g.opponent) + (g.opponent_rating ? " (" + g.opponent_rating + ")" : "") + "</button></td><td>" + esc(g.player) +
-      '</td><td><span class="pill ' + esc(g.result) + '">' + esc(g.result) + '</span></td><td class="num mono">' + fmt(g.you.accuracy) + '</td><td class="num mono">' + g.you.blunder + '</td><td class="num mono">' + g.you.mistake + "</td><td>" + esc(g.opening) + "</td></tr>").join("") +
+  el.innerHTML = '<div class="block"><h2>Analysed games</h2><div class="tbl-wrap"><table><thead><tr><th>Date</th><th>Opponent</th><th>Result</th><th>As</th><th class="num">Accuracy</th><th class="num">??</th><th class="num">?</th><th>Opening</th></tr></thead><tbody>' +
+    D.games.map((g, i) => '<tr class="click" data-g="' + i + '"><td class="mono">' + esc(g.date || "-") + '</td><td><button class="linkish" data-g="' + i + '">' + esc(g.opponent) + (g.opponent_rating ? " (" + esc(g.opponent_rating) + ")" : "") + "</button></td><td><span class=\"pill " + esc(g.result) + '">' + esc(g.result) + "</span></td><td>" + esc(g.player) +
+      '</td><td class="num mono">' + fmt(g.you.accuracy) + '</td><td class="num mono">' + esc(g.you.blunder) + '</td><td class="num mono">' + esc(g.you.mistake) + "</td><td>" + esc(g.opening) + "</td></tr>").join("") +
     "</tbody></table></div>" + (D.games_total > D.games.length ? '<p class="muted">Showing the latest ' + D.games.length + " of " + D.games_total + " games. Older ones still count in the statistics.</p>" : "") + "</div>";
 }
 function openGame(i, keepScroll) {
@@ -509,6 +565,13 @@ function evalChartSVG(g, ply) {
   g.errors.forEach(e => { if (e["class"] === "inaccuracy") return; const p = g.plies[e.ply - 1]; s += '<circle cx="' + x(e.ply) + '" cy="' + yv(p[2]) + '" r="3.5" fill="' + cssVar(e["class"] === "blunder" ? "--bad" : "--warn") + '"/>'; });
   return s + '<line x1="' + x(ply) + '" x2="' + x(ply) + '" y1="0" y2="' + H + '" stroke="' + cssVar("--ink") + '" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>';
 }
+/* The engine's score in words: "#-3" is a mate for Black, "+1.2" is in pawns from White's side. */
+function scoreText(t, san) {
+  const m = /^#(-?)(\d+)$/.exec(t || "");
+  if (/#$/.test(san || "")) return "Checkmate.";
+  if (m) return (m[1] ? "Black" : "White") + " has a forced mate in " + m[2] + ".";
+  return 'Engine\u2019s score after the move: <span class="mono">' + esc(t) + "</span> (in pawns; plus means White is better).";
+}
 /* "Play on from here" needs a position with a move left in it. */
 function playHere(id, ply) {
   const full = App.games[id], fen = full ? (ply ? full.plies[ply - 1].fen : full.start_fen) : null, over = !fen || safely(() => U.board(fen).game_over(), true);
@@ -516,6 +579,7 @@ function playHere(id, ply) {
 }
 function renderReview() {
   const g = review.g, ply = review.ply, el = $("#view-games"), cur = ply ? g.plies[ply - 1] : null;
+  const off = g.start_turn === "b" ? 1 : 0, no0 = g.start_no || 1;
   const err = g.errors.find(e => e.ply === ply);
   let detail;
   if (err) {
@@ -524,24 +588,25 @@ function renderReview() {
       (err.flags.length || err.spent != null ? '<p class="muted" style="font-size:.85rem">' + esc(err.flags.concat(err.spent != null ? [Math.round(err.spent) + "s spent on the move"] : []).join(" · ")) + "</p>" : "") + "</div>";
   } else if (cur) {
     const mover = cur[4] ? "You" : "Opponent";
-    detail = '<div class="card"><div class="label">' + mover + " played</div><h3 class=\"mono\">" + Math.ceil(ply / 2) + (ply % 2 ? ". " : "... ") + esc(cur[0]) + (SYM[cur[3]] || "") + '</h3><p class="muted">Engine eval after the move: <span class="mono">' + esc(cur[7]) + "</span> (White's view)" +
-      (cur[3] && cur[5] ? ". Engine preferred <span class=\"mono\">" + esc(cur[5]) + "</span>" : "") + ".</p></div>";
+    detail = '<div class="card"><div class="label">' + mover + " played</div><h3 class=\"mono\">" + (no0 + Math.floor((ply - 1 + off) / 2)) + ((ply - 1 + off) % 2 ? "... " : ". ") + esc(cur[0]) + (SYM[cur[3]] || "") + '</h3><p class="muted">' + scoreText(cur[7], cur[0]) +
+      (cur[3] && cur[5] ? " The engine preferred <span class=\"mono\">" + esc(cur[5]) + "</span>." : "") + "</p></div>";
   } else {
     detail = '<div class="card"><div class="label">Start position</div><p class="muted">Step through with the buttons or the arrow keys. Red and orange dots on the chart are your blunders and mistakes.</p></div>';
   }
   let ml = "";
-  for (let i = 0; i < g.plies.length; i += 2) {
-    ml += '<span class="no">' + (i / 2 + 1) + ".</span>";
+  // A game that starts from a set-up position may begin with Black's move and at any move number.
+  for (let i = -off; i < g.plies.length; i += 2) {
+    ml += '<span class="no">' + (no0 + (i + off) / 2) + ".</span>";
     for (let k = i; k < i + 2; k++) {
-      const p = g.plies[k];
-      ml += p ? '<button data-ply="' + (k + 1) + '" class="' + (p[4] ? p[3] : "") + (k + 1 === ply ? " cur" : "") + '">' + esc(p[0]) + (p[4] ? SYM[p[3]] || "" : "") + "</button>" : "<span></span>";
+      const p = k >= 0 ? g.plies[k] : null;
+      ml += k < 0 ? '<span class="muted">...</span>' : p ? '<button data-ply="' + (k + 1) + '" class="' + (p[4] ? p[3] : "") + (k + 1 === ply ? " cur" : "") + '">' + esc(p[0]) + (p[4] ? SYM[p[3]] || "" : "") + "</button>" : "<span></span>";
     }
   }
   const keyErrs = g.errors.filter(e => e["class"] !== "inaccuracy").sort((a, b) => a.ply - b.ply);
   el.innerHTML = '<div class="block"><div><button class="linkish" id="back">&larr; All games</button></div><h2>' + esc(g.headline) + '</h2><p class="muted">' + [g.date, g.tc, g.opening, g.moves + " moves"].filter(Boolean).map(esc).join(" · ") +
-    (g.link ? ' · <a href="' + esc(g.link) + '" target="_blank" rel="noopener">open on site</a>' : "") + "</p></div>" +
+    (Core._.webLink(g.link) ? ' · <a href="' + esc(g.link) + '" target="_blank" rel="noopener">open on site</a>' : "") + "</p></div>" +
     '<div class="split"><div><div class="board" id="rboard">' + boardHTML(review.pos[ply], { flip: g.player === "black", last: cur ? uciSquares(cur[6]) : null }) + "</div>" +
-    '<div class="nav"><button class="btn" data-go="start" aria-label="First move">|&lt;</button><button class="btn" data-go="prev" aria-label="Previous move">&lt;</button><button class="btn" data-go="next" aria-label="Next move">&gt;</button><button class="btn" data-go="end" aria-label="Last move">&gt;|</button></div><div class="btns" style="margin-top:10px">' + playHere(g.id, ply) + '</div></div>' +
+    '<div class="nav"><button class="btn" data-go="start" aria-label="First move"' + (ply ? "" : " disabled") + '>|&lt;</button><button class="btn" data-go="prev" aria-label="Previous move"' + (ply ? "" : " disabled") + '>&lt;</button><button class="btn" data-go="next" aria-label="Next move"' + (ply < g.plies.length ? "" : " disabled") + '>&gt;</button><button class="btn" data-go="end" aria-label="Last move"' + (ply < g.plies.length ? "" : " disabled") + '>&gt;|</button></div><div class="btns" style="margin-top:10px">' + playHere(g.id, ply) + '</div></div>' +
     '<div class="panel">' + detail + '<div class="chart" style="padding:0;overflow:hidden">' + evalChartSVG(g, ply) + '</div><div class="movelist" id="movelist">' + ml + "</div>" +
     (keyErrs.length ? '<div class="chips">' + keyErrs.map(e => '<button class="chip c-' + TONE[e["class"]] + '" data-ply="' + e.ply + '">' + esc(e.label) + (SYM[e["class"]] || "") + "</button>").join("") + "</div>" : "") + "</div></div>" +
     '<div class="two"><div class="block"><h3>Scorecard</h3><div class="tbl-wrap"><table><thead><tr><th></th><th class="num">You</th><th class="num">Opponent</th></tr></thead><tbody>' +
@@ -551,7 +616,9 @@ function renderReview() {
     '<p class="notice muted" id="coach-status">' + (Coach.sample ? "" : g.notes ? "" : "A written review needs Claude: open this page as a Claude artifact, or share the game with Claude in chat.") + "</p>" +
     '<div class="btns">' + (Coach.sample ? '<button class="btn primary" id="coach-go">' + (g.notes ? "Rewrite the coach review" : "Write my coach review") + "</button>" : "") +
     (g.source === "app" ? '<button class="btn" id="del-game">' + (review.confirmDelete ? "Really delete? Click again" : "Delete this game") + "</button>" : "") + "</div></div>";
-  const c = $("#movelist .cur"); if (c) c.scrollIntoView({ block: "nearest" });
+  // The current move is kept in sight inside the list's own box; the page itself does not move to the list.
+  const c = $("#movelist .cur"), box = $("#movelist");
+  if (c && box) { const cr = c.getBoundingClientRect(), br = box.getBoundingClientRect(); if (cr.top < br.top || cr.bottom > br.bottom) box.scrollTop += cr.top - br.top - box.clientHeight / 2; }
 }
 function reviewGo(to) {
   if (!review) return;
@@ -564,18 +631,25 @@ function reviewGo(to) {
 const SRS_KEY = "chess-coach-srs-v1", GAPS = [0, 1, 3, 7, 16, 35];
 /* The day spaced repetition counts in: the player's local calendar day, read when it is needed, so a tab left open overnight moves on together with the workout. */
 const today = () => Gym.dayNum(Gym.dayKey());
-let srs = {};
-try { srs = JSON.parse(localStorage.getItem(SRS_KEY)) || {}; } catch (e) { srs = {}; }
+let srs = lsGet(SRS_KEY, {});
+if (!isObj(srs)) srs = {};
 /* Pack puzzles were once numbered by their place in the file (pk0001...). Those numbers named different positions after every rebuild, so history kept under them is dropped. */
 const OLD_PACK_ID = /^pk\d{4}$/;
-Object.keys(srs).forEach(id => { if (OLD_PACK_ID.test(id)) delete srs[id]; });
-const saveSrs = () => { try { localStorage.setItem(SRS_KEY, JSON.stringify(srs)); } catch (e) { /* progress just is not remembered */ } Store.saveSrs(srs); };
+Object.keys(srs).forEach(id => { if (OLD_PACK_ID.test(id) || !isObj(srs[id])) delete srs[id]; });
 const isDue = p => !srs[p.id] || srs[p.id].due <= today();
-/* Spaced-repetition entries from another copy (the account, another device): the one that has been seen more often wins. */
+/* Spaced-repetition entries from another copy (another tab, the account, another device): the one that has been seen more often wins. */
 function mergeSrs(items) {
   let changed = false;
-  Object.keys(items || {}).forEach(id => { if (!OLD_PACK_ID.test(id) && (!srs[id] || (items[id].seen || 0) > (srs[id].seen || 0))) { srs[id] = items[id]; changed = true; } });
+  if (!isObj(items)) return false;
+  Object.keys(items).forEach(id => { const x = items[id]; if (isObj(x) && !OLD_PACK_ID.test(id) && (!srs[id] || (x.seen || 0) > (srs[id].seen || 0))) { srs[id] = x; changed = true; } });
   return changed;
+}
+function saveSrs() {
+  // Another tab of this browser may have answered positions since this one read the store: its work is kept.
+  mergeSrs(lsGet(SRS_KEY, null));
+  const kept = lsSet(SRS_KEY, srs);
+  if (!kept) saveFailed(); else saveWorked();
+  Store.saveSrs(kept);
 }
 let G = Gym.normalise(lsGet(LS.gym, null)), PACK = Gym.splitPack([]);
 /* The stored training state as this tab last read or wrote it. Anything else in storage means another tab has saved since. */
@@ -597,12 +671,14 @@ function saveGym() {
   const raw = lsRaw(LS.gym);
   if (raw && raw !== gymSeen) adoptGym(safely(() => JSON.parse(raw), null));
   Gym.prune(G, dayNow());
-  lsSet(LS.gym, G); gymSeen = lsRaw(LS.gym);
-  Store.saveGym(); renderBadge();
+  const kept = lsSet(LS.gym, G);
+  if (!kept) saveFailed(); else saveWorked();
+  gymSeen = lsRaw(LS.gym);
+  Store.saveGym(kept); renderBadge();
 }
 function refreshGym() {
   const games = D.sample ? [] : Object.keys(App.games).map(id => App.games[id]);
-  X = { games: games, punish: safely(() => Gym.punishPuzzles(games), []), leakRows: safely(() => Gym.leaks(games), []), leaks: safely(() => Gym.leakPuzzles(games), []), convert: safely(() => Gym.convertSpots(games), []), visionN: null, safeN: null };
+  X = { games: games, punish: safely(() => Gym.punishPuzzles(games), []), leakRows: safely(() => Gym.leaks(games), []), leaks: safely(() => Gym.leakPuzzles(games, D.puzzles || []), []), convert: safely(() => Gym.convertSpots(games), []), visionN: null, safeN: null };
 }
 /* How much the two drills that also run without games have to work with. Counted once, and the games only when the pack is missing. */
 function drillStock() {
@@ -615,7 +691,7 @@ function todayPlan() {
   const stock = drillStock();
   return Gym.dailyPlan({ day: dayNow(), hasGames: X.games.length > 0, due: D.puzzles.filter(isDue).length,
     counts: { punish: X.punish.length, leaks: X.leaks.length, convert: X.convert.filter(s => !(G.convert[s.id] || {}).won).length, vision: stock.vision, safe: stock.safe },
-    focus: P.focus.map(f => f.key), packThemes: PACK.themes, packLeft: PACK.puzzles.length ? Gym.packLeft(PACK, srs, today()) : null, G: G, endgame: Gym.nextEndgame(G, dayNow()) });
+    focus: P.focus.map(f => f.key), packThemes: PACK.themes, packLeft: PACK.puzzles.length ? Gym.packLeft(PACK, srs, today()) : null, packFresh: PACK.puzzles.length ? Gym.packFresh(PACK, srs) : null, G: G, endgame: Gym.nextEndgame(G, dayNow()) });
 }
 /* A finished run or game ticks off today's workout block of the same kind, wherever it was started from.
  * The block is looked up when the run or game starts (openBlock) and ticked when it ends (blockDone):
@@ -624,7 +700,7 @@ const openBlock = key => todayPlan().blocks.find(x => x.key === key && !x.done &
 function blockDone(b) {
   if (!b) return 0;
   const day = dayNow();
-  let xp = Gym.completeBlock(G, day, b.key, b.xp);
+  let xp = Gym.completeBlock(G, day, b.key, b.xp, b.key === "pack" ? b.theme || "mixed" : null);
   if (todayPlan().complete) xp += Gym.completeBlock(G, day, "all", 50);
   return xp;
 }
@@ -647,10 +723,11 @@ function renderBadge() {
 let T = { theme: "all" }, R = null;
 const inFilter = p => T.theme === "all" || p.theme === T.theme;
 const drillLabel = t => t === "threat" ? "Spot the threat" : D.themes[t].short;
-const RUN_TITLE = { deck: "Your mistakes", pack: "Tactics", safe: "Safe or blunder?", vision: "Board vision", punish: "Punish it", leaks: "Opening leaks" };
+const RUN_TITLE = { deck: "Your mistakes", pack: "Tactics", safe: "Safe or blunder?", vision: "Board vision", punish: "Punish it", leaks: "Opening leaks", threats: "Spot the threat" };
+const DECK_RUN = 10; // a round started from the Train tab: what else is due stays due, "Another round" goes on
 const PACK_BLURB = {
   hanging: "A piece or pawn is simply there to be taken. Take it.", mate1: "One move ends the game.", fork: "One piece attacks two things at once.",
-  pin: "A piece cannot move, or should not, because of what stands behind it.", skewer: "Attack the valuable piece first and win the one behind it.", mate2: "Two moves, forced.",
+  pin: "Two pieces on one line. The one in front cannot move without losing the one behind it, or has to move and loses it.", mate2: "Two moves, forced.",
   discovered: "Move one piece out of the way and another one attacks.", combo: "A forcing move, or two or three in a row, that wins material.", mate3: "Three moves, forced."
 };
 const VISION_TITLE = { loose: "Undefended pieces", hanging: "What can be taken?", checks: "Count the checks" };
@@ -673,10 +750,11 @@ function runItems(key, o) {
       .sort((a, b) => ((srs[a.id] || {}).box || 0) - ((srs[b.id] || {}).box || 0) || b.win_loss - a.win_loss);
     return o.count ? list.slice(0, o.count) : list;
   }
-  if (key === "pack") return Gym.pickPack(PACK, { themes: o.pack ? [o.pack] : null, rating: G.rating, n: o.count || 8, srs: srs, today: today(), seed: seed });
+  if (key === "pack") return Gym.pickPack(PACK, { themes: o.pack ? [o.pack] : null, rating: G.rating, n: o.count || 8, srs: srs, today: today(), seed: seed, guests: !!o.guests });
   if (key === "punish") return pickDue(X.punish, o.count || 6, seed);
   if (key === "leaks") return pickDue(X.leaks, o.count || 6, seed);
-  if (key === "safe") return Gym.safeItems(X.games, PACK, o.count || 8, seed);
+  if (key === "threats") return pickDue(D.spotted || [], o.count || 6, seed);
+  if (key === "safe") return Gym.safeItems(X.games, PACK, o.count || 8, seed, Gym.recentShown(G, dayNow()));
   if (key === "vision") return Gym.visionItems(Gym.visionPositions(X.games, PACK), o.count || 6, seed);
   return [];
 }
@@ -685,8 +763,49 @@ function startRun(key, o) {
   const items = safely(() => runItems(key, o), []);
   R = { key: key, o: o, title: key === "pack" && o.pack ? "Tactics: " + Gym.PACK_THEMES[o.pack].label.toLowerCase() : RUN_TITLE[key], queue: items.slice(), total: items.length, steps: items.length,
     first: 0, xp: 0, bonus: 0, retried: {}, rating0: G.rating, cur: null, finished: false, t0: Date.now(), block: items.length ? openBlock(key) : null };
+  // A round narrowed to one error type can be a single position: that is not the day's review. The block stays open until a round covers what it asked for.
+  if (R.block && key === "deck" && items.length < (R.block.count || 0)) R.block = null;
   if (items.length) G.runs++;
+  if (key === "vision" && items.length) primeVision(R);
   loadItem();
+}
+/* "What can be taken?" boards rest on a count, one square at a time, and the board can disagree with a count.
+ * Each is shown only after the engine has played out every capture and agrees (Gym.visionHolds). The checks
+ * start with the run, in the order the boards come up. A board the engine turns down gives its place to a spare
+ * that passed; where the engine cannot be asked, a "nothing defends it" board comes instead, which needs none. */
+function vetVision(p) {
+  const cap = Gym.visionCaptures(p);
+  if (!cap || cap.moves.length > 12) return Promise.resolve(false);
+  if (!cap.moves.length) return Promise.resolve(Gym.visionHolds(p, cap, [], null));
+  // Two questions: a line for every capture, and the best move that takes nothing, which the captures are measured against.
+  const ask = liveAnalyse(cap.fen, 10, cap.moves.length, cap.moves).then(lines => (cap.quiet.length ? liveAnalyse(cap.fen, 10, 1, cap.quiet) : Promise.resolve([])).then(calm => [lines, (calm || [])[0] || null]));
+  return withTimeout(ask, 9000).then(r => Gym.visionHolds(p, cap, r[0], r[1]), () => null);
+}
+function primeVision(run) {
+  const spare = run.spare = safely(() => Gym.visionSpares(Gym.visionPositions(X.games, PACK), run.queue, dayNow() + ":vision:" + G.runs), { hanging: [], loose: [] });
+  let chain = Promise.resolve(), nones = 0;
+  run.queue.filter(p => p.task === "hanging").forEach(p => {
+    p.ready = chain = chain.then(async () => {
+      for (let cand = p, k = 0; cand && k < 4 && R === run; k++, cand = spare.hanging.shift()) {
+        const holds = await vetVision(cand);
+        // One board a run whose answer is "none": more, and pressing "There are none" every time would mostly be right.
+        if (holds && !cand.answer.length && nones >= 1) continue;
+        if (holds) { if (!cand.answer.length) nones++; return cand; }
+        if (holds === null) return null;   // the engine could not be asked: no point in asking it about the spares
+      }
+      return null;
+    }).then(q => { if (!p.settled) { p.settled = true; p.swap = q; } return q; });
+  });
+}
+/* The board is not checked yet: the run waits for it, but not for long. */
+function waitVision(p) {
+  const run = R;
+  R.cur = { p: p, wait: true, busy: true, solved: false, picked: new Set() };
+  Promise.race([p.ready, pause(6000)]).then(() => {
+    if (R !== run || !R.cur || R.cur.p !== p) return;
+    if (!p.settled) { p.settled = true; p.swap = null; }
+    loadItem(); renderTrainer();
+  });
 }
 function freshen() {
   const v = $("#view-trainer");
@@ -696,6 +815,12 @@ function freshen() {
 function loadItem() {
   const p = R.queue[0];
   freshen();
+  if (p && p.kind === "vision" && p.task === "hanging" && !p.cleared) {
+    if (p.ready && !p.settled) return waitVision(p);
+    const q = p.swap || (R.spare && R.spare.loose.shift());
+    if (q) { q.cleared = true; R.queue[0] = q; } else { R.queue.shift(); R.total--; R.steps--; }
+    return loadItem();
+  }
   if (!p) { R.cur = null; return finishRun(); }
   R.cur = { p: p, pos: parsePlacement(p.placement), sel: null, failed: false, solved: false, stage: 0, busy: false, step: 0, msg: "", tone: "", hint: null, promo: null,
     last: p.kind === "move" || p.kind === "threat" ? uciSquares(p.last_move) : null, picked: new Set(), ok: false, checked: {} };
@@ -742,14 +867,15 @@ function hubCard(o) {
 const accText = skill => { const a = Gym.skillAcc(G, skill); return a ? a.pct + "% right in your last " + a.recent : "not tried yet"; };
 function renderHub(el) {
   const due = D.puzzles.filter(isDue).length, learned = D.puzzles.filter(p => (srs[p.id] || {}).box >= 3).length, has = X.games.length > 0;
-  let h = '<div class="block"><h2>Train</h2><p class="muted">Short runs of six to eight positions. Every answer counts towards today\'s workout and your level.</p><div class="cards">';
+  let h = '<div class="block"><h2>Train</h2><p class="muted">Short runs of six to ten positions. Every answer counts towards today\'s workout and your level.</p><div class="cards">';
   h += D.puzzles.length
     ? hubCard({ label: due + " due now", title: "Your mistakes, replayed", text: nPos(D.puzzles.length) + " from your own games, " + learned + " learned. Find the better move, or spot the threat you missed. Solved ones come back after 1, 3, 7, 16 and 35 days.", run: "deck", btn: due ? "Start" : "Practise anyway", all: !due, primary: due > 0 })
-    : hubCard({ label: "needs your games", title: "Your mistakes, replayed", text: "Each mistake in a game you add puts you back at the moment before the error and asks for the better move.", goto: "add", btn: "Add a game" });
+    : hubCard({ label: has ? "none so far" : "needs your games", title: "Your mistakes, replayed", text: (has ? "No costly mistake in the games you have added so far. " : "") + "Each mistake in a game you add puts you back at the moment before the error and asks for the better move.", goto: "add", btn: "Add a game" });
+  if (has) h += hubCard({ label: D.spotted.length ? nPos(D.spotted.length) : "none found so far", title: "Spot the threat", text: "Moments from your games where your opponent's move carried a real threat and you dealt with it. Name the threat again: asking \"what does that move want?\" every time is the habit.", run: "threats", disabled: !D.spotted.length });
   h += hubCard({ label: accText("safe"), title: "Safe or blunder?", text: "A move is about to be played" + (has ? ", yours or your opponent's" : "") + ". Decide whether it loses something before you see the answer. This is the blunder check, drilled on its own.", run: "safe" });
   h += hubCard({ label: accText("vision"), title: "Board vision", text: "Tap the pieces nothing defends, count the checks. One minute. Seeing these at a glance is what stops one-move blunders.", run: "vision" });
   h += hubCard({ label: X.punish.length ? nPos(X.punish.length) : "needs your games", title: "Punish it", text: "Moments from your own games where your opponent went wrong. Find the move that makes them pay.", run: "punish", disabled: !X.punish.length });
-  h += hubCard({ label: X.leaks.length ? nPos(X.leaks.length) : has ? "none found so far" : "needs your games", title: "Opening leaks", text: "Positions from your openings where you keep losing ground, and the move the engine plays instead.", run: "leaks", disabled: !X.leaks.length });
+  h += hubCard({ label: X.leaks.length ? nPos(X.leaks.length) : has ? "none found so far" : "needs your games", title: "Opening leaks", text: "Positions from your openings where the move you played lost ground, and the move the engine plays instead.", run: "leaks", disabled: !X.leaks.length });
   h += "</div></div>";
   const themes = Object.keys(Gym.PACK_THEMES).filter(t => PACK.themes[t] >= Gym.MIN_THEME).sort((a, b) => Gym.PACK_THEMES[a].order - Gym.PACK_THEMES[b].order);
   if (PACK.puzzles.length) {
@@ -775,6 +901,9 @@ function renderTrainer() {
   el.innerHTML = '<div class="block"><div class="run-head"><button class="linkish" id="run-back">&larr; All drills</button><span class="muted">' + esc(R.title) + " · " + Math.min(R.steps, done + (c.solved ? 0 : 1)) + " of " + R.steps +
     '</span></div><div class="progress"><i style="width:' + Math.round(100 * done / R.steps) + '%"></i></div>' + (R.key === "deck" ? deckChips() : "") + "</div>" +
     (p.kind === "safe" ? safeHTML(c) : p.kind === "vision" ? visionHTML(c) : moveHTML(c));
+  // A new verdict is brought on screen, with Next when the position is done.
+  const fb = el.querySelector(".panel .feedback"), said = (c.solved ? "1" : "0") + c.msg;
+  if (fb && c.msg && c.said !== said && !el.hidden) { c.said = said; revealRange(fb, $("#next") || fb); }
 }
 function renderRunEnd(el) {
   if (!R.total) {
@@ -788,10 +917,16 @@ function renderRunEnd(el) {
     return;
   }
   const pl = todayPlan(), next = pl.blocks.find(b => !b.done && !b.manual), rated = R.key === "pack" && G.rating !== R.rating0;
+  const left = R.key === "deck" ? D.puzzles.filter(p => isDue(p) && inFilter(p)).length : 0;
   el.innerHTML = '<div class="block"><div class="card good"><div class="label">Run complete · ' + esc(R.title) + "</div><h2>" + R.first + " of " + R.total + " right first time</h2><p>+" + (R.xp + R.bonus) + " XP" +
-    (R.bonus ? ", " + R.bonus + " of it for today's workout" : "") + "." + (rated ? " Trainer rating " + R.rating0 + " → " + G.rating + "." : "") + '</p><p class="muted">Today\'s workout: ' + pl.done + " of " + pl.total + " done" + (pl.complete ? ". That is all of it." : ".") +
+    (R.bonus ? ", " + R.bonus + " of it for today's workout" : "") + "." + (rated ? " Trainer rating " + R.rating0 + " → " + G.rating + "." : "") + (R.key === "deck" && left ? " " + nPos(left) + " more from your games " + (left === 1 ? "is" : "are") + " due: \"Another round\" goes on." : "") + '</p><p class="muted">Today\'s workout: ' + pl.done + " of " + pl.total + " done" + (pl.complete ? ". That is all of it." : ".") +
     '</p><div class="btns">' + (next ? '<button class="btn primary" data-block="' + next.key + '">Next: ' + esc(next.title) + "</button>" : "") + '<button class="btn' + (next ? "" : " primary") + '" id="run-again">Another round</button><button class="btn" id="run-back">All drills</button><button class="btn" data-goto="today">Today</button></div></div></div>';
 }
+/* The choice of piece for a pawn that reaches the last rank sits on the board itself: on a phone the panel is below the screen. */
+// The choice lies over the board. A click on the dimmed board beside it withdraws the move, like Cancel.
+const beside = t => !!t.closest(".promo-pick") && !t.closest(".promo-pick .card");
+const promoPicker = (attr, cancelId) => '<div class="promo-pick" role="dialog" aria-label="Promote to"><div class="card"><p>Promote to:</p><div class="btns">' +
+  [["q", "Queen"], ["r", "Rook"], ["b", "Bishop"], ["n", "Knight"]].map(x => '<button class="btn" ' + attr + '="' + x[0] + '">' + x[1] + "</button>").join("") + '<button class="btn" id="' + cancelId + '">Cancel</button></div></div></div>';
 function moveHTML(c) {
   const p = c.p, flip = p.side === "b", threat = p.kind === "threat";
   let targets = null;
@@ -806,25 +941,30 @@ function moveHTML(c) {
     : "From your game vs " + esc(p.opponent) + (p.date ? " on " + esc(p.date) : "") + '. You played <span class="mono">' + esc(p.played_san) + "</span>." + (p.follow.length ? " This one is " + (p.follow.length + 1) + " moves deep." : "");
   // A mixed pack run does not name the theme before the puzzle is solved.
   const label = p.src === "pack" && !c.solved && !R.o.pack ? "Tactics pack" : p.theme_label;
-  let h = '<div class="split"><div><div class="board' + (c.solved || c.busy ? "" : " play") + '" id="tboard">' + boardHTML(c.pos, { flip: flip, last: c.last, sel: c.sel, targets: targets, hint: c.hint }) + "</div>" +
+  let h = '<div class="split"><div class="board-wrap"><div class="board' + (c.solved || c.busy ? "" : " play") + '" id="tboard">' + boardHTML(c.pos, { flip: flip, last: c.last, sel: c.sel, targets: targets, hint: c.hint }) + "</div>" +
+    (c.promo && !c.solved ? promoPicker("data-tpromo", "t-promo-x") : "") +
     (c.solved && p.line_uci.length ? stepNav(c, p.line_uci.length) : "") + "</div>" +
-    '<div class="panel"><div class="card"><div class="label">' + esc(label) + "</div><h3>" + title + "</h3><p>" + esc(p.prompt) + '</p><p class="muted" style="font-size:.9rem">' + context + "</p></div>" +
-    '<p class="feedback c-' + c.tone + '" role="status">' + esc(c.msg) + "</p>";
+    '<div class="panel"><p class="feedback c-' + c.tone + '" role="status">' + esc(c.msg) + "</p>";
+  const ask = '<div class="card"><div class="label">' + esc(label) + "</div><h3>" + title + "</h3><p>" + esc(p.prompt) + '</p><p class="muted" style="font-size:.9rem">' + context + "</p></div>";
+  // Once the position is decided the answer and Next follow the verdict, and the question moves below them.
+  if (!c.solved) h += ask;
   if (c.solved && threat) {
     h += '<div class="card good"><p><strong>The threat:</strong> <span class="mono">' + esc(p.best_san) + "</span></p><p>" + esc(p.explanation) + "</p></div>" + nextBtn();
   } else if (c.solved) {
     h += '<div class="card good"><p><strong>Best:</strong> <span class="mono">' + esc(p.best_san) + "</span>" + (p.solutions_san.length > 1 ? ' <span class="muted">(also good: ' + esc(p.solutions_san.filter(x => x !== p.best_san).join(", ")) + ")</span>" : "") + "</p><p>" + esc(p.explanation) + '</p><p class="line muted">' + esc(p.line_san.join(" ")) + "</p></div>" + nextBtn();
   } else {
-    if (c.promo) h += '<div class="card"><p>Promote to:</p><div class="btns">' + [["q", "Queen"], ["r", "Rook"], ["b", "Bishop"], ["n", "Knight"]].map(x => '<button class="btn" data-tpromo="' + x[0] + '">' + x[1] + "</button>").join("") + '<button class="btn" id="t-promo-x">Cancel</button></div></div>';
     h += '<div class="btns"><button class="btn" id="hint"' + (c.busy ? " disabled" : "") + '>Show which piece</button><button class="btn" id="giveup"' + (c.busy ? " disabled" : "") + ">Show the answer</button></div>";
   }
-  return h + "</div></div>";
+  return h + (c.solved ? ask : "") + "</div></div>";
 }
 function safeHTML(c) {
   const p = c.p, line = lineOf(p);
   let h = '<div class="split"><div><div class="board" id="tboard">' + boardHTML(c.pos, { flip: p.side === "b", last: c.solved ? c.last : uciSquares(p.mv), arrow: c.solved ? null : uciSquares(p.mv) }) + "</div>" + (c.solved && line.length > 1 ? stepNav(c, line.length) : "") + "</div>" +
-    '<div class="panel"><div class="card"><div class="label">Safe or blunder?</div><h3>' + sideName(p.side) + ' wants to play <span class="mono">' + esc(p.label) + "</span></h3><p>Picture the move on the board. Does the other side then have a check, a capture or a threat that wins something? Decide before you answer.</p></div>";
-  if (!c.solved) return h + '<div class="choice"><button class="btn" data-safe="safe">Safe</button><button class="btn" data-safe="blunder">Blunder</button></div></div></div>';
+    '<div class="panel"><div class="card"><div class="label">Safe or blunder?</div><h3>' + sideName(p.side) + ' wants to play <span class="mono">' + esc(p.label) + "</span></h3>";
+  // The two answers come straight after the question: on a short phone screen the advice under them may be below the edge.
+  if (!c.solved) return h + '</div><div class="choice"><button class="btn" data-safe="safe">Safe</button><button class="btn" data-safe="blunder">Blunder</button></div>' +
+    '<p class="muted" style="font-size:.9rem">Picture the move on the board. Does the other side then have a check, a capture or a threat that wins something? Decide before you answer.</p></div></div>';
+  h += "</div>";
   const src = p.src === "game" ? "From your game vs " + p.opponent + (p.date ? " on " + p.date : "") + ". " + (p.who === "you" ? "This was your move." : "This was your opponent's move.") : "From the built-in pack.";
   return h + '<p class="feedback c-' + c.tone + '" role="status">' + esc(c.msg) + '</p><div class="card ' + (p.answer === "blunder" ? "bad" : "good") + '"><p>' + esc(p.explanation) + "</p>" +
     (p.refutation.length ? '<p class="line muted">' + esc(U.sanList(p.fen, line, 8).join(" ")) + "</p>" : "") + '<p class="muted" style="font-size:.85rem">' + esc(src) + "</p></div>" + nextBtn() + "</div></div>";
@@ -838,6 +978,7 @@ function visionMarks(c) {
 }
 function visionHTML(c) {
   const p = c.p, count = p.task === "checks";
+  if (c.wait) return '<div class="card"><div class="label">Board vision</div><h3>' + VISION_TITLE[p.task] + '</h3><p class="muted" role="status">Checking the next board with the engine. One moment.</p></div>';
   let h = '<div class="split"><div><div class="board' + (c.solved || count ? "" : " play") + '" id="tboard">' + boardHTML(c.pos, { flip: p.side === "b", marks: visionMarks(c) }) + '</div></div><div class="panel"><div class="card"><div class="label">Board vision</div><h3>' + VISION_TITLE[p.task] + "</h3><p>" + esc(p.prompt) + "</p></div>";
   if (!c.solved) {
     return h + (count ? '<div class="nums">' + [0, 1, 2, 3, 4, 5, 6].map(n => '<button class="btn" data-count="' + n + '">' + n + (n === 6 ? "+" : "") + "</button>").join("") + "</div>"
@@ -845,11 +986,11 @@ function visionHTML(c) {
   }
   let fact;
   if (count) {
-    const sans = U.legal(U.board(p.fen)).map(m => m.san).filter(s => /[+#]/.test(s));
+    const sans = Gym.checkMoves(U.board(p.fen)).map(m => m.san);
     fact = sans.length ? (sans.length === 1 ? "The one check: " : "The " + sans.length + " checks: ") + sans.join(", ") + "." : "There is no check in this position.";
   } else {
     const names = p.answer.map(i => PIECE_NAME[c.pos[i].toLowerCase()] + " on " + sqName(i));
-    fact = names.length ? (p.task === "loose" ? "Defended by nothing: " : "Can be taken with a gain on that square: ") + names.join(", ") + "." : p.task === "loose" ? "Every piece is defended." : "Nothing can be taken with a gain: every capture loses material or only trades.";
+    fact = names.length ? (p.task === "loose" ? "Defended by nothing: " : "Can be taken with a gain on that square: ") + names.join(", ") + "." : p.task === "loose" ? "Every piece is defended." : "No capture comes out ahead: each one loses material or only trades.";
   }
   return h + '<p class="feedback c-' + c.tone + '" role="status">' + esc(c.msg) + '</p><div class="card ' + (c.ok ? "good" : "warn") + '"><p>' + esc(fact) + "</p>" +
     (count ? "" : '<p class="muted" style="font-size:.85rem">Filled green: found. Green outline: missed. Red: not one of them.</p>') + "</div>" + nextBtn() + "</div></div>";
@@ -858,19 +999,26 @@ function visionHTML(c) {
  * (several moves can be as good as the stored ones) and mate puzzles (another move may mate too, only slower).
  * The other pack puzzles have one answer by construction: the miner keeps a puzzle only when nothing else comes close. */
 const SLOWER_MATE = "That also forces mate, but there is a quicker one. Look again.";
+const CLOSE_MOVE = "A reasonable move, but the engine sees something stronger here. Look again.";
+/* A drill about a forced mate: every step of a pack mate puzzle, and a mate the player missed in a game. */
+const mateDrill = p => p.theme === "missed_mate" || (p.src === "pack" && p.theme.indexOf("pk_mate") === 0);
 const engineChecks = p => p.kind === "move" && (p.verify || !p.src || (p.src === "pack" && p.theme.indexOf("pk_mate") === 0));
 function tryMove(from, to, piece) {
   const c = R.cur, p = c.p, st = stageOf(c), base = sqName(from) + sqName(to);
   const cands = st.legal.filter(u => u.slice(0, 4) === base);
   if (!cands.length) { c.sel = null; return renderTrainer(); }
   // A pawn reaching the last rank: the player says which piece, as in a game.
-  if (cands.length > 1 && !piece) { c.promo = base; c.sel = null; c.hint = null; return renderTrainer(); }
+  if (cands.length > 1 && !piece) {
+    // "What is the threat?" is answered by the pawn's move; which piece it becomes is not the question.
+    if (p.kind === "threat") piece = (p.solutions.find(u => u.slice(0, 4) === base) || base + "q")[4];
+    else { c.promo = base; c.sel = null; c.hint = null; c.tone = ""; c.msg = "Choose the piece to promote to."; return renderTrainer(); }
+  }
   const uci = cands.length > 1 ? base + piece : cands[0], key = c.stage + ":" + uci;
   c.sel = null; c.hint = null; c.promo = null;
   if (st.accept.indexOf(uci) >= 0) return acceptMove(c, uci, false);
   // The move from the game is what the drill is there to replace: it is never "also good".
   if (c.stage === 0 && uci === p.played_uci) return rejectMove(c, uci);
-  if (c.checked[key] === "slower") { c.tone = "mild"; c.msg = SLOWER_MATE; return renderTrainer(); }
+  if (c.checked[key] === "slower" || c.checked[key] === "close") { c.looked = c.checked[key]; c.tone = "mild"; c.msg = c.checked[key] === "slower" ? SLOWER_MATE : CLOSE_MOVE; return renderTrainer(); }
   if (engineChecks(p) && !c.checked[key]) return verifyMove(c, uci);
   rejectMove(c, uci);
 }
@@ -900,14 +1048,16 @@ function acceptMove(c, uci, alt) {
   c.solved = true; c.step = onLine ? c.stage * 2 + 1 : c.stage * 2;
   c.tone = "good";
   c.msg = alt ? "Also strong: the engine rates your move about as highly as its own first choice." : R.retried[p.id] ? (c.failed ? "Correct. It is back tomorrow." : "Correct this time. It is back tomorrow.")
-    : c.failed ? "Correct. It comes back once more so it sticks." : p.kind === "threat" ? "Yes, that is the threat." : "Correct, first try.";
+    : c.failed ? "Correct. It comes back once more so it sticks." : p.kind === "threat" ? "Yes, that is the threat."
+    // A good move that was sent back for a better one is no miss, but it was not the first try either.
+    : c.looked ? (c.looked === "slower" ? "Correct. That is the quicker mate." : "Correct. That is the stronger move.") : "Correct, first try.";
   finish(!c.failed);
   renderTrainer();
 }
 async function verifyMove(c, uci) {
   const p = c.p, stage = c.stage, key = stage + ":" + uci;
   c.busy = true; c.tone = ""; c.msg = "Checking your move with the engine..."; renderTrainer();
-  let ok = false, slower = false, problem = "";
+  let ok = false, slower = false, close = false, problem = "";
   try {
     const ch = U.board(p.fen);
     for (let i = 0; i < stage * 2; i++) U.push(ch, U.findMove(ch, p.line_uci[i]));
@@ -916,14 +1066,24 @@ async function verifyMove(c, uci) {
     if (ch.in_checkmate()) ok = true;
     else if (!ch.game_over()) {
       const eng = await withTimeout(liveEngine(), 12000), depth = eng.kind === "asm" ? 8 : 12;
-      const best = (await eng.analyse(fen, depth, 1))[0], mine = (await eng.analyse(ch.fen(), depth, 1))[0];
+      const best = (await liveAnalyse(fen, depth, 1))[0], mine = (await liveAnalyse(ch.fen(), depth, 1))[0];
       if (!best || !mine) throw new Error("no answer");
-      ok = U.winFor(best, p.side) - U.winFor(mine, p.side) <= 4;
-      if (p.src === "pack") {
-        // A mate puzzle asks for the quickest mate. Moves to mate for the solver: before the move, and after it.
-        const mateIn = e => e.mate != null && (e.mate > 0) === (p.side === "w") ? Math.abs(e.mate) : 0, was = mateIn(best), now = mateIn(mine);
+      // Moves to mate for the solver: before the move, and after it.
+      const mateIn = e => e.mate != null && (e.mate > 0) === (p.side === "w") ? Math.abs(e.mate) : 0, was = mateIn(best), now = mateIn(mine);
+      if (mateDrill(p) || (was > 0 && was <= 3)) {
+        // A short forced mate is on the board. Winning chances cannot tell it from a merely won position (both
+        // read as near 100%), so only the mate counts: a move that mates as fast is as good, a slower mate is
+        // not the answer and not a miss either, and a move that gives the mate up is wrong.
         ok = was > 0 && now > 0 && now + 1 <= was;
         slower = !ok && now > 0;
+      } else if (U.winFor(best, p.side) - U.winFor(mine, p.side) <= 4) {
+        // "Also strong" is only said after a second, deeper look agrees, as the safety net does before it speaks:
+        // one search of just two moves, the drill's own answer and the player's.
+        const own = p.line_uci[stage * 2] || (stage ? p.follow[stage - 1].accept[0] : p.solutions[0]), two = await liveAnalyse(fen, depth + 4, 2, [own, uci]);
+        const a = two.find(l => l.pv[0] === own), b = two.find(l => l.pv[0] === uci);
+        if (!a || !b) throw new Error("no answer");
+        const gap = U.winFor(a, p.side) - U.winFor(b, p.side);
+        ok = gap <= 4; close = !ok && gap < 10;
       }
     }
   } catch (e) { problem = e && e.message === "timeout" ? "The engine is still loading, so that move could not be checked yet. Try it again in a moment." : "The engine could not check that move here. The answer this drill is looking for is the engine's first choice."; }
@@ -931,10 +1091,11 @@ async function verifyMove(c, uci) {
   c.busy = false;
   // "Could not check" is not "wrong": nothing is counted and the move can be tried again.
   if (problem) { c.tone = "mild"; c.msg = problem; return renderTrainer(); }
-  c.checked[key] = slower ? "slower" : 1;
+  c.checked[key] = slower ? "slower" : close ? "close" : 1;
   if (ok) return acceptMove(c, uci, true);
-  // A slower forced mate still wins the game: it is not the answer, and it is not a miss either.
-  if (slower) { c.tone = "mild"; c.msg = SLOWER_MATE; return renderTrainer(); }
+  // A slower forced mate still wins the game, and a move the two looks disagree about is not proven worse:
+  // neither is the answer, and neither is a miss.
+  if (slower || close) { c.looked = slower ? "slower" : "close"; c.tone = "mild"; c.msg = slower ? SLOWER_MATE : CLOSE_MOVE; return renderTrainer(); }
   rejectMove(c, uci);
 }
 function showAnswer() {
@@ -965,6 +1126,7 @@ function answerSafe(choice) {
   c.solved = true; c.ok = ok; c.step = 1; c.tone = ok ? "good" : "bad";
   c.pos = applyMove(parsePlacement(p.placement), p.mv); c.last = uciSquares(p.mv);
   c.msg = (ok ? "Right. " : "No. ") + (p.answer === "blunder" ? "This move is a blunder." : "This move is sound.");
+  Gym.noteShown(G, dayNow(), p.id);
   record(p, ok); answered();
   renderTrainer();
 }
@@ -1016,7 +1178,8 @@ function startBlock(key) {
   if (key === "convert") { const spot = X.convert.find(s => !(G.convert[s.id] || {}).won) || X.convert[0]; if (spot) return startConvert(spot); }
   if (key === "spar" || key === "convert") { if (Play && Play.status === "over") Play = null; return go("play"); }
   T.theme = "all";
-  startRun(key, { pack: b.theme || null, count: b.count || null });
+  startRun(key, { pack: b.theme || null, count: b.count || null, guests: true });
+  if (R) R.arrive = true;
   go("trainer");
 }
 
@@ -1025,11 +1188,20 @@ const START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 const Live = { engine: null, starting: null };
 /* The engine for play and for checking drill answers. Its own worker, so a game never waits behind a game analysis. */
 function liveEngine() {
+  if (Live.engine && Live.engine.dead()) Live.engine = null;
   if (Live.engine) return Promise.resolve(Live.engine);
   if (!Live.starting) Live.starting = window.CoachEngine.create("engine/", () => {}).then(e => { Live.engine = e; Live.starting = null; return e; }, err => { Live.starting = null; throw err; });
   return Live.starting;
 }
 const withTimeout = (p, ms) => Promise.race([p, new Promise((res, rej) => setTimeout(() => rej(new Error("timeout")), ms))]);
+/* One search on the live engine. An engine that has died (the browser took its memory back, the tab slept) is started again, once. */
+async function liveAnalyse(fen, depth, multipv, moves) {
+  for (let again = 0; ; again++) {
+    const eng = await liveEngine();
+    try { return await eng.analyse(fen, depth, multipv, moves); }
+    catch (e) { if (again || !eng.dead()) throw e; }
+  }
+}
 const other = c => c === "w" ? "b" : "w";
 const pause = ms => new Promise(r => setTimeout(r, ms));
 let Play = null;
@@ -1054,7 +1226,8 @@ function playStart(o) {
   const me = Play = Object.assign({ mode: "spar", color: "w" }, o, { lv: lv, ch: ch, start: ch.fen(), moves: [], sel: null, last: null, hint: null, status: "boot", msg: "", stop: null, promo: null, over: null,
     stops: 0, found: 0, kept: 0, hints: 0, gifts: 0, punished: 0, gift: false, mine: 0, beforeP: null, mat0: U.balance(ch, o.color || "w"), cp0: null, depth: lv.depth, xp: 0, bonus: 0,
     block: mode === "free" ? null : openBlock(mode) });
-  if (currentView() === "play") { renderPlay(); window.scrollTo(0, 0); } else go("play");
+  me.arrive = true;
+  go("play");
   liveEngine().then(eng => {
     if (Play !== me) return;
     // Endgames have few pieces: search them deep, the verdicts have to be right.
@@ -1069,7 +1242,7 @@ function playStart(o) {
 }
 /* The engine's view of the position the player is about to move in: the yardstick for their move. */
 function prepare(me) {
-  me.beforeP = Live.engine.analyse(me.ch.fen(), me.depth, 1).then(l => { const ev = l[0] || null; if (ev && me.cp0 == null) me.cp0 = U.cpFor(ev, me.color); return ev; }, () => null);
+  me.beforeP = liveAnalyse(me.ch.fen(), me.depth, 1).then(l => { const ev = l[0] || null; if (ev && me.cp0 == null) me.cp0 = U.cpFor(ev, me.color); return ev; }, () => null);
 }
 function lastSquares(me) { const m = me.moves[me.moves.length - 1]; return m ? uciSquares(m.uci) : null; }
 function applyReal(me, uci, mine) {
@@ -1090,7 +1263,7 @@ async function userMove(uci) {
   const end = Gym.gameEnd(ch);
   try {
     before = await me.beforeP;
-    if (!end) after = await Live.engine.analyse(ch.fen(), me.depth, me.lv.lines);
+    if (!end) after = await liveAnalyse(ch.fen(), me.depth, me.lv.lines);
   } catch (e) { after = []; }
   if (!live(me)) return;
   if (end) {
@@ -1099,16 +1272,16 @@ async function userMove(uci) {
     return playOver(me, end);
   }
   if (before && after.length) {
-    let j = Gym.judge(before, after[0], uci, me.color);
-    if (j.stop) {
-      // Look again, deeper, before interrupting the game.
+    let j = Gym.judge(before, after[0], uci, me.color, fen0);
+    if (j.stop || j.look) {
+      // Look again, deeper, before interrupting the game. (`look`: the reply takes a piece; the first reading may be too shallow to say what that costs.)
       let b2 = before, a2 = after[0];
       try {
-        b2 = (await Live.engine.analyse(fen0, me.depth + 4, 1))[0] || before;
-        a2 = (await Live.engine.analyse(ch.fen(), me.depth + 4, 1))[0] || after[0];
+        b2 = (await liveAnalyse(fen0, me.depth + 4, 1))[0] || before;
+        a2 = (await liveAnalyse(ch.fen(), me.depth + 4, 1))[0] || after[0];
       } catch (e) { /* keep the first reading */ }
       if (!live(me)) return;
-      j = Gym.judge(b2, a2, uci, me.color);
+      j = Gym.judge(b2, a2, uci, me.color, fen0);
       if (j.stop) return playStop(me, { fen0: fen0, uci: uci, label: label, before: b2, after: a2, j: j });
     }
     if (me.gift && j.loss < 10) me.punished++;
@@ -1145,7 +1318,7 @@ async function stopTry(uci) {
       s.busy = true; s.msg = "Checking that move..."; renderPlay();
       try {
         // Searched as deep as the reading it is compared with: a shallower look is too noisy to call a capture worse.
-        const side = ch.turn(), ev = (await Live.engine.analyse(fen, me.depth + 4, 1))[0];
+        const side = ch.turn(), ev = (await liveAnalyse(fen, me.depth + 4, 1))[0];
         // "As good" is measured against what the stopped move threw away: two captures of the same free queen
         // can sit a few points apart from one search to the next, a move that lets it go sits far below both.
         if (ev) ok = U.winFor(ref, side) - U.winFor(ev, side) <= Math.max(4, Math.min(8, s.j.loss / 4)); else unsure = true;
@@ -1206,7 +1379,7 @@ function goalReached(me, lines) {
   if (me.cp0 == null) me.cp0 = cp;
   if (me.mode === "endgame") {
     const eg = me.eg;
-    if (eg.goal === "draw" && me.mine >= eg.hold && w >= 40) return { type: "goal", text: "Held. " + eg.hold + " moves without a slip: this is a draw." };
+    if (eg.goal === "draw" && me.mine >= eg.hold && w >= 40) return { type: "goal", text: me.stops ? "Held for " + eg.hold + " moves: this is a draw." : "Held. " + eg.hold + " moves without a slip: this is a draw." };
     if (eg.until === "material" && U.balance(me.ch, me.color) >= me.mat0 + 4 && w >= 97) return { type: "goal", text: "Won. The extra material decides it: from here it is a basic checkmate." };
   }
   if (me.mode === "convert" && me.mine >= 6 && ((mate != null && mate > 0) || cp >= Math.max(1000, me.cp0 + 400))) return { type: "goal", text: "Converted. The engine sees no defence left." };
@@ -1215,11 +1388,17 @@ function goalReached(me, lines) {
 async function botTurn(me, lines) {
   const ch = me.ch, bot = other(me.color);
   me.status = "bot"; me.msg = ""; renderPlay();
-  try { if (!lines) lines = await Live.engine.analyse(ch.fen(), me.depth, me.lv.lines); } catch (e) { lines = []; }
+  try { if (!lines) lines = await liveAnalyse(ch.fen(), me.depth, me.lv.lines); } catch (e) { lines = []; }
   if (!live(me)) return;
   const goal = goalReached(me, lines);
   if (goal) return playOver(me, goal);
-  let uci = Gym.botMove(lines, me.lv, Math.random, bot);
+  // Where the player has to hold a draw the engine does not shuffle: it also looks at the moves that try to win (Gym.pressMove).
+  const press = me.mode === "endgame" && me.eg.goal === "draw" && lines.length ? Gym.pressTries(ch.fen(), 3) : [];
+  if (press.length) {
+    try { lines = lines.slice(0, 1).concat(await liveAnalyse(ch.fen(), me.depth, press.length, press)); } catch (e) { /* the engine's own move will do */ }
+    if (!live(me)) return;
+  }
+  let uci = press.length ? Gym.pressMove(ch.fen(), lines, bot) : Gym.botMove(lines, me.lv, Math.random, bot);
   if (!uci || !U.findMove(ch, uci)) { const all = U.legal(ch); uci = U.uciOf(all[Math.floor(Math.random() * all.length)]); }
   const chosen = lines.find(l => l.pv[0] === uci);
   // Did the opponent just give something away? Then the next move is the player's chance to punish it.
@@ -1233,9 +1412,14 @@ async function botTurn(me, lines) {
   me.status = "you"; prepare(me);
   renderPlay();
 }
+const ARM_MS = 4000, ARM_GAP = 500, armed = me => !!me.arm && Date.now() - me.arm < ARM_MS;
 function playOver(me, end) {
   if (me.status === "over") return;
-  const day = dayNow(), eg = me.eg, clean = me.stops === 0 && me.hints === 0, quit = end.type === "resign";
+  const day = dayNow(), eg = me.eg, quit = end.type === "resign";
+  // A won ending finished a piece or more short of what it began with was won, but not cleanly: the net does not
+  // stop a giveaway that leaves the win in place, so it is counted here.
+  me.gave = me.mode === "endgame" && eg.goal === "win" && U.balance(me.ch, me.color) <= me.mat0 - 3;
+  const clean = me.stops === 0 && me.hints === 0 && !me.gave;
   const won = end.type === "goal" || (end.type === "checkmate" && end.winner === me.color), draw = !won && end.type !== "checkmate" && !quit;
   me.status = "over"; me.over = end; me.sel = null; me.stop = null; me.promo = null; me.hint = null; me.won = won; me.draw = draw;
   // Giving up is not finishing: it never ticks the workout block, it earns nothing before the third move,
@@ -1283,7 +1467,9 @@ async function playHint() {
   if (me.status !== "you") return;
   const ev = await me.beforeP;
   if (Play !== me || me.status !== "you" || !ev) return;
-  me.hints++; me.hint = sqIndex(ev.pv[0].slice(0, 2)); me.sel = null; me.msg = "The engine would move the highlighted piece.";
+  // Asking twice about the same move is one hint.
+  if (me.hintAt !== me.moves.length) { me.hints++; me.hintAt = me.moves.length; }
+  me.hint = sqIndex(ev.pv[0].slice(0, 2)); me.sel = null; me.msg = "The engine would move the highlighted piece.";
   renderPlay();
 }
 function playClick(i) {
@@ -1322,7 +1508,7 @@ function playTitle(me) {
 function playBrief(me) {
   if (me.mode === "endgame") {
     const eg = me.eg, goal = eg.goal === "draw" ? "Hold the draw for " + eg.hold + " moves." : eg.until === "mate" ? "Checkmate the king." : "Win it: get the pawn home safely.";
-    return "<p><strong>" + goal + "</strong> You are " + sideName(me.color) + ", the engine defends as well as it can.</p><p class=\"muted\" style=\"font-size:.9rem\">" + esc(eg.tip) + "</p>";
+    return "<p><strong>" + goal + "</strong> You are " + sideName(me.color) + (eg.goal === "draw" ? ", the engine tries as hard as it can to win." : ", the engine defends as well as it can.") + "</p><p class=\"muted\" style=\"font-size:.9rem\">" + esc(eg.tip) + "</p>";
   }
   if (me.mode === "convert") return "<p>You were winning here (" + Math.round(me.spot.win_before) + "% by the engine's count) and then played <span class=\"mono\">" + esc(me.spot.label) + "</span>. Win it this time. The engine defends as well as it can.</p>";
   if (me.mode === "free") return "<p>You are " + sideName(me.color) + " against " + esc(me.lv.name) + ". The safety net is on.</p>";
@@ -1339,7 +1525,7 @@ function stopCard(me) {
   h += "<h3>Stop. " + esc(s.label) + " is a " + (s.j.verdict === "blunder" ? "blunder" : "mistake") + "</h3>";
   if (s.phase === "told") {
     const reply = s.after.pv[0] ? U.sanList(me.ch.fen(), [s.after.pv[0]], 1)[0] : null;
-    const what = eg && me.eg.goal === "draw" ? "This move loses the draw." : s.j.win_after < 25 ? "This move loses." : eg && s.j.win_after <= 62 ? "This move gives up the win: with best play the position is now level." : eg ? "This move makes the win much harder." : "This move gives away about " + Math.round(s.j.loss) + "% of your winning chances.";
+    const what = eg && me.eg.goal === "draw" ? "This move loses the draw." : s.j.win_after < 25 ? "This move loses." : eg && s.j.win_after <= 62 ? "This move gives up the win: with best play the position is now level." : eg ? "This move makes the win much harder." : s.j.loss < 10 && s.j.gave ? "This move gives material away." : "This move gives away about " + Math.round(s.j.loss) + "% of your winning chances.";
     return h + "<p>" + what + (reply ? ' The engine\'s reply is <span class="mono">' + esc(reply) + "</span>." : "") + '</p><div class="btns"><button class="btn primary" id="p-takeback">Take it back</button><button class="btn" id="p-playon">Play on anyway</button></div></div>';
   }
   if (s.phase === "refute") {
@@ -1364,9 +1550,10 @@ function overCard(me) {
   if (me.mode === "endgame" && me.eg.goal === "win" && me.draw) head = "Only a draw (" + e.type + "). This position is a win.";
   const facts = [];
   if (me.stops) facts.push("The safety net stopped you " + me.stops + (me.stops === 1 ? " time" : " times") + (me.found ? ", and you found the reason yourself " + me.found + (me.found === 1 ? " time" : " times") : "") + ".");
-  else if (me.mine >= 5) facts.push("No blunders: the safety net never had to step in.");
+  else if (me.mine >= 5) facts.push("The safety net did not have to step in.");
   if (me.gifts) facts.push("Your opponent gave something away " + me.gifts + (me.gifts === 1 ? " time" : " times") + "; you made use of it " + me.punished + (me.punished === 1 ? " time." : " times."));
   if (me.hints) facts.push("Hints used: " + me.hints + ".");
+  if (me.gave) facts.push("You gave material away on the way, so this one does not count as a clean one.");
   if (me.mode === "endgame") { const r = G.endgames[me.eg.id]; if (r) facts.push(Gym.endgameMastered(G, me.eg.id) ? "Learned: three clean ones in a row." : "Clean ones in a row: " + r.streak + " of 3."); }
   const pl = todayPlan(), next = pl.blocks.find(b => !b.done && !b.manual);
   return '<div class="card ' + (good ? "good" : "warn") + '" id="over-card"><div class="label">Game over · ' + me.mine + (me.mine === 1 ? " move" : " moves") + "</div><h3>" + esc(head) + "</h3>" + (facts.length ? '<ul class="plain">' + facts.map(f => "<li>" + esc(f) + "</li>").join("") + "</ul>" : "") +
@@ -1385,17 +1572,18 @@ function renderPlay() {
   if (canMove && me.sel != null) { const from = sqName(me.sel); targets = new Set(U.legal(ch).map(U.uciOf).filter(u => u.slice(0, 2) === from).map(u => sqIndex(u.slice(2, 4)))); }
   const status = me.status === "boot" ? "Starting the engine..." : me.status === "bot" ? "Your opponent is thinking..." : me.status === "judge" ? "Checking your move..." : me.status === "you" ? (ch.in_check() ? "You are in check. " : "") + "Your move." + (me.msg ? " " + me.msg : "") : me.status === "error" ? me.msg : "";
   let h = '<div class="block"><div class="run-head"><button class="linkish" id="play-back">&larr; All play modes</button><span class="muted">' + esc(playTitle(me)) + "</span></div></div>" +
-    '<div class="split"><div><div class="board' + (canMove ? " play" : "") + '" id="pboard">' + boardHTML(pos, { flip: me.color === "b", last: last, sel: canMove ? me.sel : null, targets: targets, hint: hint }) + "</div></div>" +
+    '<div class="split"><div class="board-wrap"><div class="board' + (canMove ? " play" : "") + '" id="pboard">' + boardHTML(pos, { flip: me.color === "b", last: last, sel: canMove ? me.sel : null, targets: targets, hint: hint }) + "</div>" + (me.promo ? promoPicker("data-promo", "p-promo-x") : "") + "</div>" +
     '<div class="panel">';
   // On a phone the panel sits under the board: what needs an answer comes first, the description of the game last.
   if (status) h += '<p class="feedback' + (me.status === "error" ? " c-bad" : "") + '" role="status" id="p-status">' + esc(status) + "</p>";
-  if (me.promo) h += '<div class="card"><p>Promote to:</p><div class="btns">' + [["q", "Queen"], ["r", "Rook"], ["b", "Bishop"], ["n", "Knight"]].map(x => '<button class="btn" data-promo="' + x[0] + '">' + x[1] + "</button>").join("") + '<button class="btn" id="p-promo-x">Cancel</button></div></div>';
   if (me.status === "stop") h += stopCard(me);
   if (me.status === "over") h += overCard(me);
-  if (me.status === "you" || me.status === "bot" || me.status === "judge") h += '<div class="btns"><button class="btn" id="p-hint"' + (me.status === "you" ? "" : " disabled") + '>Hint</button><button class="btn" id="p-resign">' + (me.mode === "endgame" || me.mode === "convert" ? "Give up" : "Resign") + "</button></div>";
+  if (me.status === "you" || me.status === "bot" || me.status === "judge") h += '<div class="btns"><button class="btn" id="p-hint"' + (me.status === "you" ? "" : " disabled") + '>Hint</button><button class="btn' + (armed(me) ? " warn" : "") + '" id="p-resign" style="margin-left:auto">' + (armed(me) ? "Really stop? Tap again" : me.mode === "endgame" || me.mode === "convert" ? "Give up" : "Resign") + "</button></div>";
   if (me.status !== "stop" && me.status !== "over") h += '<div class="card"><div class="label">' + esc(playTitle(me)) + "</div>" + playBrief(me) + "</div>";
   if (me.moves.length) h += '<p class="line muted" id="p-moves">' + esc(movesText(me)) + "</p>";
   el.innerHTML = h + "</div></div>";
+  const card = me.status === "stop" ? $("#stop-card") : me.status === "over" ? $("#over-card") : null, key = card ? me.status + ":" + me.moves.length + ":" + me.stops : null;
+  if (card && me.shown !== key && !el.hidden) { me.shown = key; revealRange($("#p-status") || card, card.querySelector(".btns") || card); }
 }
 function renderPlayHub(el) {
   if (!Setup.lv) Setup.lv = (G.spar[G.spar.length - 1] || {}).lv || 1;
@@ -1404,7 +1592,7 @@ function renderPlayHub(el) {
   let h = '<div class="block"><h2>Sparring with the safety net</h2><p class="muted">A full game against the engine. When you play a blunder the game stops before your opponent answers: you work out what was wrong, take the move back and carry on. The mistake gets fixed while you still remember why you made it.</p>' +
     '<div class="card"><div class="label">Opponent</div><div class="chips">' + Gym.LEVELS.slice(0, 4).map(l => '<button class="chip" data-lv="' + l.id + '" aria-pressed="' + (l.id === Setup.lv) + '">' + esc(l.name) + "</button>").join("") + '</div><p class="muted">' + esc(lv.blurb) + (up ? " You won your last two games here: try the next level." : "") + "</p>" +
     '<div class="label">You play</div><div class="chips">' + [["w", "White"], ["b", "Black"], ["r", "Either"]].map(x => '<button class="chip" data-color="' + x[0] + '" aria-pressed="' + (x[0] === Setup.color) + '">' + x[1] + "</button>").join("") + '</div><div class="btns"><button class="btn primary" id="spar-go">Start the game</button></div></div>' +
-    (recent.length ? '<p class="muted" style="font-size:.9rem">Last games: ' + recent.map(g => "level " + g.lv + " as " + sideName(g.c) + ", " + g.r + " in " + g.n + " moves" + (g.stops ? " (" + g.stops + (g.stops === 1 ? " stop)" : " stops)") : "")).join(" · ") + ".</p>" : "") + "</div>";
+    (recent.length ? '<p class="muted" style="font-size:.9rem">Last games: ' + recent.map(g => esc("level " + g.lv + " as " + sideName(g.c) + ", " + g.r + " in " + g.n + " moves" + (g.stops ? " (" + g.stops + (g.stops === 1 ? " stop)" : " stops)") : ""))).join(" · ") + ".</p>" : "") + "</div>";
   h += '<div class="block"><h2>Endgame gym</h2><p class="muted">Seven endings every club player needs. Play each one out against the engine\'s best defence. Three clean ones in a row, without a stop or a hint, and it counts as learned.</p><div class="cards">' + Gym.ENDGAMES.map(eg => {
     const r = G.endgames[eg.id], done = Gym.endgameMastered(G, eg.id);
     return '<div class="card' + (done ? " good" : "") + '"><div class="label">' + (done ? "learned" : r ? r.streak + " of 3 clean in a row" : eg.goal === "draw" ? "hold the draw" : "win it") + "</div><h3>" + esc(eg.name) + '</h3><p class="muted">' + esc(eg.tip) + '</p><div class="btns"><button class="btn" data-eg="' + eg.id + '">' + (r ? "Practise again" : "Practise") + "</button></div></div>";
@@ -1433,12 +1621,14 @@ const VIEWS = ["today", "trainer", "play", "games", "progress", "plan", "add"];
 function show(view) {
   if (VIEWS.indexOf(view) < 0) view = "today";
   VIEWS.forEach(v => { $("#view-" + v).hidden = v !== view; $("#tab-" + v).setAttribute("aria-selected", v === view); });
+  const strip = $("#tabs"), tb = $("#tab-" + view).getBoundingClientRect(), box = strip.getBoundingClientRect();
+  if (view !== "add" && strip.scrollWidth > strip.clientWidth) { if (tb.left < box.left) strip.scrollLeft -= box.left - tb.left + 8; else if (tb.right > box.right) strip.scrollLeft += tb.right - box.right + 8; }
   if (view === "today") renderToday();
-  if (view === "trainer") renderTrainer();
-  if (view === "play") renderPlay();
+  if (view === "trainer") { renderTrainer(); if (R && R.arrive) { R.arrive = false; runIntoView(); } }
+  if (view === "play") { renderPlay(); if (Play && Play.arrive) { Play.arrive = false; headIntoView("#view-play"); } }
   if (view === "games") renderGames();
   if (view === "progress") renderProgress();
-  if (view === "add") renderAdd();
+  if (view === "add") { renderAdd(); if (Add.removed) { Add.removed = ""; if (!Add.running) $("#work-banner").hidden = true; } }
 }
 const currentView = () => (location.hash || "#today").slice(1);
 window.addEventListener("hashchange", () => show(currentView()));
@@ -1458,8 +1648,9 @@ $("#view-games").addEventListener("click", e => {
     return playStart({ mode: "free", fen: review.ply ? full.plies[review.ply - 1].fen : full.start_fen, color: full.player === "black" ? "b" : "w", lv: Setup.lv, label: "From your game vs " + full.opponent_name });
   }
   const go = t.closest("[data-go]"); if (go) return reviewGo(go.dataset.go);
-  const pb = t.closest("[data-ply]"); if (pb) return reviewGo(+pb.dataset.ply);
-  const ch = t.closest(".evalchart"); if (ch && review) { const r = ch.getBoundingClientRect(); return reviewGo(Math.round((e.clientX - r.left) / r.width * review.g.plies.length)); }
+  // On a phone the move list and the chart are far below the board: the board comes back into view with the move.
+  const pb = t.closest("[data-ply]"); if (pb) { reviewGo(+pb.dataset.ply); return boardIntoView("#rboard"); }
+  const ch = t.closest(".evalchart"); if (ch && review) { const r = ch.getBoundingClientRect(); reviewGo(Math.round((e.clientX - r.left) / r.width * review.g.plies.length)); return boardIntoView("#rboard"); }
 });
 document.addEventListener("keydown", e => {
   if (e.target.closest("input,textarea,select")) return;
@@ -1470,16 +1661,36 @@ document.addEventListener("keydown", e => {
 });
 /* On a phone the board sits above the answer: bring it back into view when the next position loads. */
 function boardIntoView(id) { const b = $(id); if (b && b.getBoundingClientRect().top < 0) window.scrollBy(0, b.getBoundingClientRect().top - 12); }
+/* On a wide screen the top bar stays in place and covers what scrolls under it. */
+const barCover = () => { const bar = $(".top"); return getComputedStyle(bar).position === "sticky" ? bar.getBoundingClientRect().height : 0; };
+/* A run or a game starts at the top of the page. On a phone what needs an answer is then below the screen (the header alone is
+   a third of a short one). Scroll just far enough to show it, and never past the view's own heading. */
+function headIntoView(view) {
+  window.scrollTo(0, 0);
+  const el = $(view), head = el && el.querySelector(".run-head");
+  if (!head || el.hidden) return;
+  const over = el.getBoundingClientRect().bottom + 12 - window.innerHeight, room = head.getBoundingClientRect().top - barCover() - 8;
+  if (over > 0 && room > 0) window.scrollTo(0, Math.min(room, over));
+}
+function runIntoView() { if (R && R.cur) headIntoView("#view-trainer"); else window.scrollTo(0, 0); }
+/* A verdict, a stop or the end of a game appears under the board, which on a short screen is below its edge: the player would see
+   their move and nothing else. Scroll just far enough to show the part from `top` down to `bottom`, and never past `top`. */
+function revealRange(top, bottom) {
+  if (!top) return;
+  const t = top.getBoundingClientRect(), b = (bottom || top).getBoundingClientRect();
+  const over = b.bottom + 12 - window.innerHeight, room = t.top - barCover() - 8;
+  if (over > 0 && room > 0) window.scrollBy(0, Math.min(over, room));
+}
 $("#view-trainer").addEventListener("click", e => {
   const t = e.target;
   // Started from its card, the deck shows everything that is due: a theme picked in an earlier run does not carry over.
-  const run = t.closest("[data-run]"); if (run) { T.theme = "all"; startRun(run.dataset.run, { pack: run.dataset.pack || null, all: !!run.dataset.all }); renderTrainer(); return window.scrollTo(0, 0); }
+  const run = t.closest("[data-run]"); if (run) { T.theme = "all"; startRun(run.dataset.run, { pack: run.dataset.pack || null, all: !!run.dataset.all, count: run.dataset.run === "deck" ? DECK_RUN : null }); renderTrainer(); return runIntoView(); }
   if (!R) return;
   if (t.closest("#run-back")) { R = null; return renderTrainer(); }
-  if (t.closest("#run-again")) { startRun(R.key, R.o); return renderTrainer(); }
+  if (t.closest("#run-again")) { startRun(R.key, R.o); renderTrainer(); return runIntoView(); }
   // Not "data-theme": the Claude viewer sets that attribute on the page root for dark mode.
   const th = t.closest(".chip[data-filter]"); if (th) { T.theme = th.dataset.filter; startRun("deck", { count: R.o.count }); return renderTrainer(); }
-  if (t.closest("#redo")) { startRun("deck", { all: true }); return renderTrainer(); }
+  if (t.closest("#redo")) { startRun("deck", { all: true, count: DECK_RUN }); return renderTrainer(); }
   if (t.closest("#pack-retry")) return;
   const c = R.cur;
   if (!c) return;
@@ -1489,7 +1700,7 @@ $("#view-trainer").addEventListener("click", e => {
   if (t.closest("#giveup")) return showAnswer();
   const st = t.closest("[data-step]"); if (st) return stepLine(+st.dataset.step);
   if (c.solved) return;
-  if (t.closest("#t-promo-x")) { c.promo = null; return renderTrainer(); }
+  if (t.closest("#t-promo-x") || beside(t)) { c.promo = null; c.msg = ""; return renderTrainer(); }
   const tp = t.closest("[data-tpromo]"); if (tp && c.promo) return tryMove(sqIndex(c.promo.slice(0, 2)), sqIndex(c.promo.slice(2, 4)), tp.dataset.tpromo);
   const sf = t.closest("[data-safe]"); if (sf) return answerSafe(sf.dataset.safe);
   const cn = t.closest("[data-count]"); if (cn) return answerVision(+cn.dataset.count);
@@ -1503,7 +1714,7 @@ $("#view-trainer").addEventListener("click", e => {
     return renderTrainer();
   }
   const mine = piece && (piece === piece.toUpperCase()) === (c.p.move_side === "w");
-  c.promo = null; // a click on the board withdraws an open promotion choice
+  if (c.promo) { c.promo = null; c.msg = ""; } // a click on the board withdraws an open promotion choice
   if (c.sel != null && c.sel !== i && !mine) return tryMove(c.sel, i);
   c.sel = mine && c.sel !== i ? i : null;
   renderTrainer();
@@ -1519,13 +1730,22 @@ $("#view-play").addEventListener("click", e => {
   if (!me) return;
   if (t.closest("#play-back")) { playLeave(); renderPlay(); return window.scrollTo(0, 0); }
   if (t.closest("#p-again")) return playAgain();
-  if (t.closest("#p-resign")) return playOver(me, { type: "resign" });
+  if (t.closest("#p-resign")) {
+    // One tap is easy to make by accident on a phone, and a game that is stopped cannot be taken up again.
+    // So is a double tap: the second tap has to come as an answer to the question, not with the first.
+    if (me.arm && Date.now() - me.arm < ARM_GAP) return;
+    if (armed(me)) return playOver(me, { type: "resign" });
+    me.arm = Date.now();
+    setTimeout(() => { if (Play === me && me.status !== "over" && !armed(me) && currentView() === "play") renderPlay(); }, ARM_MS + 50);
+    return renderPlay();
+  }
+  me.arm = 0;
   if (t.closest("#p-hint")) return playHint();
   if (t.closest("#p-takeback")) return playTakeBack();
   if (t.closest("#p-playon")) return playOn();
   if (t.closest("#p-show")) return stopShow();
   if (t.closest("#p-best")) return stopPlayBest();
-  if (t.closest("#p-promo-x")) { me.promo = null; return renderPlay(); }
+  if (t.closest("#p-promo-x") || beside(t)) { me.promo = null; return renderPlay(); }
   const pr = t.closest("[data-promo]"); if (pr && me.promo && me.status === "you") return userMove(me.promo + pr.dataset.promo);
   const sq = t.closest("#pboard .sq"); if (sq) return playClick(+sq.dataset.i);
 });
@@ -1533,30 +1753,306 @@ document.addEventListener("click", e => {
   const t = e.target;
   const b = t.closest("[data-block]"); if (b) return startBlock(b.dataset.block);
   if (t.closest("#pack-retry")) return loadPack().then(() => { if (R && !R.total) startRun(R.key, R.o); show(currentView()); });
-  const rg = t.closest("[data-run-go]"); if (rg) { startRun(rg.dataset.runGo, {}); return go("trainer"); }
+  const rg = t.closest("[data-run-go]"); if (rg) { startRun(rg.dataset.runGo, {}); if (R) R.arrive = true; return go("trainer"); }
   const og = t.closest("[data-open-game]");
   if (og) { const i = D.games.findIndex(g => g.id === og.dataset.openGame); if (i >= 0) { review = null; location.hash = "games"; openGame(i); } return; }
   const g = t.closest("[data-goto]"); if (g) go(g.dataset.goto);
 });
 
-/* ---------- storage: the browser always, plus the Claude artifact database when present ---------- */
+/* ---------- storage: this browser always, plus the Claude artifact database when present ---------- */
+/* Games are large (about 35,000 characters each). localStorage, which held them at first, is full after about
+ * 150 of them; IndexedDB keeps one record per game and has room for years. Where IndexedDB is missing,
+ * localStorage still serves. Settings and training state are small and stay in localStorage. */
+const Idb = {
+  db: null,
+  open() {
+    return new Promise(res => {
+      let done = false;
+      const end = ok => { if (!done) { done = true; res(ok); } };
+      try {
+        const rq = indexedDB.open("chess-coach", 1);
+        rq.onupgradeneeded = () => { ["games", "drills"].forEach(n => { if (!rq.result.objectStoreNames.contains(n)) rq.result.createObjectStore(n, { keyPath: "id" }); }); };
+        rq.onsuccess = () => { Idb.db = rq.result; Idb.db.onversionchange = () => { try { Idb.db.close(); } catch (e) { /* closing anyway */ } Idb.db = null; }; end(true); };
+        rq.onerror = rq.onblocked = () => end(false);
+        setTimeout(() => end(false), 5000);
+      } catch (e) { end(false); }
+    });
+  },
+  run(store, mode, fn) {
+    return new Promise(res => {
+      if (!Idb.db) return res(null);
+      try {
+        const tx = Idb.db.transaction(store, mode), rq = fn(tx.objectStore(store));
+        tx.oncomplete = () => res(rq ? rq.result : true);
+        tx.onerror = tx.onabort = () => res(null);
+      } catch (e) { res(null); }
+    });
+  },
+  all(store) { return Idb.run(store || "games", "readonly", st => st.getAll()); },
+  keys(store) { return Idb.run(store || "games", "readonly", st => st.getAllKeys()); },
+  put(g, store) { return Idb.run(store || "games", "readwrite", st => { st.put(plain(g)); }).then(r => r === true); },
+  del(id, store) { return Idb.run(store || "games", "readwrite", st => { st["delete"](id); }).then(r => r === true); }
+};
+/* What the account is known to hold. `sent`: games whose current copy has reached the account. `gone`: games
+ * deleted here whose deletion has not. `cfg`: settings changed here that have not. Without this record a game
+ * that never reached the account looked the same as one deleted on another device, and was removed here too.
+ * `base`: the settings this device and the account last agreed on, which is what "changed here" is measured against. */
+const Sync = {
+  state: { sent: {}, gone: {}, cfg: false, base: null }, first: true,
+  read(st) { return { sent: isObj(st) && isObj(st.sent) ? st.sent : {}, gone: isObj(st) && isObj(st.gone) ? st.gone : {}, cfg: isObj(st) && !!st.cfg, base: isObj(st) && isObj(st.base) ? st.base : null }; },
+  load() {
+    const st = lsGet(LS.sync, null);
+    // Before this record existed, a game found on both sides was taken from the account: do the same once more.
+    this.first = !isObj(st);
+    this.state = this.read(st);
+  },
+  /* Another tab writes this record too. What it noted is taken over before this tab changes anything: a record
+   * written back from memory would forget a deletion, or a change of settings, that the other tab is still
+   * waiting to pass on. (Not while this browser refuses to store the record: then memory is all there is.) */
+  fresh() {
+    if (this.kept === false) return;
+    const st = lsGet(LS.sync, null);
+    if (!isObj(st)) return;
+    const theirs = this.read(st);
+    // The same two objects are filled again: sync() holds on to them while it works.
+    ["sent", "gone"].forEach(k => { const mine = this.state[k]; Object.keys(mine).forEach(x => { delete mine[x]; }); Object.assign(mine, theirs[k]); });
+    if (theirs.cfg && !this.state.cfg) { this.state.cfg = true; if (!isObj(this.state.base) && theirs.base) this.state.base = theirs.base; }
+  },
+  save() { this.kept = lsSet(LS.sync, this.state); },
+  sent(id) { this.fresh(); this.state.sent[id] = 1; delete this.state.gone[id]; this.save(); },
+  unsent(id) { this.fresh(); if (this.state.sent[id]) { delete this.state.sent[id]; this.save(); } },
+  gone(id) { this.fresh(); delete this.state.sent[id]; this.state.gone[id] = 1; this.save(); },
+  forget(id) { this.fresh(); delete this.state.sent[id]; delete this.state.gone[id]; this.save(); },
+  /* The settings to measure "changed here" against when a change made on this device never reached the account:
+   * the copy last agreed on, and on a device that never agreed on one, the settings the app starts with. */
+  agreed() { return isObj(this.state.base) ? plain(this.state.base) : Gym.cleanSettings(null, B.cfg); }
+};
 const Store = {
-  db: null, chain: Promise.resolve(), srsTimer: null, gymTimer: null,
-  write(fn) { this.chain = this.chain.then(fn, fn).catch(() => {}); return this.chain; },
+  db: null, chain: Promise.resolve(), srsTimer: null, gymTimer: null, rev: {}, flight: {}, drills: {}, drillTimer: null,
+  local: true, loose: {}, retryTimer: null,
+  // Settings ("cfg") and training state ("gym", "srs") as for games: what this browser did not keep (localMiss)
+  // and the account has not taken yet (stateLoose).
+  localMiss: {}, stateLoose: {}, stateTimer: null, cfgPush: null, notHeld: {},
+  // Games this tab has handed to the account and not had confirmed. Only these are sent again: a game that merely
+  // has no "sent" mark may be one another tab deleted while this tab was open, and must not go back up.
+  pending: {},
+  /* One request to the account at a time. One that never answers is given up on after 20 seconds, so that the
+   * requests behind it still go out. The promise returned rejects when the request failed. */
+  write(fn) {
+    const p = this.chain.then(() => withTimeout(Promise.resolve().then(fn), 20000));
+    this.chain = p["catch"](() => {});
+    return p;
+  },
+  /* This browser's copy of a game: IndexedDB, else localStorage. Resolves false when neither took it. */
+  async keep(g) {
+    if (await Idb.put(g)) {
+      // A fallback copy left from a write IndexedDB once refused is older than this one: it must not come back at the next visit.
+      const all = lsGet(LS.games, null);
+      if (isObj(all) && all[g.id]) { delete all[g.id]; if (Object.keys(all).length) lsSet(LS.games, all); else { try { localStorage.removeItem(LS.games); } catch (e) { /* it stays */ } } }
+      delete this.notHeld[g.id];
+      return true;
+    }
+    const all = lsGet(LS.games, null), box = isObj(all) ? all : {};
+    box[g.id] = g;
+    const ok = lsSet(LS.games, box);
+    if (ok) delete this.notHeld[g.id]; else this.notHeld[g.id] = 1;
+    return ok;
+  },
+  /* The ids of the games this browser holds, or null where it cannot say. */
+  async heldIds() {
+    if (!Idb.db) return null;
+    const keys = await Idb.keys();
+    if (!Array.isArray(keys)) return null;
+    const out = new Set(keys), box = lsGet(LS.games, null);
+    if (isObj(box)) Object.keys(box).forEach(k => out.add(k));
+    return out;
+  },
+  /* Settings or training state this browser did not keep, with the account connected: like a game, it is offered to
+   * the account again every quarter of a minute until taken, and the banner says so meanwhile. */
+  localKept(k, ok) {
+    this.localMiss[k] = !ok;
+    if (ok && this.stateLoose[k]) { delete this.stateLoose[k]; storeBanner(); }
+  },
+  stateSent(k, ok) {
+    if (ok) { if (this.stateLoose[k]) { delete this.stateLoose[k]; storeBanner(); } return; }
+    if (!this.localMiss[k]) return;
+    this.stateLoose[k] = 1; storeBanner();
+    if (this.stateTimer) return;
+    this.stateTimer = setInterval(() => {
+      if (!Object.keys(this.stateLoose).length || !this.db) { clearInterval(this.stateTimer); this.stateTimer = null; return storeBanner(); }
+      if (this.stateLoose.cfg) this.pushCfg()["catch"](() => {});
+      if (this.stateLoose.gym) this.saveGym();
+      if (this.stateLoose.srs) this.saveSrs();
+    }, 15000);
+  },
+  /* This tab's settings to the account. `tok.lost` marks a write given up on (pushSettings deals with it landing late). */
+  pushCfg() {
+    const tok = {};
+    return this.write(() => this.pushSettings(null, tok)).then(ch => { this.stateSent("cfg", true); if (ch) App.rebuild(); return ch; }, e => {
+      tok.lost = true;
+      this.stateSent("cfg", false);
+      throw e;
+    });
+  },
+  /* A game this browser did not keep, with the account connected: the account's answer is all there is, so it is
+   * asked again every quarter of a minute until it has taken the game, and the banner says so meanwhile. */
+  unkept(id) {
+    this.loose[id] = 1;
+    if (!this.flight[id]) storeBanner();
+    if (this.retryTimer) return;
+    this.retryTimer = setInterval(() => {
+      const left = Object.keys(this.loose).filter(k => App.games[k] && this.pending[k]);
+      if (!left.length) { clearInterval(this.retryTimer); this.retryTimer = null; this.loose = {}; return storeBanner(); }
+      this.resend();
+    }, 15000);
+  },
+  /* Resolves true when this browser no longer holds the game. */
+  async drop(id) {
+    delete this.drills[id]; Idb.del(id, "drills");
+    const ok = !Idb.db || await Idb.del(id);
+    const all = lsGet(LS.games, null);
+    let lsOk = true;
+    if (isObj(all) && all[id]) { delete all[id]; lsOk = lsSet(LS.games, all); }
+    return ok && lsOk;
+  },
+  /* Every game this browser holds. What an earlier version of the app left in localStorage is moved to IndexedDB. */
+  async load() {
+    await Idb.open();
+    const old = lsGet(LS.games, null), rows = (await Idb.all()) || [], out = {};
+    rows.forEach(g => { if (g && g.id) out[g.id] = g; });
+    if (isObj(old)) {
+      const ids = Object.keys(old).filter(id => isObj(old[id]) && old[id].id === id);
+      // The copy in localStorage is the fallback of a write IndexedDB once refused. A newer analysis that has
+      // reached IndexedDB since is not replaced by it.
+      // The same analysis in both: IndexedDB's record stays, it was written later (a coach review, say).
+      const newer = (a, b) => !b || !Core.usableGame(b) || (Core.usableGame(a) && String(a.analysed_at || "") > String(b.analysed_at || ""));
+      ids.forEach(id => {
+        const a = old[id], b = out[id], win = newer(a, b) ? a : b, lose = win === a ? b : a;
+        // A review is never replaced by nothing, whichever copy has it.
+        if (isObj(lose) && lose.coach_notes && !win.coach_notes) win.coach_notes = lose.coach_notes;
+        out[id] = win;
+      });
+      if (Idb.db && (await Promise.all(ids.map(id => Idb.put(out[id])))).every(Boolean)) { try { localStorage.removeItem(LS.games); } catch (e) { /* it stays where it is */ } }
+    }
+    ((await Idb.all("drills")) || []).forEach(r => { if (isObj(r) && typeof r.id === "string") this.drills[r.id] = r; });
+    return out;
+  },
+  /* The drills made from a game are kept in this browser next to it: making them takes a search of the board
+   * for every one, and with a few hundred games that would be seconds of blank page at every visit. The stamp
+   * says which record and which version of the app they were made from; anything else is made again. */
+  stamp(g) { return B.build ? [B.build, g.analysed_at || "", g.v || 1].join("|") : ""; },
+  primeDrills(g) {
+    const r = this.drills[g.id], ok = l => Array.isArray(l) && l.every(p => isObj(p) && typeof p.id === "string" && typeof p.fen === "string" && Array.isArray(p.solutions) && Array.isArray(p.legal));
+    if (!r || !r.stamp || r.stamp !== this.stamp(g) || !ok(r.puzzles) || !ok(r.punish)) return;
+    Core.primePuzzles(g, S, r.puzzles); Gym.primePunish(g, r.punish);
+  },
+  keepDrills() {
+    clearTimeout(this.drillTimer);
+    this.drillTimer = setTimeout(() => {
+      if (!Idb.db) return;
+      Object.keys(App.games).forEach(id => {
+        const g = App.games[id], stamp = this.stamp(g);
+        if (g.source !== "app" || !stamp || (this.drills[id] || {}).stamp === stamp) return;
+        const puzzles = Core.puzzlesOf(g, S), punish = Gym.punishOf(g);
+        if (!puzzles || !punish) return;
+        this.drills[id] = { id: id, stamp: stamp, puzzles: puzzles, punish: punish };
+        Idb.put(this.drills[id], "drills");
+      });
+    }, 400);
+  },
+  /* A game on its way to the account. It counts as sent only when the account has answered for this very copy. */
+  sendGame(g) {
+    const id = g.id, rev = this.rev[id] = (this.rev[id] || 0) + 1;
+    let carried = false;
+    this.pending[id] = 1; this.flight[id] = rev;
+    this.write(async () => {
+      // The account may hold a coach review this copy has never seen: written on another device, or by the coach,
+      // while the game was analysed (again) here. It is carried over. An upload never replaces a review with nothing.
+      const cur = await this.db.doc("games/" + id).get(), theirs = cur.exists ? cur.data() : null;
+      if (isObj(theirs) && typeof theirs.coach_notes === "string" && theirs.coach_notes && !g.coach_notes) { g.coach_notes = theirs.coach_notes; carried = true; }
+      return this.db.doc("games/" + id).set(plain(g));
+    }).then(() => {
+      if (this.rev[id] === rev) { Sync.sent(id); delete this.pending[id]; }
+      if (carried && App.games[id] === g) { this.keep(g); App.rebuild(); }
+    }, () => {}).then(() => {
+      if (this.flight[id] === rev) delete this.flight[id];
+      if (this.loose[id]) storeBanner();
+    });
+  },
+  /* Resolves false when the game was kept nowhere: not in this browser and not in the account. */
   saveGame(g) {
-    const all = lsGet(LS.games, {}); all[g.id] = g;
-    const ok = lsSet(LS.games, all);
-    if (this.db) this.write(() => this.db.doc("games/" + g.id).set(plain(g)));
-    return ok || !!this.db;
+    if (inClaude()) Sync.unsent(g.id);
+    if (this.db) this.sendGame(g);
+    return this.keep(g).then(ok => {
+      if (ok) saveWorked(); else if (this.db) this.unkept(g.id); else saveFailed();
+      if (!ok) this.notHeld[g.id] = 1;
+      return ok || !!this.db;
+    });
   },
   deleteGame(id) {
-    const all = lsGet(LS.games, {}); delete all[id]; lsSet(LS.games, all);
-    if (this.db) this.write(() => this.db.doc("games/" + id).delete());
+    if (inClaude()) Sync.gone(id);
+    delete this.pending[id]; delete this.loose[id];
+    this.rev[id] = (this.rev[id] || 0) + 1;
+    const here = this.drop(id);
+    // The record of the deletion goes only once the account and this browser both no longer hold the game.
+    if (this.db) this.write(() => this.db.doc("games/" + id)["delete"]()).then(() => here).then(ok => { if (ok) Sync.forget(id); }, () => {});
   },
-  saveSettings(c) { lsSet(LS.settings, c); if (this.db) this.write(() => this.db.doc("state/settings").set(plain(c))); },
+  /* Games and deletions the account has not confirmed (a request failed or never answered) go out again. */
+  resend() {
+    if (!this.db) return;
+    Object.keys(this.pending).forEach(id => { const g = App.games[id]; if (g && g.source === "app" && !this.flight[id]) this.sendGame(g); });
+    Object.keys(Sync.state.gone).forEach(id => { this.write(() => this.db.doc("games/" + id)["delete"]()).then(() => this.drop(id)).then(ok => { if (ok) Sync.forget(id); }, () => {}); });
+  },
+  /* Settings live in three places: this tab, this browser's storage and the account. App.cfgBase is the copy
+   * they last agreed on, so a save carries over only what was changed here and leaves a newer value from
+   * another tab or device alone. Returns false when the settings were kept nowhere. */
+  saveSettings() {
+    const stored = lsGet(LS.settings, null);
+    if (isObj(stored)) adoptSettings(Gym.cleanSettings(Gym.mergeSettings(App.cfgBase, App.cfg, stored), B.cfg));
+    const ok = lsSet(LS.settings, App.cfg);
+    if (!ok) saveFailed(); else saveWorked();
+    this.localKept("cfg", ok);
+    if (inClaude()) {
+      // Another tab may have noted something in the record since this one read it: that is kept.
+      Sync.fresh();
+      // The first change the account has not heard of: what the two agreed on until now is written down, so that
+      // after a reload only this change counts as made here, not every field this device happens to hold.
+      if (!Sync.state.cfg && !isObj(Sync.state.base)) Sync.state.base = plain(App.cfgBase);
+      Sync.state.cfg = true; Sync.save();
+    }
+    // What the account held may differ from what this tab showed (another device changed it): show the outcome.
+    this.cfgPush = null;
+    if (this.db) { this.cfgPush = this.pushCfg(); this.cfgPush["catch"](() => {}); }
+    else App.cfgBase = plain(App.cfg);
+    // Whether this browser kept them; where it did not, cfgPush says whether the account did.
+    return ok;
+  },
+  /* The account's settings and this tab's, brought to the same state. Resolves true when this tab's copy changed. */
+  async pushSettings(snap, tok) {
+    const cur = snap || await this.db.doc("state/settings").get(), theirs = cur.exists ? cur.data() : null, before = JSON.stringify(App.cfg);
+    const merged = Gym.cleanSettings(Gym.mergeSettings(App.cfgBase, App.cfg, theirs), B.cfg);
+    if (!isObj(theirs) || stable(plain(merged)) !== stable(theirs)) await this.db.doc("state/settings").set(plain(merged));
+    Sync.fresh();
+    App.cfgBase = plain(merged); Sync.state.base = plain(merged);
+    if (tok && tok.lost) {
+      // This write was given up on and has landed after all, perhaps over a newer one: the account holds `merged` now.
+      // Measured against that, what this tab holds counts as changed here, and is sent again (also after a reload).
+      const again = stable(merged) !== stable(App.cfg);
+      Sync.state.cfg = Sync.state.cfg || again; Sync.save();
+      if (again) this.pushCfg()["catch"](() => {});
+      return false;
+    }
+    // Changed here while the account was answering: the save that change queued carries it over.
+    if (JSON.stringify(App.cfg) !== before) { Sync.save(); return false; }
+    const changed = stable(merged) !== stable(App.cfg);
+    adoptSettings(merged); lsSet(LS.settings, App.cfg);
+    Sync.state.cfg = false; Sync.save();
+    return changed;
+  },
   // Both training documents are shared by every device on the account, and a tab can stay open for days:
   // each write first folds in what the account holds now, so a stale tab cannot wipe newer progress.
-  saveSrs() {
+  saveSrs(kept) {
+    if (kept !== undefined) this.localKept("srs", kept);
     if (!this.db) return;
     clearTimeout(this.srsTimer);
     this.srsTimer = setTimeout(() => this.write(async () => {
@@ -1565,15 +2061,16 @@ const Store = {
         if (cur.exists && mergeSrs((cur.data() || {}).items)) { lsSet(SRS_KEY, srs); updateDueCount(); }
       } catch (e) { /* unreachable just now: write what this tab has */ }
       return this.db.doc("state/srs").set({ items: plain(srs) });
-    }), 1500);
+    }).then(() => this.stateSent("srs", true), () => this.stateSent("srs", false)), 1500);
   },
-  saveGym() {
+  saveGym(kept) {
+    if (kept !== undefined) this.localKept("gym", kept);
     if (!this.db) return;
     clearTimeout(this.gymTimer);
     this.gymTimer = setTimeout(() => this.write(async () => {
       await this.pullGym();
       return this.db.doc("state/gym").set(plain(G));
-    }), 2000);
+    }).then(() => this.stateSent("gym", true), () => this.stateSent("gym", false)), 2000);
   },
   /* The account's copy of the training state, folded into this tab's. */
   async pullGym() {
@@ -1587,12 +2084,29 @@ const Store = {
     } catch (e) { /* unreachable just now: this tab's copy stands */ }
   }
 };
-/* Another tab or device may have trained in the meantime, or the day may have changed: catch up when this tab is looked at again. */
+/* App.cfg is held by reference in several places: new values are written into the same object. */
+function adoptSettings(m) { const c = App.cfg; Object.keys(c).forEach(k => { delete c[k]; }); Object.assign(c, m); }
+/* Another tab or device may have trained or changed something in the meantime, or the day may have changed: catch up when this tab is looked at again. */
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState !== "visible" || !App.cfg) return;
+  if (document.visibilityState !== "visible" || !App.cfg || !D) return;
   const raw = lsRaw(LS.gym);
   if (raw && raw !== gymSeen) { adoptGym(safely(() => JSON.parse(raw), null)); gymSeen = raw; }
-  Store.pullGym();
+  mergeSrs(lsGet(SRS_KEY, null));
+  const stored = lsGet(LS.settings, null);
+  let changed = false;
+  if (isObj(stored)) {
+    const m = Gym.cleanSettings(Gym.mergeSettings(App.cfgBase, App.cfg, stored), B.cfg);
+    if (stable(m) !== stable(App.cfg)) { adoptSettings(m); changed = true; }
+    if (!Store.db) App.cfgBase = plain(App.cfg);
+  }
+  if (Store.db) {
+    Store.pullGym(); Store.resend();
+    Store.write(() => Store.pushSettings()).then(ch => { if (ch || changed) App.rebuild(); }, () => { if (changed) App.rebuild(); });
+  } else {
+    if (changed) App.rebuild();
+    // The account did not answer when the page opened: ask again.
+    if (inClaude()) App.connect();
+  }
   updateDueCount(); renderBadge();
   if (currentView() === "today") renderToday();
 });
@@ -1603,64 +2117,130 @@ function currentPhase(cfg) {
 }
 
 const App = {
-  games: {}, cfg: null, engine: null,
-  init() {
-    this.cfg = Object.assign({}, B.cfg, lsGet(LS.settings, {}));
-    const local = lsGet(LS.games, {});
+  games: {}, cfg: null, cfgBase: {}, engine: null, redo: [], connecting: false,
+  async init() {
+    Sync.load();
+    this.cfg = Gym.cleanSettings(lsGet(LS.settings, null), B.cfg);
+    this.cfgBase = Sync.state.cfg ? Sync.agreed() : plain(this.cfg);
+    const local = await Store.load(), ids = Object.keys(local);
     // Bundled example games step aside as soon as there is a real one.
-    if (!(B.sample && Object.keys(local).length)) (B.games_full || []).forEach(g => { this.games[g.id] = g; });
-    Object.keys(local).forEach(id => { this.games[id] = local[id]; });
+    if (!(B.sample && ids.length)) (B.games_full || []).forEach(g => { this.games[g.id] = g; });
+    // A record that is cut off or damaged is not shown; if its moves are still there, it is analysed again.
+    ids.forEach(id => { const g = local[id]; if (Core.usableGame(g)) { this.games[id] = g; Store.primeDrills(g); } else if (isObj(g) && typeof g.pgn === "string") this.redo.push(g); });
     this.rebuild();
     loadPack().then(() => { if (!R && !Play) show(currentView()); });
     this.connect().then(() => { this.upgrade(); if (!inClaude() && (this.cfg["import"] || {}).auto) importGames(true); });
   },
   /* Games analysed by an older version of the app get the new drills: re-run them quietly. */
   upgrade() {
+    const refused = [];
+    const queue = (g, id, side, stored) => {
+      if (Add.items.some(it => it.id === id)) return;
+      let rep = null;
+      try { rep = Core.readGamesReport(g.pgn); } catch (e) { rep = null; }
+      const pg = rep && rep.games[0];
+      if (pg) Add.items.push({ pg: pg, id: id, side: side || Core.resolveSide(pg, this.cfg.usernames), upgrade: true, stored: !!stored, notes: g.coach_notes || "" });
+      // An earlier version reviewed games this one refuses: a chess variant, or a game cut short at a move it
+      // could not read. Such a review is about a game that was never played, so it goes, and the player is told.
+      else if (stored && rep && (rep.variants || rep.broken.length)) refused.push(g);
+    };
     Object.keys(this.games).forEach(id => {
       const g = this.games[id];
-      if (g.source !== "app" || !g.pgn || (g.v || 1) >= Core.ANALYSIS_VERSION || Add.items.some(it => it.id === id)) return;
-      let pg = null;
-      try { pg = Core.readGames(g.pgn)[0]; } catch (e) { pg = null; }
-      if (pg) Add.items.push({ pg: pg, id: id, side: g.player === "white" ? "w" : "b", upgrade: true, notes: g.coach_notes || "" });
+      if (g.source === "app" && g.pgn && (g.v || 1) < Core.ANALYSIS_VERSION) queue(g, id, g.player === "white" ? "w" : "b", true);
     });
+    if (refused.length) {
+      refused.forEach(g => { delete this.games[g.id]; Store.deleteGame(g.id); });
+      const one = refused.length === 1, g0 = refused[0];
+      // Said on every tab until the Add tab, where it stays written, has been opened.
+      Add.removed = (one ? "One stored game was" : refused.length + " stored games were") + " removed: " + (one ? "it is" : "they are") + " not standard chess, or a move in " + (one ? "it" : "them") + " cannot be read, so the review shown for " + (one ? "it" : "them") +
+        " was not about the game that was played (" + (g0.player_name || "?") + " vs " + (g0.opponent_name || "?") + (one ? "" : " and others") + ").";
+      Add.note = [Add.note, Add.removed].filter(Boolean).join(" ");
+      workIdle();
+      this.rebuild();
+    }
+    this.redo.splice(0).forEach(g => { if (!this.games[g.id]) queue(g, g.id, g.player === "white" ? "w" : g.player === "black" ? "b" : null); });
     if (Add.items.length) { Add.total = Add.done + Add.items.length; runQueue(); }
   },
   async connect() {
-    if (!(window.claude && window.claude.use)) return;
-    let db = null;
-    try { db = await window.claude.use("db"); } catch (e) { db = null; }
-    try { Coach.sample = await window.claude.use("sample"); } catch (e) { Coach.sample = null; }
-    if (db) {
-      try {
-        const [gs, st, sr, gy] = await Promise.all([db.collection("games").limit(1000).get(), db.doc("state/settings").get(), db.doc("state/srs").get(), db.doc("state/gym").get()]);
-        const remote = {};
-        gs.docs.forEach(d => { const g = d.data(); if (g && g.id) remote[g.id] = g; });
-        const firstSync = !lsGet(LS.synced, false), fresh = Date.now() - 5 * 60e3;
-        Object.keys(this.games).forEach(id => {
-          const g = this.games[id];
-          if (g.source !== "app" || remote[id]) return;
-          // Not in the account yet: upload it on first sync or if it was only just analysed; otherwise it was deleted elsewhere.
-          if (firstSync || new Date(g.analysed_at).getTime() > fresh) { remote[id] = g; db.doc("games/" + id).set(plain(g)).catch(() => {}); }
-          else delete this.games[id];
-        });
-        Object.assign(this.games, remote);
-        const mine = {};
-        Object.keys(this.games).forEach(id => { if (this.games[id].source === "app") mine[id] = this.games[id]; });
-        lsSet(LS.games, mine); lsSet(LS.synced, true);
-        if (st.exists) { this.cfg = Object.assign({}, B.cfg, st.data()); lsSet(LS.settings, this.cfg); }
-        else if (localStorage.getItem(LS.settings)) db.doc("state/settings").set(plain(this.cfg)).catch(() => {});
-        if (sr.exists) {
-          mergeSrs((sr.data() || {}).items);
-          lsSet(SRS_KEY, srs);
-        }
-        // Training progress: the two copies are merged, so neither device loses what the other recorded.
-        const hadGym = !!G.updated;
-        if (gy.exists) { adoptGym(gy.data()); lsSet(LS.gym, G); gymSeen = lsRaw(LS.gym); }
-        if (hadGym) db.doc("state/gym").set(plain(G))["catch"](() => {});
-        Store.db = db;
-      } catch (e) { /* the account store is unreachable: carry on with this browser's copy */ }
-    }
-    this.rebuild();
+    if (!inClaude() || this.connecting || Store.db) return;
+    this.connecting = true;
+    const first = !Coach.asked;
+    let synced = false;
+    try {
+      let db = null;
+      try { db = await window.claude.use("db"); } catch (e) { db = null; }
+      if (first) { Coach.asked = true; try { Coach.sample = await window.claude.use("sample"); } catch (e) { Coach.sample = null; } }
+      if (db) { await this.sync(db); synced = true; }
+    } catch (e) { /* the account store is unreachable just now: carry on with this browser's copy; the next look at this tab asks again */ }
+    this.connecting = false;
+    if (synced || first) this.rebuild();
+    // The first connection is followed by upgrade() from init; a later one brings its own repairs with it.
+    if (synced && !first && this.redo.length) this.upgrade();
+  },
+  /* Bring this device and the account to the same state. Nothing is dropped on one side because the other side
+   * did not have it: only a game the account once held and no longer holds is taken to be deleted (on another
+   * device), and deleted here too. */
+  async sync(db) {
+    const [gs, st, sr, gy] = await withTimeout(Promise.all([db.collection("games").limit(1000).get(), db.doc("state/settings").get(), db.doc("state/srs").get(), db.doc("state/gym").get()]), 20000);
+    Store.db = db;
+    storeBanner();
+    Sync.fresh();
+    const remote = {}, broken = {}, sent = Sync.state.sent, complete = gs.docs.length < 1000, keep = [], drop = [];
+    // A document that is there but cannot be read as a game is not a deleted game: this device's copy of it stands.
+    gs.docs.forEach(d => { const g = d.data(); if (Core.usableGame(g)) remote[g.id] = g; else { const id = isObj(g) && typeof g.id === "string" ? g.id : d.id; if (id) broken[id] = g; } });
+    // Deleted here while the account could not be told: tell it now, and do not take the game back. The deletion is
+    // finished in this browser first (the page may have closed before it was), and forgotten only once both are done.
+    Object.keys(Sync.state.gone).forEach(id => {
+      delete this.games[id];
+      const here = Store.drop(id);
+      if (!remote[id]) return here.then(ok => { if (ok) Sync.forget(id); });
+      delete remote[id];
+      Store.write(() => db.doc("games/" + id)["delete"]()).then(() => here).then(ok => { if (ok) Sync.forget(id); }, () => {});
+    });
+    // The games this browser holds now: one this tab still shows but no longer finds there, and never saw reach the
+    // account, was deleted in another tab, unless this tab is still trying to save it.
+    const held = await Store.heldIds();
+    Object.keys(this.games).forEach(id => {
+      const g = this.games[id], r = remote[id];
+      if (g.source !== "app") return;
+      if (r && (sent[id] || Sync.first)) return;                                           // the account's copy is the current one: it may carry a newer coach review
+      if (!r && sent[id] && complete && !broken[id]) { delete this.games[id]; drop.push(id); return; }    // the account held it and no longer does: deleted on another device
+      if (!sent[id] && held && !held.has(id) && !Store.pending[id] && !Store.loose[id] && !Store.notHeld[id]) { delete this.games[id]; return; }
+      // Never confirmed by the account, or changed here since it was: this device's copy stands and goes up.
+      if (r && r.coach_notes && !g.coach_notes) g.coach_notes = r.coach_notes;
+      delete remote[id];
+      Store.sendGame(g);
+    });
+    const ids = Object.keys(remote);
+    if (B.sample && ids.length) Object.keys(this.games).forEach(id => { if (this.games[id].source !== "app") delete this.games[id]; });
+    ids.forEach(id => {
+      const r = remote[id], g = this.games[id];
+      sent[id] = 1;
+      // The same analysis on both sides: this tab's record stays (what was made from it is still good), with the account's review.
+      if (g && g.analysed_at === r.analysed_at && (g.v || 1) === (r.v || 1)) {
+        // A review only this device holds goes up. It is never replaced by the account's nothing.
+        if (g.coach_notes && !r.coach_notes) { delete sent[id]; Store.sendGame(g); }
+        else if ((g.coach_notes || "") !== (r.coach_notes || "")) { g.coach_notes = r.coach_notes || ""; keep.push(g); }
+        return;
+      }
+      keep.push(r); this.games[id] = r; Store.primeDrills(r);
+      if (g && g.source === "app" && g.coach_notes && !r.coach_notes) { r.coach_notes = g.coach_notes; delete sent[id]; Store.sendGame(r); }
+    });
+    // A damaged document this device has no copy of: its moves are analysed again, and the new record replaces it.
+    Object.keys(broken).forEach(id => { const b = broken[id]; if (!this.games[id] && !Sync.state.gone[id] && isObj(b) && typeof b.pgn === "string" && !this.redo.some(x => x.id === id)) this.redo.push(Object.assign({}, b, { id: id })); });
+    Sync.first = false; Sync.save();
+    drop.forEach(id => { Store.drop(id); });
+    keep.forEach(g => { Store.keep(g); });
+    // Settings: what was changed here and never reached the account still counts as changed.
+    if (Sync.state.cfg) this.cfgBase = Sync.agreed();
+    if (st.exists || lsRaw(LS.settings)) { const tok = {}; try { await withTimeout(Store.pushSettings(st, tok), 20000); } catch (e) { tok.lost = true; /* the next save or look at this tab tries again */ } }
+    if (sr.exists && mergeSrs((sr.data() || {}).items)) lsSet(SRS_KEY, srs);
+    // What was reviewed on this device while the account could not be reached goes up now, not at the next drill.
+    if (Object.keys(srs).some(k => !(sr.exists && isObj((sr.data() || {}).items) && JSON.stringify(sr.data().items[k]) === JSON.stringify(srs[k])))) Store.saveSrs();
+    // Training progress: the two copies are merged, so neither device loses what the other recorded.
+    const hadGym = !!G.updated;
+    if (gy.exists) { adoptGym(gy.data()); lsSet(LS.gym, G); gymSeen = lsRaw(LS.gym); }
+    if (hadGym) Store.write(() => db.doc("state/gym").set(plain(G)))["catch"](() => {});
   },
   rebuild() {
     const all = Object.keys(this.games).map(id => this.games[id]);
@@ -1668,6 +2248,7 @@ const App = {
     D = Object.assign({ sample: !!B.sample && !all.some(g => g.source === "app"), plan: Object.assign({}, B.plan, { current: currentPhase(this.cfg) }), themes: S.themes }, view);
     P = D.profile;
     refreshGym();
+    Store.keepDrills();
     renderHeader(); renderBadge(); renderPlan(); updateDueCount();
     $("#who").textContent = (this.cfg.usernames || [])[0] || "";
     if (review) {
@@ -1676,11 +2257,12 @@ const App = {
     }
     show(currentView());
   },
+  /* Resolves false when the game could not be saved anywhere. */
   addGame(g) {
     const name = (g.player_name || "").trim(), known = (this.cfg.usernames || []).map(u => u.toLowerCase());
     if (name && name.toLowerCase() !== (g.opponent_name || "").toLowerCase() && !Core._.GENERIC_NAMES[name.toLowerCase()] && known.indexOf(name.toLowerCase()) < 0) {
       this.cfg.usernames = (this.cfg.usernames || []).concat([name]);
-      Store.saveSettings(this.cfg);
+      Store.saveSettings();
     }
     if (B.sample) Object.keys(this.games).forEach(id => { if (this.games[id].source !== "app") delete this.games[id]; });
     this.games[g.id] = g;
@@ -1688,6 +2270,9 @@ const App = {
   },
   deleteGame(id) {
     delete this.games[id];
+    // A stored game that waits to be analysed again (an update re-runs them all) must not come back when its turn
+    // comes. The one being analysed right now is dropped by the queue when it is done.
+    for (let i = Add.items.length - 1; i >= (Add.running ? 1 : 0); i--) if (Add.items[i].stored && Add.items[i].id === id) { Add.items.splice(i, 1); Add.total--; }
     Store.deleteGame(id);
     review = null;
     this.rebuild();
@@ -1724,7 +2309,13 @@ const Coach = {
 };
 
 /* ---------- add a game ---------- */
-const Add = { items: [], running: false, pending: null, resolve: null, msg: "", err: false, done: 0, total: 0, pct: 0, text: "", last: null, saved: "" };
+const Add = { items: [], running: false, pending: null, resolve: null, msg: "", err: false, done: 0, total: 0, pct: 0, text: "", last: null, saved: "", note: "", removed: "" };
+/* The banner above the tabs when no analysis is running: empty, unless stored games were removed and the player
+ * has not been to the Add tab since, where that is written down. */
+function workIdle() {
+  const wb = $("#work-banner");
+  if (Add.removed && currentView() !== "add") { wb.hidden = false; wb.textContent = Add.removed; } else { wb.hidden = true; if (currentView() === "add") Add.removed = ""; }
+}
 const Imp = { busy: false, msg: "", err: false };
 const inClaude = () => !!(window.claude && window.claude.use);
 function renderImport() {
@@ -1742,10 +2333,11 @@ async function importGames(quiet) {
   try {
     const known = {};
     Object.keys(App.games).forEach(id => { if (App.games[id].source === "app") known[id] = 1; });
-    let pgn = "", count = 0;
+    let pgn = "", count = 0, missed = 0;
     if (src.site === "lichess") {
       const res = await fetch(Gym.lichessUrl(src.user, n), { headers: { Accept: "application/x-chess-pgn" } });
       if (res.status === 404) throw { nouser: true };
+      if (res.status === 429) throw { busy: true };
       if (!res.ok) throw new Error("status " + res.status);
       pgn = await res.text();
       // Count what is new, so that "nothing new" can be said when that is the case.
@@ -1753,29 +2345,33 @@ async function importGames(quiet) {
     } else {
       const res = await fetch(Gym.chesscomArchivesUrl(src.user));
       if (res.status === 404) throw { nouser: true };
+      if (res.status === 429) throw { busy: true };
       if (!res.ok) throw new Error("status " + res.status);
       const urls = ((await res.json()).archives || []).slice(-4).reverse(), months = [];
       let pick = { pgn: "", count: 0 };
       for (const u of urls) {
         const r = await fetch(u);
-        if (r.ok) months.push(await r.json());
+        if (r.ok) months.push(await r.json()); else missed++;
         pick = Gym.chesscomPick(months, n, known);
         if (pick.full) break;
       }
       pgn = pick.pgn; count = pick.count;
+      // A month that was not handed over may hold the new games: "nothing new" would be a guess.
+      if (!count && missed) throw { busy: true };
     }
     // Remember the name: it is how the app knows which side was yours.
     const users = c.usernames || [];
     if (users.map(u => u.toLowerCase()).indexOf(src.user.toLowerCase()) < 0) c.usernames = users.concat([src.user]);
     c["import"] = { site: src.site, user: src.user, n: n, auto: !!src.auto };
-    Store.saveSettings(c);
+    Store.saveSettings();
     Imp.busy = false;
-    Imp.msg = count ? count + (count === 1 ? " game" : " games") + " from " + site + ". The analysis takes about half a minute each: you can train meanwhile." : quiet ? "" : "No new games found for " + src.user + " on " + site + ".";
+    Imp.msg = count ? count + (count === 1 ? " game" : " games") + " from " + site + ". The analysis takes about half a minute each: you can train meanwhile." +
+      (missed ? " One month was not handed over just now, so some games may be missing: import again in a minute for the rest." : "") : quiet ? "" : "No new games found for " + src.user + " on " + site + ".";
     renderImport();
     if (count) addText(pgn, site);
   } catch (e) {
     Imp.busy = false; Imp.err = !quiet;
-    Imp.msg = quiet ? "" : e && e.nouser ? "There is no player called " + src.user + " on " + site + "." : "Could not reach " + site + " from this page. Check the connection and try again, or upload the PGN file below.";
+    Imp.msg = quiet ? "" : e && e.nouser ? "There is no player called " + src.user + " on " + site + "." : e && e.busy ? site + " is not handing over your games just now: it limits how often it can be asked. Wait a minute and try again." : "Could not reach " + site + " from this page. Check the connection and try again, or upload the PGN file below.";
     renderImport();
   }
 }
@@ -1803,7 +2399,7 @@ function renderAdd() {
     '<label>The goal is for<select id="set-cat">' + ["rapid", "blitz", "bullet", "daily", "classical"].map(x => '<option value="' + x + '"' + (x === (c.goal_category || "rapid") ? " selected" : "") + ">" + x + "</option>").join("") + "</select></label>" +
     '<label>My rating in it today<input type="number" id="set-now" placeholder="e.g. 1050"></label></div>' +
     '<div class="btns"><button class="btn" id="set-save">Save details</button><span class="notice muted" id="set-note">' + esc(Add.saved) + '</span></div>' +
-    '<p class="notice muted">' + (Store.db ? "Your games and progress are saved to this page in your Claude account, so they follow you across devices." : "Your games and progress are saved in this browser on this device.") + "</p></div>";
+    '<p class="notice muted">' + (Store.db ? "Your games and progress are saved to this page in your Claude account, so they follow you across devices." : inClaude() ? "Your Claude account's storage did not answer when this page opened. Until it does, your games and progress are saved in this browser only; they are sent to your account the next time it answers." : "Your games and progress are saved in this browser on this device.") + "</p></div>";
   $("#pgn-text").value = Add.text;
   renderImport();
   renderAddLive();
@@ -1818,6 +2414,7 @@ function renderAddLive() {
   }
   if (Add.running && !Add.pending) h += '<div class="card"><p id="add-status" role="status">' + esc(Add.msg) + '</p><div class="progress"><i id="add-bar" style="width:' + Add.pct + '%"></i></div></div>';
   else if (Add.msg && !Add.pending) h += '<p class="notice' + (Add.err ? " err" : "") + '" role="status">' + esc(Add.msg) + "</p>";
+  if (Add.note) h += '<p class="notice err" id="add-note" role="status">' + esc(Add.note) + "</p>";
   el.innerHTML = h;
 }
 function addStatus(msg, pct) {
@@ -1830,11 +2427,20 @@ function addStatus(msg, pct) {
   if (st && bar) { st.textContent = msg; bar.style.width = Add.pct + "%"; } else renderAddLive();
 }
 function addText(text, label) {
-  let games = [];
-  try { games = Core.readGames(text || ""); } catch (e) { games = []; }
+  let rep = { games: [], variants: 0, broken: [] };
+  try { rep = Core.readGamesReport(text || ""); } catch (e) { /* nothing readable */ }
+  const games = rep.games, left = [], bad = rep.broken[0];
+  // A game is reviewed whole or not at all, and the player is told what was left out.
+  if (rep.variants) left.push(rep.variants + (rep.variants === 1 ? " game of a chess variant was" : " games of a chess variant were") + " left out: the review only knows the rules of chess.");
+  if (bad) left.push(rep.broken.length === 1 ? "One game was left out because it could not be read (" + bad.white + " vs " + bad.black + ": " + Core.brokenReason(bad) + ")."
+    : rep.broken.length + " games were left out because they could not be read (the first: " + bad.white + " vs " + bad.black + ", " + Core.brokenReason(bad) + ").");
+  if (!Add.running) Add.note = "";
   if (!games.length) {
     Add.err = true;
-    Add.msg = Core.looksLikeFen(text || "") ? "That is a FEN, which is a single position. A review needs the whole game: export the PGN instead." : "No game found in " + (label || "that text") + ". A PGN contains the moves, like 1. e4 e5 2. Nf3 ...";
+    Add.msg = Core.looksLikeFen(text || "") ? "That is a FEN, which is a single position. A review needs the whole game: export the PGN instead."
+      : bad && rep.broken.length === 1 && !rep.variants && bad.why === "move" && bad.white === "?" && bad.black === "?" ? "That text could not be read as a game: " + bad.move + " is not a move that can be played there. A PGN contains the moves, like 1. e4 e5 2. Nf3 ..."
+      : left.length ? left.join(" ") + " Nothing was added."
+      : "No game found in " + (label || "that text") + ". A PGN contains the moves, like 1. e4 e5 2. Nf3 ...";
     return renderAddLive();
   }
   let skipped = 0;
@@ -1844,6 +2450,7 @@ function addText(text, label) {
     Add.items.push({ pg: pg, id: id, side: Core.resolveSide(pg, App.cfg.usernames) });
   });
   Add.total = Add.done + Add.items.length; Add.err = false;
+  Add.note = [Add.note, left.join(" ")].filter(Boolean).join(" ");
   Add.msg = skipped ? skipped + (skipped === 1 ? " game was" : " games were") + " already analysed." : "";
   if (!Add.items.length) return renderAddLive();
   runQueue();
@@ -1854,6 +2461,10 @@ async function runQueue() {
   try {
     while (Add.items.length) {
       const it = Add.items[0];
+      // Deleted while it waited to be analysed again.
+      if (it.stored && !App.games[it.id]) { Add.items.shift(); Add.total--; continue; }
+      // A file with many games: the answer for the first one names the player, and that settles the rest.
+      if (!it.side) it.side = Core.resolveSide(it.pg, App.cfg.usernames);
       if (!it.side) {
         Add.pending = it; renderAddLive();
         if (currentView() !== "add") { $("#work-banner").hidden = false; $("#work-banner").textContent = "One of your games needs an answer before it can be analysed: open the Add game tab."; }
@@ -1866,24 +2477,40 @@ async function runQueue() {
         addStatus("Starting the chess engine...", 2);
         App.engine = await window.CoachEngine.create("engine/", m => addStatus(m, 2));
       }
-      const g = await Core.analyseGame(it.pg, it.side, App.engine, {
-        depth: App.engine.kind === "asm" ? 10 : 16, themes: S.themes,
-        onProgress: (d, t, what) => addStatus(of + what + " (" + d + " of " + t + ")", Math.round(100 * d / t))
-      });
-      if (it.upgrade) g.coach_notes = it.notes;
-      const kept = App.addGame(g);
+      let g = null;
+      try {
+        g = await Core.analyseGame(it.pg, it.side, App.engine, {
+          depth: App.engine.kind === "asm" ? 10 : 16, themes: S.themes,
+          onProgress: (d, t, what) => addStatus(of + what + " (" + d + " of " + t + ")", Math.round(100 * d / t))
+        });
+      } catch (e) {
+        // The engine can die in the middle of a game (the browser took its memory back, the tab slept).
+        // Start a new one and take this game again, once, before giving up on the queue.
+        if (it.retried) throw e;
+        it.retried = true;
+        if (App.engine) { App.engine.terminate(); App.engine = null; }
+        continue;
+      }
+      if (it.stored && !App.games[it.id]) { Add.items.shift(); Add.total--; continue; }
+      // A review written while this game waited in the queue is the one to keep.
+      if (it.upgrade) g.coach_notes = (App.games[it.id] && App.games[it.id].coach_notes) || it.notes || "";
+      const kept = await App.addGame(g);
+      // A damaged record that was filed under another name than its moves give it: the new record replaces it.
+      if (it.upgrade && it.id !== g.id) { delete App.games[it.id]; Store.drop(it.id); }
       Add.items.shift(); Add.done++;
       if (!it.upgrade) Add.last = g.id;
-      if (!kept) { Add.err = true; Add.msg = "This browser's storage is full, so the game could not be saved. Delete some older games and try again."; }
+      if (!kept) { Add.err = true; Add.msg = "The game was analysed but could not be saved in this browser, so it will be gone when the page closes."; }
     }
     Add.running = false; Add.text = "";
-    $("#work-banner").hidden = true;
+    workIdle();
     if (!Add.last) { Add.done = 0; Add.total = 0; Add.msg = ""; return App.rebuild(); }
     if (Add.last) {
       const id = Add.last, many = Add.done > 1; Add.last = null; Add.done = 0; Add.total = 0;
       if (!Add.err) Add.msg = "";
       // Someone training while the analysis ran is not pulled out of their drill.
       if (currentView() !== "add") return App.rebuild();
+      // Something was left out or not saved: stay here, where the reason is written.
+      if (Add.note || Add.err) { App.rebuild(); return renderAddLive(); }
       review = many ? null : { g: { id: id }, ply: 0 };
       location.hash = "games";
       App.rebuild();
@@ -1895,7 +2522,7 @@ async function runQueue() {
     Add.err = true; Add.items = []; Add.pending = null;
     Add.msg = "The analysis could not finish: " + (e && e.message ? e.message : "unknown error") + ".";
     if (App.engine) { App.engine.terminate(); App.engine = null; }
-    $("#work-banner").hidden = true;
+    workIdle();
   }
   Add.running = false;
   renderAddLive();
@@ -1928,12 +2555,21 @@ addView.addEventListener("click", e => {
     c.goal_category = $("#set-cat").value;
     const now = parseInt($("#set-now").value, 10), day = new Date().toISOString().slice(0, 10);
     if (!isNaN(now) && now > 0) c.ratings = (c.ratings || []).filter(r => !(r.date === day && r.category === c.goal_category)).concat([{ date: day, category: c.goal_category, rating: now }]);
-    Store.saveSettings(c);
-    Add.saved = "Saved.";
+    if (Store.saveSettings()) Add.saved = "Saved.";
+    else if (Store.cfgPush) {
+      // This browser did not keep them: they are saved once the account has taken them.
+      const push = Store.cfgPush, note = t => { if (Store.cfgPush === push) { Add.saved = t; const el = $("#set-note"); if (el) el.textContent = t; } };
+      Add.saved = "Saving to your Claude account.";
+      push.then(() => note("Saved."), () => note("Not saved yet: this browser keeps nothing for this page and your Claude account has not taken them. Keep this tab open: the app keeps trying."));
+    } else Add.saved = "Could not be saved: this browser's storage is full or switched off for this page.";
     App.rebuild();
   }
 });
-App.init();
+App.init()["catch"](e => {
+  const b = $("#store-banner");
+  b.textContent = "The app could not start (" + ((e && e.message) || "unknown error") + "). Reload the page. If it stays like this, your games are still stored: tell your coach what this line says.";
+  b.hidden = false;
+});
 })();
 </script>
 

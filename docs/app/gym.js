@@ -72,6 +72,21 @@
     if (!mate && U.isCapture(m) && U.see(ch, m) >= 1) takes = m.flags.indexOf("e") >= 0 ? "the pawn en passant" : "the " + U.NAME[m.captured] + " on " + m.to;
     return { mate: mate, takes: takes, motif: (motif && U.MOTIF_LABELS[motif]) || null };
   }
+  /* A piece the last move left to be taken, when taking it is among the moves the engine's count accepts (accept:
+   * UCI moves for the side to move in fen). null otherwise: a piece that can be won on its square may still be
+   * poisoned, and only the engine knows that. With it, "Qb3 leaves the queen to be taken" is said before anything
+   * about an in-between check that takes a pawn first. */
+  function leftToTake(fen, accept) {
+    var ch = U.board(fen);
+    if (!ch) return null;
+    var left = U.hangingPieces(ch, ch.turn() === "w" ? "b" : "w")[0];
+    if (!left || left.wins < 3) return null;
+    for (var i = 0; i < accept.length; i++) {
+      var m = U.findMove(ch, accept[i]);
+      if (m && U.isCapture(m) && m.to === left.square) return { piece: left.piece, square: left.square, uci: accept[i], san: m.san };
+    }
+    return null;
+  }
   /* One true clause about why a move is strong, from the board alone. "" when there is nothing simple to say. */
   function whyStrong(fen, uci) {
     var f = strongFacts(fen, uci);
@@ -82,15 +97,18 @@
   /* ------------------------------------------------------------- the built-in pack */
   var PACK_THEMES = {
     hanging: { label: "Free material", order: 1 }, mate1: { label: "Mate in 1", order: 2 }, fork: { label: "Forks", order: 3 },
-    pin: { label: "Pins", order: 4 }, skewer: { label: "Skewers", order: 5 }, mate2: { label: "Mate in 2", order: 6 },
+    pin: { label: "Pins and skewers", order: 4 }, mate2: { label: "Mate in 2", order: 6 },
     discovered: { label: "Discovered attacks", order: 7 }, combo: { label: "Combinations", order: 8 }, mate3: { label: "Mate in 3", order: 9 }
   };
   /* Which pack themes answer which error type of the game review. */
   var FOCUS_PACK = {
     hung_piece_moved: ["hanging"], hung_piece_ignored: ["hanging"], hung_piece_unguarded: ["hanging", "combo"], bad_capture: ["combo", "hanging"],
-    allowed_tactic: ["fork", "pin", "skewer", "discovered"], allowed_mate: ["mate1", "mate2"], missed_mate: ["mate1", "mate2", "mate3"],
-    missed_free_piece: ["hanging"], missed_tactic: ["fork", "pin", "skewer", "discovered"], missed_opportunity: ["hanging", "fork"], positional: []
+    allowed_tactic: ["fork", "pin", "discovered"], allowed_mate: ["mate1", "mate2"], missed_mate: ["mate1", "mate2", "mate3"],
+    missed_free_piece: ["hanging"], missed_tactic: ["fork", "pin", "discovered"], missed_opportunity: ["hanging", "fork"], positional: []
   };
+  /* Self-play turns up few pins and few skewers, too few of either for a set of its own. They are the same idea seen
+   * from two sides (two pieces on one line), so they are trained as one set. The explanation still names which it is. */
+  var PACK_JOIN = { skewer: "pin" };
   /* Difficulty steps of the pack on the trainer's own scale. A heuristic, not a chess.com rating. */
   var LEVEL_RATING = { 1: 700, 2: 950, 3: 1200, 4: 1450, 5: 1700 };
   var START_RATING = 900;
@@ -100,7 +118,10 @@
     (records || []).forEach(function (r) {
       if (r.k === "s") safe.push(r);
       else if (r.k === "b") bad.push(r);
-      else if (!r.k && PACK_THEMES[r.t]) { puzzles.push(r); themes[r.t] = (themes[r.t] || 0) + 1; }
+      else if (!r.k && PACK_THEMES[PACK_JOIN[r.t] || r.t]) {
+        if (PACK_JOIN[r.t]) { var joined = {}; Object.keys(r).forEach(function (k) { joined[k] = r[k]; }); joined.t = PACK_JOIN[r.t]; r = joined; }
+        puzzles.push(r); themes[r.t] = (themes[r.t] || 0) + 1;
+      }
     });
     return { puzzles: puzzles, safe: safe, bad: bad, themes: themes };
   }
@@ -109,6 +130,12 @@
     var left = {};
     pack.puzzles.forEach(function (r) { var e = (srs || {})[r.id]; if (!e || e.due <= today) left[r.t] = (left[r.t] || 0) + 1; });
     return left;
+  }
+  /* Per theme: how many puzzles the player has not met at all. */
+  function packFresh(pack, srs) {
+    var fresh = {};
+    pack.puzzles.forEach(function (r) { if (!(srs || {})[r.id]) fresh[r.t] = (fresh[r.t] || 0) + 1; });
+    return fresh;
   }
   function packRating(r) { return LEVEL_RATING[r.lv] + (hash32(r.id) % 181) - 90; }
   /* A pack record in the shape the trainer plays ("move" drill, possibly several moves deep). */
@@ -144,22 +171,32 @@
    * ones a little below the player's trainer rating (so about four in five get solved). */
   function pickPack(pack, o) {
     var themes = o.themes && o.themes.length ? o.themes : null, srs = o.srs || {}, today = o.today || 0, rand = rng(o.seed || 1), target = (o.rating || START_RATING) - 150;
-    var pool = pack.puzzles.filter(function (r) { return !themes || themes.indexOf(r.t) >= 0; });
-    var retry = [], fresh = [], rest = [];
-    pool.forEach(function (r) {
-      var s = srs[r.id];
-      if (!s) fresh.push(r);
-      else if (s.due <= today) (s.box === 0 ? retry : rest).push(r);
+    function inSet(r) { return !themes || themes.indexOf(r.t) >= 0; }
+    var pool = pack.puzzles.filter(inSet);
+    var retry = [], guests = [], fresh = [], rest = [], back = {};
+    pack.puzzles.forEach(function (r) {
+      var s = srs[r.id], mine = inSet(r);
+      if (!s) { if (mine) fresh.push(r); }
+      else if (s.due <= today) {
+        if (s.box === 0) { (mine ? retry : guests).push(r); back[r.id] = 1; }
+        else if (mine) rest.push(r);
+      }
     });
     function near(list) { return list.map(function (r) { return [Math.abs(packRating(r) - target) + rand() * 160, r]; }).sort(function (a, b) { return a[0] - b[0]; }).map(function (x) { return x[1]; }); }
-    var out = shuffle(retry, rand).slice(0, Math.ceil(o.n / 3));
+    // o.guests: a missed puzzle of another theme may sit in on the run. The daily workout asks for that, because
+    // a theme that has been worked through is not chosen again for a long time and its misses would wait as long.
+    var out = shuffle(retry, rand).concat(o.guests ? shuffle(guests, rand) : []).slice(0, Math.ceil(o.n / 3));
     out = out.concat(near(fresh).slice(0, o.n - out.length));
     if (out.length < o.n) out = out.concat(near(rest).slice(0, o.n - out.length));
     if (out.length < o.n) { // everything solved and not yet due: repeat the ones that will come up soonest
       var have = {}; out.forEach(function (r) { have[r.id] = 1; });
       out = out.concat(pool.filter(function (r) { return !have[r.id]; }).sort(function (a, b) { return (srs[a.id] ? srs[a.id].due : 0) - (srs[b.id] ? srs[b.id].due : 0); }).slice(0, o.n - out.length));
     }
-    return shuffle(out, rand).map(packPuzzle).filter(Boolean);
+    return shuffle(out, rand).map(function (r) {
+      var p = packPuzzle(r);
+      if (p && back[r.id] && srs[r.id] && srs[r.id].box === 0) p.context = "You missed this one last time. " + p.context;
+      return p;
+    }).filter(Boolean);
   }
   /* Elo-style update of the trainer rating after one pack puzzle. */
   function rateUpdate(rating, played, puzzleRating, ok) {
@@ -170,9 +207,22 @@
   /* ----------------------------------------------- drills from the player's own games */
   /* The opponent went wrong and the player's move here was fine: find the punishment again.
    * (Chances the player missed are already in the deck as their own errors.) */
+  /* Made once per stored game: the page asks again after every save. */
+  var PUNISH = typeof WeakMap === "function" ? new WeakMap() : null;
   function punishPuzzles(games) {
     var out = [];
     U.sortGames(games).forEach(function (g) {
+      var list = PUNISH && PUNISH.get(g);
+      if (!list) { list = punishFromGame(g); if (PUNISH) PUNISH.set(g, list); }
+      list.forEach(function (p) { var c = {}; Object.keys(p).forEach(function (k) { c[k] = p[k]; }); out.push(c); });
+    });
+    return out;
+  }
+  function punishOf(g) { return (PUNISH && PUNISH.get(g)) || null; }
+  function primePunish(g, list) { if (PUNISH && g && Array.isArray(list)) PUNISH.set(g, list); }
+  function punishFromGame(g) {
+    var out = [];
+    {
       var errAt = {};
       g.errors.forEach(function (e) { errAt[e.ply] = e; });
       for (var i = 0; i + 1 < g.plies.length; i++) {
@@ -185,19 +235,26 @@
         if (!best) continue;
         var accept = [mine.best_uci];
         if (mine.uci !== mine.best_uci && mine.win_loss <= 3) accept.push(mine.uci);
-        var why = whyStrong(fen, mine.best_uci), turn = U.turnOf(fen);
+        // The plain capture of a piece left hanging is the answer shown, also when the engine prefers a check first.
+        var left = leftToTake(fen, accept);
+        if (left && left.uci !== accept[0]) accept = [left.uci, mine.best_uci];
+        var shown = left ? U.findMove(ch, left.uci) : best;
+        var why = whyStrong(fen, mine.best_uci), turn = U.turnOf(fen), cost = opp.label + " cost your opponent " + Math.round(opp.win_loss) + "% of their winning chances";
         out.push({
           id: g.id + "-p" + mine.ply, kind: "move", src: "punish", verify: true, game: g.id, date: g.date, opponent: g.opponent_name, label: mine.label,
           fen: fen, placement: fen.split(" ")[0], side: turn, move_side: turn, last_move: opp.uci, last_san: opp.san, played_san: mine.san, played_uci: mine.uci,
-          solutions: accept, solutions_san: accept.map(function (u) { return sanOf(fen, u); }).filter(Boolean), best_san: best.san, line_san: [best.san], line_uci: [mine.best_uci],
+          solutions: accept, solutions_san: accept.map(function (u) { return sanOf(fen, u); }).filter(Boolean), best_san: shown.san, line_san: [shown.san], line_uci: [accept[0]],
           theme: "punish", theme_label: "Punish it", "class": opp["class"], win_loss: opp.win_loss, legal: U.legal(ch).map(U.uciOf), follow: [],
           prompt: "Your opponent just played " + opp.label + ". That was a mistake. Find the move that punishes it.",
           context: "From your game vs " + g.opponent_name + (g.date ? " on " + g.date : "") + ".",
-          explanation: opp.label + " cost your opponent " + Math.round(opp.win_loss) + "% of their winning chances. The engine's answer is " + best.san + (why ? ": " + why : "") + ". In the game you played " + mine.label +
-            (mine.uci === mine.best_uci ? ", so you found it." : accept.length > 1 ? ", which was just as good." : ".")
+          explanation: left
+            ? cost + ": it leaves the " + left.piece + " on " + left.square + " to be taken, by " + left.san + ". In the game you played " + mine.label + (mine.uci === left.uci ? ", so you took it." : accept.indexOf(mine.uci) >= 0 ? ", which was just as good." : ".") +
+              (mine.best_uci !== left.uci ? " The engine rates " + best.san + " about the same." : "")
+            : cost + ". The engine's answer is " + best.san + (why ? ": " + why : "") + ". In the game you played " + mine.label +
+              (mine.uci === mine.best_uci ? ", so you found it." : accept.length > 1 ? ", which was just as good." : ".")
         });
       }
-    });
+    }
     return out;
   }
 
@@ -257,9 +314,16 @@
     } else {
       // Keep to losses the board itself shows: the engine's reply mates, or it takes something and the mover ends up material down.
       var f = reply && strongFacts(p.fen, nxt.best_uci);
-      if (!f || !(f.mate || (f.takes && U.lineMaterial(fen0, reply, mover) <= -1))) return null;
-      it.refutation = [nxt.best_uci];
-      it.explanation = p.label + " loses ground: the engine answers " + U.moveLabel(p.fen, nxt.best_san) + ", and it " + (f.mate ? "is checkmate" : "takes " + f.takes) + ".";
+      // A piece left to be taken comes before a check that takes a pawn first: the player is asked what the move loses.
+      var left = reply && !(f && f.mate) ? leftToTake(p.fen, nxt.uci !== nxt.best_uci && nxt.win_loss <= 3 ? [nxt.best_uci, nxt.uci] : [nxt.best_uci]) : null;
+      if (left && U.lineMaterial(fen0, [p.uci, left.uci], mover) <= -1) {
+        it.refutation = [left.uci];
+        it.explanation = p.label + " leaves the " + left.piece + " on " + left.square + " to be taken: " + U.moveLabel(p.fen, left.san) + ".";
+      } else {
+        if (!f || !(f.mate || (f.takes && U.lineMaterial(fen0, reply, mover) <= -1))) return null;
+        it.refutation = [nxt.best_uci];
+        it.explanation = p.label + " loses ground: the engine answers " + U.moveLabel(p.fen, nxt.best_san) + ", and it " + (f.mate ? "is checkmate" : "takes " + f.takes) + ".";
+      }
     }
     if (!it.refutation.length) return null;
     it.answer = "blunder";
@@ -288,27 +352,41 @@
     it.explanation = x.answer === "blunder" ? it.label + " is a blunder. " + r.x : r.x;
     return it;
   }
-  /* n items, half sound and half losing, the player's own games first. On each side half the moves are captures
-   * (as far as the material goes), so that "a capture is safe" or "a capture is a blunder" is no shortcut:
-   * the only way to be right is to look at the reply. */
-  function safeItems(games, pack, n, seed) {
+  /* n items, about half sound and half losing. On each side half the moves are captures (as far as the material
+   * goes), so that "a capture is safe" or "a capture is a blunder" is no shortcut: the only way to be right is
+   * to look at the reply. Moves from the player's own games fill about half of each kind and the pack the rest,
+   * so "this one is from the pack" says nothing either. recent: ids shown in the last days ({id: 1}); they are
+   * passed over while there is anything else, or the few blunders of a handful of games would be in every round
+   * and could be answered from memory. */
+  function safeItems(games, pack, n, seed, recent) {
     var rand = rng(seed), own = safeCandidates(games), pk = safeFromPack(pack || { puzzles: [], safe: [], bad: [] });
-    var nBad = Math.floor(n / 2) + (rand() < 0.5 ? 0 : n % 2), nGood = n - nBad;
+    recent = recent || {};
+    function ownId(c) { return "sf-" + c.g.id + "-" + c.g.plies[c.i].ply; }
+    function stale(x) { return !!recent[x.id || (x.rec ? "sf-" + x.rec.id : ownId(x))]; }
+    function freshFirst(list) { return list.filter(function (x) { return !stale(x); }).concat(list.filter(stale)); }
+    // Not always half and half: with exactly four of each in a round of eight the last answers could be had by counting.
+    var nBad = n >= 6 ? Math.floor(n / 2) - 1 + Math.floor(rand() * 3) : Math.floor(n / 2) + (rand() < 0.5 ? 0 : n % 2);
     function take(cands, theirs, k, preferRisky) {
       var kc = Math.floor(k / 2) + (k % 2 && rand() < 0.5 ? 1 : 0), want = { cap: kc, quiet: k - kc }, mine = { cap: [], quiet: [] };
       // The player's own moves, checked on the board one at a time until there are enough of each kind.
-      var pool = shuffle(cands, rand), tried = 0;
+      var pool = freshFirst(shuffle(cands, rand)), tried = 0;
       for (var i = 0; i < pool.length && tried < 12 * k && (mine.cap.length < want.cap || mine.quiet.length < want.quiet * (preferRisky ? 3 : 1)); i++) {
         var it = safeFromPly(pool[i].g, pool[i].i);
         tried++;
         if (it) mine[it.cap ? "cap" : "quiet"].push(it);
       }
-      if (preferRisky) mine.quiet.sort(function (a, b) { return (b.risky ? 1 : 0) - (a.risky ? 1 : 0); });
-      theirs = shuffle(theirs, rand);
+      // Stable: among moves that are equally fresh, the ones that look risky come first.
+      if (preferRisky) mine.quiet = mine.quiet.filter(function (x) { return x.risky; }).concat(mine.quiet.filter(function (x) { return !x.risky; }));
+      mine.cap = freshFirst(mine.cap); mine.quiet = freshFirst(mine.quiet);
+      theirs = freshFirst(shuffle(theirs, rand));
       var their = { cap: theirs.filter(function (x) { return x.cap; }), quiet: theirs.filter(function (x) { return !x.cap; }) };
       function part(kind, m) {
-        var a = mine[kind].slice(0, Math.ceil(m * 0.75)), b = their[kind].slice(0, m - a.length);
-        return a.concat(b).concat(mine[kind].slice(a.length, a.length + Math.max(0, m - a.length - b.length)));
+        // Half from the player's games (an odd one out goes either way), none of them shown in the last days
+        // while the pack has something that was not.
+        var share = Math.floor(m / 2) + (m % 2 && rand() < 0.5 ? 1 : 0);
+        var a = mine[kind].filter(function (x) { return !stale(x); }).slice(0, share), b = their[kind].slice(0, m - a.length), got = {};
+        a.forEach(function (x) { got[x.id] = 1; });
+        return a.concat(b).concat(mine[kind].filter(function (x) { return !got[x.id]; }).slice(0, Math.max(0, m - a.length - b.length)));
       }
       var caps = part("cap", want.cap), out = caps.concat(part("quiet", k - caps.length));
       if (out.length < k) { // not enough quiet moves: more captures, if there are any
@@ -318,8 +396,10 @@
       }
       return out;
     }
-    var items = take(own.bad, pk.bad, nBad, false).concat(take(own.good, pk.good, nGood, true)).map(hydrateSafe).filter(Boolean);
-    return shuffle(items, rand);
+    var bad = take(own.bad, pk.bad, nBad, false).map(hydrateSafe).filter(Boolean), good = take(own.good, pk.good, n - bad.length, true).map(hydrateSafe).filter(Boolean);
+    // Too few sound moves to fill the round (one game, a small pack): more blunders rather than a short round.
+    if (bad.length + good.length < n) bad = take(own.bad, pk.bad, n - good.length, false).map(hydrateSafe).filter(Boolean);
+    return shuffle(bad.concat(good), rand);
   }
 
   /* Board-vision sprints. Every answer is computed from the board, nothing is authored. */
@@ -395,7 +475,60 @@
     var out = Object.keys(wins).map(Number).sort(function (x, y) { return x - y; });
     return clean && out.every(function (k) { return wins[k]; }) ? out : null;
   }
-  function checkCount(ch) { return U.legal(ch).filter(function (m) { return /[+#]/.test(m.san); }).length; }
+  /* That count looks at one square at a time, and the board can disagree with it: the piece that takes may be
+   * pinned, or taking may lose something elsewhere, or a capture that only trades on its square may win
+   * something on the next move. So a "what can be taken?" board is shown only after the engine has played out
+   * every capture and agrees. `visionCaptures` says what to ask it: the position with the taking side to move,
+   * searched once for its captures alone, one line each, and once for the best move that takes nothing.
+   * `visionHolds` reads the two answers: every square of the answer needs a capture that is still ahead when the
+   * engine's line goes quiet and that the engine does not rate clearly below leaving everything alone, and no
+   * capture anywhere else may come out ahead, mate, or be rated clearly above the best quiet move (it wins
+   * something the count cannot see). Whatever it cannot tell is a no.
+   *
+   * Measured on 749 boards from engine self-play against the same reading five plies deeper: unchecked, 9 in
+   * 100 boards had an answer that both the material count and the score called wrong; with this check at depth
+   * 10, fewer than 1 in 100, for a third of the boards dropped. */
+  var VISION_ABOVE = 150, VISION_BELOW = 100;
+  function visionCaptures(it) {
+    var ch = U.board(it.fen);
+    if (!ch || !it.answer) return null;
+    if (ch.turn() === it.color) { ch = U.passTurn(ch); if (!ch) return null; }
+    var legal = U.legal(ch);
+    return { fen: ch.fen(), taker: ch.turn(), moves: legal.filter(U.isCapture).map(U.uciOf), quiet: legal.filter(function (m) { return !U.isCapture(m); }).map(U.uciOf) };
+  }
+  /* `lines`: the engine's line for each capture. `calm`: its line for the best move that is not a capture. */
+  function visionHolds(it, cap, lines, calm) {
+    if (!cap || !it.answer) return false;
+    if (!cap.moves.length) return it.answer.length === 0;
+    var ch = U.board(cap.fen), by = {}, good = {}, base = null;
+    var score = function (l) { var mt = U.mateFor(l, cap.taker); return mt != null ? (mt > 0 ? 10000 : -10000) : l.cp == null ? null : U.cpFor(l, cap.taker); };
+    if (cap.quiet && cap.quiet.length) {
+      if (!calm || !calm.pv || cap.quiet.indexOf(calm.pv[0]) < 0) return false;
+      base = score(calm);
+      if (base == null) return false;
+    }
+    (lines || []).forEach(function (l) { if (l && l.pv && l.pv.length) by[l.pv[0]] = l; });
+    for (var i = 0; i < cap.moves.length; i++) {
+      var l = by[cap.moves[i]], m = U.findMove(ch, cap.moves[i]);
+      if (!l || !m) return false;
+      var mate = U.mateFor(l, cap.taker), k = U.sqIdx(m.to), listed = it.answer.indexOf(k) >= 0, sc = score(l);
+      if (sc == null) return false;
+      var gain = mate != null ? (mate > 0 ? 99 : -99) : U.settle(cap.fen, l.pv, cap.taker, 12).mat, over = base == null ? 0 : sc - base;
+      if (!listed && (gain >= 1 || over >= VISION_ABOVE)) return false;
+      if (listed && gain >= 1 && over > -VISION_BELOW && U.see(ch, m) > 0) good[k] = true;
+    }
+    return it.answer.every(function (k) { return good[k]; });
+  }
+  /* A check is counted once per move of a piece to a square: a pawn that promotes with check is one way to give
+   * check, whichever piece it becomes. */
+  function checkMoves(ch) {
+    var seen = {};
+    return U.legal(ch).filter(function (m) {
+      if (!/[+#]/.test(m.san) || seen[m.from + m.to]) return false;
+      return (seen[m.from + m.to] = true);
+    });
+  }
+  function checkCount(ch) { return checkMoves(ch).length; }
   function visionPositions(games, pack) {
     var seen = {}, out = [];
     function add(fen) { var k = fen.split(" ")[0]; if (!seen[k]) { seen[k] = 1; out.push(fen); } }
@@ -419,7 +552,7 @@
     } else {
       if (ch.in_check()) return null;
       it.color = it.side; it.count = checkCount(ch); it.answer = [];
-      it.prompt = colorName(it.side) + " to move. How many different checks are there?";
+      it.prompt = colorName(it.side) + " to move. How many different checks are there?" + (U.legal(ch).some(function (m) { return m.promotion && /[+#]/.test(m.san); }) ? " A pawn that promotes with check counts once." : "");
     }
     if (!it.answer) return null;
     return it;
@@ -435,6 +568,22 @@
       out.push(it);
     }
     return out;
+  }
+
+  /* Boards held back for a run of board vision: "what can be taken?" boards to put in the place of one the
+   * engine turns down, and "nothing defends it" boards (they need no engine) for when it cannot be asked. The
+   * engine turns down boards with something to take far more often than empty ones (about six in ten against one
+   * in ten), so the spares are all boards with something to take, and there are six of them. */
+  function visionSpares(positions, items, seed) {
+    var used = {};
+    (items || []).forEach(function (it) { used[it.fen] = true; });
+    function some(task, n, full) {
+      var list = visionItems(positions.filter(function (f) { return !used[f]; }), full ? n * 3 : n, seed + ":spare:" + task, [task]);
+      if (full) list = list.filter(function (it) { return it.answer.length > 0; }).slice(0, n);
+      list.forEach(function (it) { it.id = "s" + it.id; used[it.fen] = true; });
+      return list;
+    }
+    return { hanging: some("hanging", 6, true), loose: some("loose", 2) };
   }
 
   /* Opening positions the player keeps getting wrong (moves 2-12), costliest first. */
@@ -457,11 +606,20 @@
       return { key: k, fen: gr.fen, count: gr.count, games: gr.games.length, move_no: gr.move_no, side: gr.side, opening: gr.opening, date: gr.date,
         played_san: main.san, played_uci: main.uci, played_n: main.n, avg_loss: round1(main.loss / main.n), best_san: gr.best_san, best_uci: gr.best_uci, cost: round1(main.loss) };
     }).filter(function (r) {
-      return r.best_uci && r.best_uci !== r.played_uci && ((r.played_n >= 2 && r.avg_loss >= 4) || r.avg_loss >= 9);
+      // A repeated move counts as a leak from 6 points a time: below that the difference to the engine's move
+      // is within what a deeper search may take back, and the drill would refuse a move that is just as good.
+      return r.best_uci && r.best_uci !== r.played_uci && ((r.played_n >= 2 && r.avg_loss >= 6) || r.avg_loss >= 9);
     }).sort(function (a, b) { return b.cost - a.cost; });
   }
-  function leakPuzzles(games) {
-    return leaks(games).slice(0, 30).map(function (r) {
+  /* deck: the drills made from the player's errors (Core.buildView). A slip made once that is already in there with
+   * the same answer is left out here: it would be the same position reviewed twice on two schedules. A slip made
+   * twice or more is what this drill is for and stays. */
+  function leakPuzzles(games, deck) {
+    var inDeck = {};
+    (deck || []).forEach(function (p) { if (p && p.fen && p.solutions) inDeck[p.fen.split(" ").slice(0, 4).join(" ")] = p.solutions; });
+    return leaks(games).filter(function (r) {
+      return r.played_n >= 2 || !(inDeck[r.key] && inDeck[r.key].indexOf(r.best_uci) >= 0);
+    }).slice(0, 30).map(function (r) {
       var turn = U.turnOf(r.fen), times = r.played_n >= 2;
       return {
         id: "lk-" + hash32(r.key).toString(36), kind: "move", src: "leak", verify: true, fen: r.fen, placement: r.fen.split(" ")[0], side: turn, move_side: turn, last_move: null,
@@ -541,16 +699,90 @@
   }
 
   /* ------------------------------------------------ progress: xp, streak, levels */
-  function newState() { return { v: 1, xp: 0, days: {}, rating: START_RATING, rated: 0, skills: {}, endgames: {}, spar: [], convert: {}, runs: 0, updated: 0 }; }
+  /* shown: when a "safe or blunder?" item was last put in front of the player ({id: day number}), so a round does
+   * not serve the same few moves from their games day after day. */
+  function newState() { return { v: 1, xp: 0, days: {}, rating: START_RATING, rated: 0, skills: {}, endgames: {}, spar: [], convert: {}, shown: {}, runs: 0, updated: 0 }; }
+  function plainObj(x) { return !!x && typeof x === "object" && !Array.isArray(x); }
+  /* The training state in the shape the app works with, whatever was stored: a copy written by an older version or
+   * damaged in storage keeps what is readable and loses only the rest. */
   function normalise(G) {
     var d = newState();
-    G = G && typeof G === "object" ? G : {};
-    Object.keys(d).forEach(function (k) { if (G[k] == null || typeof G[k] !== typeof d[k]) G[k] = d[k]; });
-    if (!Array.isArray(G.spar)) G.spar = [];
+    G = plainObj(G) ? G : {};
+    Object.keys(d).forEach(function (k) { if (G[k] == null || typeof G[k] !== typeof d[k] || Array.isArray(G[k]) !== Array.isArray(d[k])) G[k] = d[k]; });
+    Object.keys(G.days).forEach(function (k) {
+      var x = G.days[k];
+      if (!plainObj(x)) { delete G.days[k]; return; }
+      ["xp", "n", "ok", "sec"].forEach(function (f) { x[f] = +x[f] || 0; });
+      if (!plainObj(x.blocks)) x.blocks = {};
+      if (x.by != null) {
+        if (!plainObj(x.by)) delete x.by;
+        else Object.keys(x.by).forEach(function (src) { var v = x.by[src]; x.by[src] = Array.isArray(v) ? [+v[0] || 0, +v[1] || 0, +v[2] || 0] : [0, 0, 0]; });
+      }
+    });
+    Object.keys(G.shown).forEach(function (id) { if (!(+G.shown[id] > 0)) delete G.shown[id]; else G.shown[id] = +G.shown[id]; });
+    ["skills", "endgames", "convert"].forEach(function (key) { Object.keys(G[key]).forEach(function (id) { if (!plainObj(G[key][id])) delete G[key][id]; }); });
+    Object.keys(G.skills).forEach(function (id) { var sk = G.skills[id]; sk.n = +sk.n || 0; sk.ok = +sk.ok || 0; if (typeof sk.recent !== "string") sk.recent = ""; });
+    G.spar = G.spar.filter(plainObj);
     return G;
   }
-  function dayOf(G, key) { return G.days[key] || (G.days[key] = { xp: 0, n: 0, ok: 0, sec: 0, blocks: {} }); }
-  function addXp(G, key, xp) { dayOf(G, key).xp += xp; G.xp += xp; return xp; }
+  /* Settings in the shape the app works with: a field that is missing, of an older shape or damaged falls back to
+   * its default instead of breaking the page. */
+  function cleanSettings(c, defaults) {
+    var out = {}, d = defaults || {};
+    Object.keys(d).forEach(function (k) { out[k] = d[k]; });
+    if (plainObj(c)) Object.keys(c).forEach(function (k) { if (c[k] != null) out[k] = c[k]; });
+    out.usernames = typeof out.usernames === "string" ? [out.usernames] : Array.isArray(out.usernames) ? out.usernames : [];
+    out.usernames = out.usernames.filter(function (u) { return typeof u === "string" && u.trim(); });
+    out.ratings = (Array.isArray(out.ratings) ? out.ratings : []).filter(function (r) { return plainObj(r) && +r.rating > 0 && typeof r.category === "string"; });
+    ["start_date", "target_date"].forEach(function (k) { if (!/^\d{4}-\d{2}-\d{2}$/.test(out[k] || "")) out[k] = d[k]; });
+    ["start_rating", "target_rating"].forEach(function (k) { out[k] = +out[k] > 0 ? +out[k] : d[k]; });
+    if (typeof out.goal_category !== "string" || !out.goal_category) out.goal_category = typeof d.goal_category === "string" ? d.goal_category : "rapid";
+    if (out["import"] != null && !plainObj(out["import"])) delete out["import"];
+    return out;
+  }
+  /* Settings changed in two places (another device, another tab): `base` is what this copy started from, `mine`
+   * what it holds now, `theirs` what is stored. A field changed here wins; every other field follows the stored
+   * copy. Usernames and typed-in ratings are lists: an entry added on either side stays, one removed on either
+   * side goes. */
+  function mergeSettings(base, mine, theirs) {
+    function same(x, y) { return JSON.stringify(x) === JSON.stringify(y); }
+    function copy(x) { return x == null ? x : JSON.parse(JSON.stringify(x)); }
+    mine = plainObj(mine) ? mine : {};
+    if (!plainObj(theirs)) return copy(mine);
+    base = plainObj(base) ? base : {};
+    var out = copy(theirs);
+    Object.keys(mine).forEach(function (k) { if (k !== "usernames" && k !== "ratings" && !same(mine[k], base[k])) out[k] = copy(mine[k]); });
+    function list(key, idOf) {
+      var b = {}, m = {}, res = [], have = {};
+      function arr(x) { return Array.isArray(x[key]) ? x[key] : []; }
+      // No list on this side is no opinion about it, not "everything removed".
+      if (!Array.isArray(mine[key])) return copy(arr(theirs));
+      arr(base).forEach(function (x) { b[idOf(x)] = x; });
+      arr(mine).forEach(function (x) { m[idOf(x)] = x; });
+      arr(theirs).forEach(function (x) {
+        var id = idOf(x);
+        if (have[id] || (b[id] !== undefined && m[id] === undefined)) return;                 // removed here
+        res.push(copy(m[id] !== undefined && !same(m[id], b[id]) ? m[id] : x)); have[id] = 1;   // changed here, else as stored
+      });
+      arr(mine).forEach(function (x) { var id = idOf(x); if (!have[id] && b[id] === undefined) { res.push(copy(x)); have[id] = 1; } });   // added here
+      return res;
+    }
+    out.usernames = list("usernames", function (u) { return String(u).toLowerCase(); });
+    out.ratings = list("ratings", function (r) { return (r && r.date) + "|" + (r && r.category); });
+    return out;
+  }
+  function dayOf(G, key) { return G.days[key] || (G.days[key] = { xp: 0, n: 0, ok: 0, sec: 0, blocks: {}, by: {} }); }
+  /* The day's counters are also kept by where they came from (by: {source: [xp, answers, right]}), so two devices
+   * that each did a different block on the same day add up when their copies meet (see merge). */
+  function addXp(G, key, xp, src, n, ok) {
+    var d = dayOf(G, key);
+    d.xp += xp; G.xp += xp;
+    if (src) {
+      var part = (d.by || (d.by = {}))[src] || (d.by[src] = [0, 0, 0]);
+      part[0] += xp; part[1] += n || 0; part[2] += ok || 0;
+    }
+    return xp;
+  }
   /* One drill answer: counts towards the day, the skill's accuracy and the xp total. */
   function logAttempt(G, key, skill, ok, xp, practice) {
     var d = dayOf(G, key), s = G.skills[skill] || (G.skills[skill] = { n: 0, ok: 0, recent: "" });
@@ -558,13 +790,15 @@
     if (ok) d.ok++;
     // A position repeated before it was due says nothing new about the skill.
     if (!practice) { s.n++; if (ok) s.ok++; s.recent = (s.recent + (ok ? "1" : "0")).slice(-30); }
-    return addXp(G, key, xp == null ? (ok ? 10 : 3) : xp);
+    return addXp(G, key, xp == null ? (ok ? 10 : 3) : xp, "a:" + skill, 1, ok ? 1 : 0);
   }
-  function completeBlock(G, key, block, xp) {
+  /* `note`: what the block was on (the tactics theme), so that the ticked line still says what was done after the
+   * day's choice has moved on. Otherwise the tick is 1. */
+  function completeBlock(G, key, block, xp, note) {
     var d = dayOf(G, key);
     if (d.blocks[block]) return 0;
-    d.blocks[block] = 1;
-    return addXp(G, key, xp);
+    d.blocks[block] = typeof note === "string" && note ? note : 1;
+    return addXp(G, key, xp, "b:" + block);
   }
   function skillAcc(G, skill) {
     var s = G.skills[skill];
@@ -595,15 +829,28 @@
     var cut = dayNum(today) - 400;
     Object.keys(G.days).forEach(function (k) { if (dayNum(k) < cut) delete G.days[k]; });
     G.spar = G.spar.slice(-60);
+    Object.keys(G.shown || {}).forEach(function (id) { if (G.shown[id] < dayNum(today) - 30) delete G.shown[id]; });
     return G;
+  }
+  /* "Safe or blunder?" items the player has just seen. */
+  function noteShown(G, today, id) { if (id) (G.shown || (G.shown = {}))[id] = dayNum(today); }
+  function recentShown(G, today, days) {
+    var out = {}, now = dayNum(today);
+    Object.keys(G.shown || {}).forEach(function (id) { if (now - G.shown[id] < (days || 7)) out[id] = 1; });
+    return out;
   }
   /* On how many earlier days was this workout block finished? Rotations step on this, so they move on only when used. */
   function blockDays(G, block, today) {
     return Object.keys(G.days).filter(function (k) { return k < today && (G.days[k].blocks || {})[block]; }).length;
   }
   /* Two copies of the training state (two devices, or two tabs) made into one that keeps what either recorded:
-   * every finished block, the larger counters of each day, and for each skill, ending and rating the copy that
-   * has seen more. A copy merged with an older copy of itself comes out unchanged. */
+   * every finished block, each day's counters, and for each skill and the rating the copy that has seen more.
+   * A win is never taken back: a won position stays won and a learned ending stays learned, whichever copy
+   * holds it. A copy merged with an older copy of itself comes out unchanged.
+   * A day's counters: each copy keeps them by where they came from, and the merged day takes the larger of each
+   * part and adds the parts up (the phone did one block and the laptop another: both count). Points that are
+   * in no part (a day written before the parts were kept) could be the same points in both copies, so there
+   * the larger total stands: nothing is ever counted twice. */
   function merge(a, b, today) {
     a = normalise(a ? JSON.parse(JSON.stringify(a)) : null); b = normalise(b ? JSON.parse(JSON.stringify(b)) : null);
     if (today) { prune(a, today); prune(b, today); }
@@ -611,12 +858,24 @@
     function dayXp(G, k) { return (G.days[k] && G.days[k].xp) || 0; }
     Object.keys(a.days).concat(Object.keys(b.days)).forEach(function (k) {
       if (out.days[k]) return;
-      var d = out.days[k] = { xp: 0, n: 0, ok: 0, sec: 0, blocks: {} };
-      [a.days[k], b.days[k]].forEach(function (x) {
+      var d = out.days[k] = { xp: 0, n: 0, ok: 0, sec: 0, blocks: {} }, both = [a.days[k], b.days[k]];
+      both.forEach(function (x) {
         if (!x) return;
         ["xp", "n", "ok", "sec"].forEach(function (f) { d[f] = Math.max(d[f], +x[f] || 0); });
-        Object.keys(x.blocks || {}).forEach(function (bk) { d.blocks[bk] = 1; });
+        // A tick that says what the block was on is kept as it is.
+        Object.keys(x.blocks || {}).forEach(function (bk) { if (x.blocks[bk]) d.blocks[bk] = typeof x.blocks[bk] === "string" ? x.blocks[bk] : d.blocks[bk] || 1; });
       });
+      // The parts: the larger of each. Added up they can only be points that were really earned, so the day's
+      // total is at least that; and at least what either copy had, parts or not.
+      both.forEach(function (x) {
+        if (!x || !x.by) return;
+        d.by = d.by || {};
+        Object.keys(x.by).forEach(function (src) {
+          var have = d.by[src] || (d.by[src] = [0, 0, 0]);
+          for (var i = 0; i < 3; i++) have[i] = Math.max(have[i], x.by[src][i]);
+        });
+      });
+      if (d.by) ["xp", "n", "ok"].forEach(function (f, i) { d[f] = Math.max(d[f], Object.keys(d.by).reduce(function (t, src) { return t + d.by[src][i]; }, 0)); });
       sumA += dayXp(a, k); sumB += dayXp(b, k); sumOut += d.xp;
     });
     // The total also holds days that have been pruned, so it is carried over, plus what the other copy adds.
@@ -633,6 +892,19 @@
     byCount("skills", function (x) { return x.n || 0; });
     byCount("endgames", function (x) { return x.tries || 0; });
     byCount("convert", function (x) { return x.tries || 0; });
+    // The copy with more tries gives the running figures; what was achieved on either side is kept.
+    function num(x, f) { return (x && +x[f]) || 0; }
+    Object.keys(out.convert).forEach(function (id) {
+      var x = a.convert[id], y = b.convert[id];
+      out.convert[id].tries = Math.max(num(x, "tries"), num(y, "tries")); out.convert[id].won = Math.max(num(x, "won"), num(y, "won"));
+    });
+    Object.keys(out.endgames).forEach(function (id) {
+      var x = a.endgames[id], y = b.endgames[id], e = out.endgames[id], bests = [x, y].map(function (r) { return r && r.best; }).filter(function (v) { return v != null; });
+      e.wins = Math.max(num(x, "wins"), num(y, "wins"));
+      e.best = bests.length ? Math.min.apply(null, bests) : null;
+      if ([x, y].some(function (r) { return r && (r.learned || r.streak >= 3); })) e.learned = true;
+    });
+    Object.keys(a.shown).concat(Object.keys(b.shown)).forEach(function (id) { out.shown[id] = Math.max(a.shown[id] || 0, b.shown[id] || 0); });
     var seen = {};
     out.spar = a.spar.concat(b.spar).filter(function (g) { var k = JSON.stringify(g); if (seen[k]) return false; seen[k] = 1; return true; })
       .sort(function (x, y) { return x.d < y.d ? -1 : x.d > y.d ? 1 : (x.t || 0) - (y.t || 0); });
@@ -642,15 +914,16 @@
 
   /* --------------------------------------------------------- the daily workout */
   var MIN_THEME = 20;
-  var PACK_ROTATION = ["hanging", "mate1", "fork", "pin", "mate2", "skewer", "discovered", "combo"];
+  var PACK_ROTATION = ["hanging", "mate1", "fork", "pin", "mate2", "discovered", "combo"];
   /* The block that changes with the weekday. Only one of these is on the list on any day. */
   var EXTRA = ["endgame", "punish", "convert", "leaks", "spar"];
   function extraBlock(key, ctx) {
     var counts = ctx.counts || {};
     if (key === "endgame" && ctx.endgame) return { key: "endgame", id: ctx.endgame.id, title: "Endgame: " + ctx.endgame.name.toLowerCase(), detail: "Play it out against the engine. Three clean wins in a row and it counts as learned.", minutes: 4, xp: 40 };
-    if (key === "punish") return { key: "punish", title: "Punish it", detail: "Your opponents' mistakes from your own games. Six of them.", count: 6, minutes: 3, xp: 30 };
+    var nPunish = Math.min(6, counts.punish || 6);
+    if (key === "punish") return { key: "punish", title: "Punish it", detail: "Your opponents' mistakes from your own games. " + ["", "One", "Two", "Three", "Four", "Five", "Six"][nPunish] + " of them.", count: nPunish, minutes: 3, xp: 30 };
     if (key === "convert") return { key: "convert", title: "Convert a won game", detail: "A position you were winning and did not win. Play it out against the engine.", minutes: 6, xp: 40 };
-    if (key === "leaks") return { key: "leaks", title: "Opening leaks", detail: "Positions from your openings where you keep losing ground.", count: Math.min(6, counts.leaks || 6), minutes: 3, xp: 30 };
+    if (key === "leaks") return { key: "leaks", title: "Opening leaks", detail: "Positions from your openings where the move you played lost ground.", count: Math.min(6, counts.leaks || 6), minutes: 3, xp: 30 };
     return { key: "spar", title: "Sparring with the safety net", detail: "One game against the engine. If you blunder, the game stops and you find out why before you take it back.", minutes: 10, xp: 50 };
   }
   /* ctx: { day, hasGames, due, counts: {punish, leaks, convert, vision, safe}, focus: [error theme keys], packThemes: {theme: n}, G, endgame: {id, name} | null }
@@ -660,15 +933,33 @@
     var have = ctx.packThemes || {}, want = [];
     // A theme needs enough puzzles to fill a run of its own; the rest only appear in mixed runs.
     // And it needs something left to ask today: puzzles not met yet, or ones that are due again.
-    var left = ctx.packLeft || null;
-    function enough(t) { return have[t] >= MIN_THEME && (!left || (left[t] || 0) >= 4); }
-    (ctx.focus || []).forEach(function (f) { (FOCUS_PACK[f] || []).forEach(function (t) { if (enough(t) && want.indexOf(t) < 0) want.push(t); }); });
-    var fromFocus = want.length > 0;
-    if (!want.length) want = PACK_ROTATION.filter(enough);
+    // A theme is chosen for the puzzles in it that the player has not met: first among the themes their errors
+    // point to, then among the rest, then a mixed set of what is new. Reviews that are due ride along in any run
+    // (pickPack), so they must not decide the theme: a theme with a few reviews due every day would be the
+    // day's theme for ever and the rest of the pack would never be shown.
+    var left = ctx.packLeft || null, fresh = ctx.packFresh || left;
+    function sum(n) { return n ? Object.keys(n).reduce(function (a, t) { return a + n[t]; }, 0) : 0; }
+    function themesWith(n) {
+      function enough(t) { return have[t] >= MIN_THEME && (!n || (n[t] || 0) >= 4); }
+      var list = [];
+      (ctx.focus || []).forEach(function (f) { (FOCUS_PACK[f] || []).forEach(function (t) { if (enough(t) && list.indexOf(t) < 0) list.push(t); }); });
+      if (list.length) return { list: list, focus: true };
+      list = PACK_ROTATION.filter(enough);
+      return list.length ? { list: list, focus: false } : null;
+    }
+    var choice = themesWith(fresh), mixed = !choice && fresh !== left && sum(fresh) >= 4;
+    // Nothing new is left: the themes with reviews due, then whatever is due as a mixed set.
+    if (!choice && !mixed) { choice = themesWith(left); mixed = !choice && !!left && sum(left) >= 4; }
+    want = choice ? choice.list : [];
+    var fromFocus = !!choice && choice.focus;
     // The theme moves on each day the tactics block is finished, so it never locks onto a weekday.
     var theme = want.length ? want[blockDays(G, "pack", ctx.day) % want.length] : null;
-    // No theme has enough left, but the pack as a whole does: a mixed set.
-    var mixed = !theme && left && Object.keys(left).reduce(function (a, t) { return a + left[t]; }, 0) >= 4;
+    // Done today: the line says what was done, even where finishing it used up the theme and today's choice moved on.
+    if (done.pack === "mixed") theme = null;
+    else if (typeof done.pack === "string" && PACK_THEMES[done.pack]) {
+      theme = done.pack;
+      fromFocus = (ctx.focus || []).some(function (f) { return (FOCUS_PACK[f] || []).indexOf(theme) >= 0; });
+    }
 
     // A block that was finished today stays on the list, ticked, whatever has changed since: nothing left
     // to review, games added, the last won position won. A block with nothing to run is left out.
@@ -734,12 +1025,105 @@
     for (var i = 0; i < pool.length; i++) { x -= weights[i]; if (x <= 0) return pool[i].pv[0]; }
     return pool[pool.length - 1].pv[0];
   }
+  /* The engine's move when the player's job is to hold a draw. In a drawn endgame every move scores the same to
+   * the engine, so left alone it shuffles, or even gives its pawn away, and the player "holds" without ever
+   * meeting the idea the drill is about. So it plays like a person trying to win: of the moves that leave nothing
+   * to be taken it looks at the ones that push the pawn while the king is beside it, or else bring the king up
+   * towards the square in front of the pawn (pressTries), and plays the best of those that the engine scores as
+   * well as its own first choice (pressMove). When it sees a real advantage (the player slipped) it plays its
+   * best move. */
+  var PRESS_EDGE = 150, PRESS_SAME = 20;
+  function pressScore(ch, color) {
+    var g = U.grid(ch), up = function (i) { var r = Math.floor(i / 8); return color === "w" ? 7 - r : r; };
+    var far = function (a, b) { return Math.max(Math.abs(a % 8 - b % 8), Math.abs(Math.floor(a / 8) - Math.floor(b / 8))); };
+    var king = -1, pawns = [], lead = -1, s = 0, i;
+    for (i = 0; i < 64; i++) if (g[i] && g[i].color === color) { if (g[i].type === "k") king = i; else if (g[i].type === "p") pawns.push(i); }
+    if (king < 0) return 0;
+    pawns.forEach(function (sq) { s += 10 * up(sq) - (far(king, sq) <= 1 ? 0 : 15); if (lead < 0 || up(sq) > up(lead)) lead = sq; });
+    s += 2 * up(king);
+    var front = lead < 0 ? -1 : lead + (color === "w" ? -8 : 8);
+    if (front >= 0 && front < 64) s -= 3 * far(king, front);
+    return s;
+  }
+  /* What the move leads to for the side that made it: null when it ends the game or leaves something to be taken. */
+  function pressValue(fen, uci, color) {
+    var ch = U.board(fen), m = ch && U.findMove(ch, uci);
+    if (!m) return null;
+    U.push(ch, m);
+    if (ch.game_over()) return null;
+    var hang = hangingSquares(ch, color);
+    return !hang || hang.length ? null : pressScore(ch, color);
+  }
+  /* The n moves of the side to move that try hardest, best first (UCI). */
+  function pressTries(fen, n) {
+    var ch = U.board(fen), color = ch && ch.turn(), out = [];
+    if (!ch) return out;
+    U.legal(ch).map(U.uciOf).forEach(function (uci) { var v = pressValue(fen, uci, color); if (v != null) out.push({ uci: uci, v: v }); });
+    return out.sort(function (a, b) { return b.v - a.v; }).slice(0, n || 3).map(function (x) { return x.uci; });
+  }
+  /* lines: the engine's own best line first, then its lines for the tries. Returns a UCI move. */
+  function pressMove(fen, lines, color) {
+    lines = (lines || []).filter(function (l) { return l.pv && l.pv.length; });
+    if (!lines.length) return null;
+    var best = U.cpFor(lines[0], color), pick = null, top = -Infinity;
+    if (U.mateFor(lines[0], color) != null || best >= PRESS_EDGE) return lines[0].pv[0];
+    lines.forEach(function (l) {
+      if (U.mateFor(l, color) != null || best - U.cpFor(l, color) > PRESS_SAME) return;
+      var v = pressValue(fen, l.pv[0], color);
+      if (v != null && v > top) { top = v; pick = l.pv[0]; }
+    });
+    return pick || lines[0].pv[0];
+  }
   /* Grade the player's move from the engine's view before and after it. */
-  function judge(before, after, uci, color) {
-    var wb = U.winFor(before, color), wa = U.winFor(after, color), loss = before.pv[0] === uci ? 0 : Math.max(0, wb - wa);
+  function judge(before, after, uci, color, fen) {
+    var wb = U.winFor(before, color), wa = U.winFor(after, color), same = before.pv[0] === uci, loss = same ? 0 : Math.max(0, wb - wa);
     var verdict = loss >= 20 ? "blunder" : loss >= 10 ? "mistake" : loss >= 5 ? "inaccuracy" : "ok";
+    /* Winning chances say little once a game is lopsided: a rook hung a queen up costs seven points of them, a
+     * knight given away two pawns down costs fewer than that. So a move also counts when it plainly gives material
+     * away: the engine's reply line wins a piece or more that the best move would have kept, and the evaluation
+     * drops with it (a sacrifice that works does neither). `fen` is the position before the move; without it only
+     * the winning chances are looked at.
+     * How far the evaluation has to drop depends on where it stood. Near level a piece is worth three pawns of
+     * score and a pawn and a half is asked for. Four and a half pawns from level the browser's engine prices the
+     * same bishop at 85 to 120 points (measured: its scores flatten in decided positions), so 60 is asked there,
+     * sliding between the two from three pawns out. */
+    var gave = 0, mated = 0, look = false;
+    if (fen && !same && wb > 8) {
+      var ch = U.board(fen), m = ch && U.findMove(ch, uci), hang = [];
+      if (m) { U.push(ch, m); hang = U.hangingPieces(ch, color); }
+      var stood = Math.abs(U.cpFor(before, color)), need = stood <= 300 ? 150 : stood >= 450 ? 60 : 150 - (stood - 300) * 0.6;
+      if (U.cpFor(before, color) - U.cpFor(after, color) >= need) {
+        // The count on the line played. Where the line got to a quiet position it is the count there. A line cut off
+        // by its length is still moving at its end, where the shallow search looked least (a bishop that sits on b1
+        // for eight moves and is "taken" on the last one): there the count is taken at the last point where it can
+        // stop (closedCounts) at least two moves before the end. A short line that ends before it is quiet keeps the
+        // count with the capture still due settled on the board (settle), as before.
+        var line = [uci].concat(after.pv || []), sp = U.settle(fen, line, color), played = sp.mat, best = U.lineMaterial(fen, before.pv || [], color);
+        if (!sp.quiet && line.length > 10) {
+          var held = U.closedCounts(fen, line, color, 10).filter(function (c) { return c[0] <= 8; });
+          played = held.length ? held[held.length - 1][1] : 0;
+        }
+        if (played <= -3 && played <= best - 3) gave = -played;
+        // In a position that is losing anyway the best line sheds material too, and its count says little. A piece
+        // moved to a square where it is simply taken needs no second line to be compared with.
+        else if (played <= -3) hang.forEach(function (h) { if (h.square === m.to && h.wins >= 3) gave = h.wins; });
+        // The engine's reply itself takes a piece that stood to be won, a piece or more net of what the move took, and
+        // the line does not win it back: the board says what was given, even where the line picks up a pawn later
+        // that the best line picks up too.
+        var reply = after.pv && after.pv[0], took = m && m.captured ? U.VAL[m.captured] : 0;
+        if (!gave && reply && played <= -2) hang.forEach(function (h) { if (h.square === reply.slice(2, 4) && h.wins - took >= 3) gave = Math.max(gave, h.wins - took); });
+      }
+      // Walking into a short forced mate ends the game, however few winning chances there were left to lose.
+      var ma = U.mateFor(after, color), mb = U.mateFor(before, color);
+      if (ma != null && ma < 0 && ma >= -3 && !(mb != null && mb < 0)) { mated = -ma; verdict = "blunder"; }
+      /* A level's own search can be too shallow to price a capture. The board is not: when the move leaves a
+       * piece where it can be taken a piece or more ahead on that square, it is worth the second, deeper look
+       * even though nothing above asked for it. `look` only asks; the deeper reading decides. */
+      look = !gave && !mated && hang.some(function (h) { return h.wins >= 3; });
+    }
     // The safety net stops the game for a real blunder, unless the game is decided either way.
-    return { loss: round1(loss), win_before: round1(wb), win_after: round1(wa), verdict: verdict, stop: loss >= 18 && !(wb >= 97 && wa >= 88) };
+    var stop = (loss >= 18 || gave > 0 || mated > 0) && !(wb >= 97 && wa >= 88);
+    return { loss: round1(loss), win_before: round1(wb), win_after: round1(wa), verdict: verdict, gave: gave, mated: mated, look: look && !stop, stop: stop };
   }
   /* The review's own wording for a move played against the bot. */
   function explain(fen, uci, before, after, S, oppErred) {
@@ -809,7 +1193,9 @@
     return null;
   }
   function endgameStart(eg, rand) { return eg.random ? randomEndgame(eg.random.split(""), rand) : eg.fens[Math.floor(rand() * eg.fens.length)]; }
-  function endgameMastered(G, id) { var e = G.endgames[id]; return !!e && e.streak >= 3; }
+  /* Learned is three clean wins in a row, once. Practising the ending again later, with a hint or a slip, does not
+   * take that away: the streak is only the running count. */
+  function endgameMastered(G, id) { var e = G.endgames[id]; return !!e && (!!e.learned || e.streak >= 3); }
   /* The first ending not yet learned; once all are, they come round in turn, one step per finished endgame block. */
   function nextEndgame(G, today) {
     for (var i = 0; i < ENDGAMES.length; i++) if (!endgameMastered(G, ENDGAMES[i].id)) return ENDGAMES[i];
@@ -818,21 +1204,24 @@
   function recordEndgame(G, id, won, clean, moves) {
     var e = G.endgames[id] || (G.endgames[id] = { tries: 0, wins: 0, streak: 0, best: null });
     e.tries++;
+    if (e.streak >= 3) e.learned = true;   // a record from before the mark was kept
     if (won) { e.wins++; e.streak = clean ? e.streak + 1 : 0; if (e.best == null || moves < e.best) e.best = moves; }
     else e.streak = 0;
+    if (e.streak >= 3) e.learned = true;
     return e;
   }
 
   return {
     init: init, rng: rng, shuffle: shuffle, dayKey: dayKey, dayNum: dayNum, addDays: addDays, weekday: weekday, hash32: hash32,
     PACK_THEMES: PACK_THEMES, FOCUS_PACK: FOCUS_PACK, LEVEL_RATING: LEVEL_RATING, START_RATING: START_RATING, splitPack: splitPack, packPuzzle: packPuzzle, packRating: packRating, pickPack: pickPack, rateUpdate: rateUpdate,
-    punishPuzzles: punishPuzzles, safeItems: safeItems, safeFromGames: safeFromGames, safeCount: safeCount, packLeft: packLeft, hydrateSafe: hydrateSafe, visionPositions: visionPositions, visionItems: visionItems, visionItem: visionItem, VISION_TASKS: VISION_TASKS,
+    punishPuzzles: punishPuzzles, punishOf: punishOf, primePunish: primePunish, safeItems: safeItems, safeFromGames: safeFromGames, safeCount: safeCount, packLeft: packLeft, packFresh: packFresh, hydrateSafe: hydrateSafe, visionPositions: visionPositions, visionItems: visionItems, visionItem: visionItem, visionSpares: visionSpares, visionCaptures: visionCaptures, visionHolds: visionHolds, checkMoves: checkMoves, VISION_TASKS: VISION_TASKS,
     leaks: leaks, leakPuzzles: leakPuzzles, convertSpots: convertSpots,
     decisive: decisive, punishRate: punishRate, threatStats: threatStats, sessions: sessions, gameStart: gameStart,
-    newState: newState, normalise: normalise, addXp: addXp, logAttempt: logAttempt, completeBlock: completeBlock, skillAcc: skillAcc, streak: streak, lastDays: lastDays, level: level, prune: prune,
+    newState: newState, normalise: normalise, addXp: addXp, logAttempt: logAttempt, completeBlock: completeBlock, skillAcc: skillAcc, streak: streak, lastDays: lastDays, level: level, prune: prune, noteShown: noteShown, recentShown: recentShown,
     merge: merge, blockDays: blockDays, dailyPlan: dailyPlan, chesscomArchivesUrl: chesscomArchivesUrl, chesscomPick: chesscomPick, lichessUrl: lichessUrl,
-    MIN_THEME: MIN_THEME, LEVELS: LEVELS, botMove: botMove, judge: judge, explain: explain, gameEnd: gameEnd,
+    cleanSettings: cleanSettings, mergeSettings: mergeSettings,
+    MIN_THEME: MIN_THEME, PACK_ROTATION: PACK_ROTATION, LEVELS: LEVELS, botMove: botMove, pressMove: pressMove, pressTries: pressTries, judge: judge, explain: explain, gameEnd: gameEnd,
     ENDGAMES: ENDGAMES, randomEndgame: randomEndgame, endgameStart: endgameStart, endgameMastered: endgameMastered, nextEndgame: nextEndgame, recordEndgame: recordEndgame,
-    _: { parseLine: parseLine, whyStrong: whyStrong, strongFacts: strongFacts, pinnedBy: pinnedBy, quickMate: quickMate, looksRisky: looksRisky, looseSquares: looseSquares, hangingSquares: hangingSquares, checkCount: checkCount, legalUcis: legalUcis }
+    _: { parseLine: parseLine, whyStrong: whyStrong, strongFacts: strongFacts, leftToTake: leftToTake, pinnedBy: pinnedBy, quickMate: quickMate, looksRisky: looksRisky, looseSquares: looseSquares, hangingSquares: hangingSquares, checkCount: checkCount, legalUcis: legalUcis }
   };
 });

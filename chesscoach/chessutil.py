@@ -49,8 +49,11 @@ def see(board: chess.Board, move: chess.Move) -> int:
     try:
         replies = [m for m in board.legal_moves if m.to_square == move.to_square and board.is_capture(m)]
         if replies:
-            lva = min(replies, key=lambda m: VALUES[board.piece_type_at(m.from_square)])
-            gain -= max(0, see(board, lva))
+            # The cheapest man takes back. Where two of the same value can (two knights, a pawn promoting to
+            # one piece or another), which of them goes is the capturer's choice: one may be holding something
+            # else together. The better of them counts, so the answer does not hang on the order of a move list.
+            low = min(VALUES[board.piece_type_at(m.from_square)] for m in replies)
+            gain -= max(0, max(see(board, m) for m in replies if VALUES[board.piece_type_at(m.from_square)] == low))
     finally:
         board.pop()
     return gain
@@ -83,26 +86,80 @@ def hanging_pieces(board: chess.Board, color: chess.Color) -> list[dict]:
         if b is None:
             return []
     out: dict[int, dict] = {}
+    by: dict[int, str] = {}
     for m in b.legal_moves:
         if not b.is_capture(m) or b.is_en_passant(m):
             continue
         s = see(b, m)
-        if s > 0 and (m.to_square not in out or s > out[m.to_square]["wins"]):
+        if s <= 0:
+            continue
+        # Of two captures that win the same, the one whose name sorts first is given; equal pieces are
+        # listed by square. The list is then the same wherever it is made.
+        cur = out.get(m.to_square)
+        if cur is None or s > cur["wins"] or (s == cur["wins"] and m.uci() < by[m.to_square]):
+            by[m.to_square] = m.uci()
             out[m.to_square] = {
                 "square": chess.square_name(m.to_square),
                 "piece": NAMES[b.piece_type_at(m.to_square)],
                 "taken_by": b.san(m),
                 "wins": s,
             }
-    return sorted(out.values(), key=lambda d: -d["wins"])
+    return sorted(out.values(), key=lambda d: (-d["wins"], d["square"]))
+
+
+def piece_left_to_take(after: chess.Board, line: list[chess.Move], loss: int) -> chess.Move | None:
+    """A piece that stood to be taken as soon as the move was played, where the engine's line plays something else first
+    (a pin, a check) and takes it later.
+
+    Returns the capture the side to move has in `after` that wins material on its square (`see` of 1 or more), whose
+    piece the printed `line` goes on to take where it stands (it neither moves nor is taken back before), and which is
+    more than half of the `loss` the line shows: the same test that keeps a first capture as the story. Of two, the one
+    that wins more is given, then the capture the line itself plays, then the one whose name sorts first. None where
+    there is no such capture."""
+    taker = after.turn
+    alive: set[int] = set()
+    cands: dict[int, list[tuple[int, chess.Move]]] = {}
+    for m in after.legal_moves:
+        if not after.is_capture(m) or after.is_en_passant(m):
+            continue
+        s = see(after, m)
+        if s < 1 or (loss >= s + 3 and loss >= 2 * s):
+            continue
+        cands.setdefault(m.to_square, []).append((s, m))
+        alive.add(m.to_square)
+    if not cands:
+        return None
+    taken: set[int] = set()
+    played: set[chess.Move] = set()
+    b = after.copy(stack=False)
+    for mv in line:
+        if not alive or mv not in b.legal_moves:
+            break
+        if b.turn == taker and b.is_capture(mv) and mv.to_square in alive:
+            taken.add(mv.to_square)
+            played.add(mv)
+            alive.discard(mv.to_square)
+        elif b.turn != taker and mv.from_square in alive:
+            alive.discard(mv.from_square)
+        b.push(mv)
+    pick = [(s, m) for sq in taken for s, m in cands[sq]]
+    if not pick:
+        return None
+    pick.sort(key=lambda t: (-t[0], t[1] not in played, t[1].uci()))
+    return pick[0][1]
 
 
 def is_quiet(board: chess.Board, next_move: chess.Move | None) -> bool:
-    """Nothing forcing is going on: no check, no capture coming, no profitable capture threatened."""
+    """Nothing forcing is going on: no check, no capture, promotion or check coming next in the line,
+    no profitable capture on either side.
+
+    A check that comes next belongs to the play before it: Bxf7+ Rxf7, Qd4 Nd3+ and the knight takes a
+    second bishop. Stopping the count in front of that check made it a loss of two.
+    """
     if board.is_check():
         return False
     if next_move is not None and next_move in board.legal_moves:
-        if board.is_capture(next_move) or next_move.promotion:
+        if board.is_capture(next_move) or next_move.promotion or board.gives_check(next_move):
             return False
     # A winning capture is available to the side to move, even if the line plays
     # something else first (an in-between check, for instance).
@@ -113,12 +170,13 @@ def is_quiet(board: chess.Board, next_move: chess.Move | None) -> bool:
     return flipped is None or best_capture_see(flipped) <= 0
 
 
-def line_material(board: chess.Board, moves: list[chess.Move], pov: chess.Color, max_plies: int = 10) -> int:
-    """Net material change for `pov` once the forcing play started by `moves` has settled.
+def settle(board: chess.Board, moves: list[chess.Move], pov: chess.Color, max_plies: int = 10) -> tuple[int, int, bool]:
+    """The forcing play started by `moves`, followed to the first quiet position after the reply.
 
-    Reads the balance at the first quiet position after the reply to the first move,
-    so later, unrelated captures in a long engine line are not blamed on this move.
-    If the line never calms down, the pending capture is settled statically.
+    Returns (net material for `pov` there, how many moves that took, quiet). Later, unrelated captures
+    in a long engine line are not blamed on the first move. If the line never calms down, the capture
+    still hanging is settled statically and `quiet` is False: the count is then no longer what the
+    moves themselves show, so an explanation should not put a number next to them.
     """
     b = board.copy(stack=False)
     start = balance(b, pov)
@@ -129,14 +187,50 @@ def line_material(board: chess.Board, moves: list[chess.Move], pov: chess.Color,
         b.push(mv)
         played += 1
         if b.is_game_over():
-            return balance(b, pov) - start
+            return balance(b, pov) - start, played, True
         nxt = moves[i + 1] if i + 1 < len(moves) else None
         if i >= 1 and is_quiet(b, nxt):
-            return balance(b, pov) - start
+            return balance(b, pov) - start, played, True
     if played == 0:
-        return 0
+        return 0, 0, False
     pending = best_capture_see(b)
-    return balance(b, pov) - start + (pending if b.turn == pov else -pending)
+    return balance(b, pov) - start + (pending if b.turn == pov else -pending), played, False
+
+
+def line_material(board: chess.Board, moves: list[chess.Move], pov: chess.Color, max_plies: int = 10) -> int:
+    """Net material change for `pov` once the forcing play started by `moves` has settled (see `settle`)."""
+    return settle(board, moves, pov, max_plies)[0]
+
+
+def closed_counts(board: chess.Board, moves: list[chess.Move], pov: chess.Color, max_plies: int = 8) -> list[tuple[int, int]]:
+    """The places in a line where a count of material can stop, each with the count for `pov` there.
+
+    A count can stop after a move that is followed by neither a capture, a promotion nor a check: stopped
+    anywhere else it shows a number nobody ends up with (the middle of an exchange, a piece about to be won
+    back with a check). Where the line itself ends, it can stop only if nobody is in check and neither side
+    has a capture that pays. Returns (moves played, count) pairs, shortest first."""
+    b = board.copy(stack=False)
+    start = balance(b, pov)
+    out = []
+    for i, mv in enumerate(moves[:max_plies]):
+        if mv not in b.legal_moves:
+            break
+        b.push(mv)
+        nxt = moves[i + 1] if i + 1 < len(moves) else None
+        if nxt is not None and nxt in b.legal_moves:
+            closed = not (b.is_capture(nxt) or nxt.promotion or b.gives_check(nxt))
+        else:
+            closed = is_quiet(b, None)
+        if closed:
+            out.append((i + 1, balance(b, pov) - start))
+    return out
+
+
+def countable_prefix(board: chess.Board, moves: list[chess.Move], pov: chess.Color, sign: int, max_plies: int = 8) -> int:
+    """How much of a line that never calms down can be printed next to "wins material" (0: none of it):
+    the longest start of it, up to `max_plies` moves, at which a count can stop (`closed_counts`) and
+    shows `pov` ahead (sign 1) or behind (sign -1)."""
+    return max((k for k, count in closed_counts(board, moves, pov, max_plies) if count * sign > 0), default=0)
 
 
 def variation_san(board: chess.Board, moves: list[chess.Move], max_plies: int = 8) -> str:
@@ -204,6 +298,7 @@ def find_threats(board: chess.Board, prev: chess.Board | None) -> list[dict]:
                 "square": chess.square_name(m.to_square),
             }
         )
+    out.sort(key=lambda t: t["uci"])
     mates = [t for t in out if t["mate"]]
     if mates:
         return mates
@@ -243,11 +338,17 @@ def threat_text(t: dict) -> str:
     if t["mate"]:
         return f"{t['san']} is checkmate"
     victim, piece = t["victim"], t["piece"]
+    n = t["wins"]
+    # "Wins" is said when the engine's own line bears it out (see the threat block of analyse_game). Where the
+    # line settles on less, what it keeps is said; where it does not get far enough to tell, only what is taken.
+    if t.get("say") == "ahead":
+        return f"{t['san']} takes the {NAMES[victim]} on {t['square']} and comes out {'a pawn' if n == 1 else str(n) + ' points of material'} ahead"
+    if t.get("say") == "takes":
+        return f"{t['san']} takes the {NAMES[victim]} on {t['square']}"
     if t["wins"] >= VALUES[victim]:
         return f"{t['san']} wins the {NAMES[victim]} on {t['square']}"
     if t["wins"] == VALUES[victim] - VALUES[piece]:
         return f"{t['san']} wins the {NAMES[victim]} on {t['square']} for a {NAMES[piece]}"
-    n = t["wins"]
     return f"{t['san']} wins {'a pawn' if n == 1 else str(n) + ' points of material'} on {t['square']}"
 
 
@@ -311,10 +412,52 @@ def _slider_dirs(piece_type: int) -> list[tuple[int, int]]:
     return []
 
 
+def _line_motif(after: chess.Board, here: int, piece_type: int, mover: chess.Color) -> tuple[str, int, int] | None:
+    """A pin or skewer made by the slider standing on `here`: (name, the man in front, the man behind)."""
+    for d in _slider_dirs(piece_type):
+        hits = _ray(after, here, d)
+        if len(hits) < 2:
+            continue
+        (sq1, p1), (sq2, p2) = hits
+        if p1.color == mover or p2.color == mover:
+            continue
+        v1, v2 = VALUES[p1.piece_type], VALUES[p2.piece_type]
+        if p2.piece_type == chess.KING and p1.piece_type != chess.PAWN:
+            return "pin", sq1, sq2
+        if p1.piece_type == chess.KING and v2 >= 3:
+            return "skewer", sq1, sq2
+        if v1 > v2 >= 3 and v1 > VALUES[piece_type]:
+            return "skewer", sq1, sq2
+        if v2 > v1 >= 3 and v2 > VALUES[piece_type] and not _defended(after, sq2, not mover):
+            return "pin", sq1, sq2
+    return None
+
+
+def _discoveries(after: chess.Board, move: chess.Move, mover: chess.Color) -> list[tuple[int, int]]:
+    """(slider, target) for every friendly slider that hits a real target through the square just left."""
+    out = []
+    for sq in after.pieces(chess.BISHOP, mover) | after.pieces(chess.ROOK, mover) | after.pieces(chess.QUEEN, mover):
+        if sq == move.to_square:
+            continue
+        slider = after.piece_type_at(sq)
+        for target in after.attacks(sq):
+            tp = after.piece_at(target)
+            if tp is None or tp.color == mover:
+                continue
+            if move.from_square in chess.SquareSet(chess.between(sq, target)) and _is_target(after, slider, target):
+                out.append((sq, target))
+    return out
+
+
+def _fork_targets(after: chess.Board, here: int, piece_type: int, mover: chess.Color) -> list[int]:
+    return [t for t in after.attacks(here) if after.piece_at(t) and after.piece_at(t).color != mover and _is_target(after, piece_type, t)]
+
+
 def detect_motif(board: chess.Board, move: chess.Move) -> str | None:
     """Name the tactical idea behind `move` (played from `board`), if it is a common one.
 
-    Deliberately conservative: returns None rather than guess.
+    Deliberately conservative: returns None rather than guess. This is the shape of the move alone; whether
+    a line cashes it in is `motif_pays`.
     """
     if move not in board.legal_moves:
         return None
@@ -335,44 +478,86 @@ def detect_motif(board: chess.Board, move: chess.Move) -> str | None:
         return "checkmate"
 
     # Discovered attack: a different friendly slider now hits a target through the vacated square.
-    for sq in after.pieces(chess.BISHOP, mover) | after.pieces(chess.ROOK, mover) | after.pieces(chess.QUEEN, mover):
-        if sq == move.to_square:
-            continue
-        slider = after.piece_type_at(sq)
-        for target in after.attacks(sq):
-            tp = after.piece_at(target)
-            if tp is None or tp.color == mover:
-                continue
-            if move.from_square in chess.SquareSet(chess.between(sq, target)) and _is_target(after, slider, target):
-                return "discovered_check" if tp.piece_type == chess.KING else "discovered_attack"
+    found = _discoveries(after, move, mover)
+    if found:
+        return "discovered_check" if any(after.piece_type_at(t) == chess.KING for _, t in found) else "discovered_attack"
 
     # Fork: the moved piece attacks two or more real targets.
-    targets = [
-        t
-        for t in after.attacks(move.to_square)
-        if after.piece_at(t) and after.piece_at(t).color != mover and _is_target(after, piece_type, t)
-    ]
-    if len(targets) >= 2:
+    if len(_fork_targets(after, move.to_square, piece_type, mover)) >= 2:
         return "fork"
 
     # Pin / skewer along the moved slider's lines.
-    for d in _slider_dirs(piece_type):
-        hits = _ray(after, move.to_square, d)
-        if len(hits) < 2:
-            continue
-        (sq1, p1), (sq2, p2) = hits
-        if p1.color == mover or p2.color == mover:
-            continue
-        v1, v2 = VALUES[p1.piece_type], VALUES[p2.piece_type]
-        if p2.piece_type == chess.KING and p1.piece_type != chess.PAWN:
-            return "pin"
-        if p1.piece_type == chess.KING and v2 >= 3:
-            return "skewer"
-        if v1 > v2 >= 3 and v1 > VALUES[piece_type]:
-            return "skewer"
-        if v2 > v1 >= 3 and v2 > VALUES[piece_type] and not _defended(after, sq2, not mover):
-            return "pin"
-    return None
+    line = _line_motif(after, move.to_square, piece_type, mover)
+    return line[0] if line else None
+
+
+def motif_pays(board: chess.Board, line: list[chess.Move], motif: str | None) -> bool:
+    """Is the idea named for the first move of `line` what the line then cashes in?
+
+    A name is only worth giving when the moves next to it show it. Fork: the forking piece is not simply
+    taken, and it is the piece that takes one of the men it attacked. Skewer: the same piece takes the man
+    in front or the one behind. Pin: the pinned man is taken where it stands (by anything), or the pinning
+    piece takes the man behind it. Discovered attack: the uncovered piece takes what it was opened onto, or
+    the piece that stepped aside takes one of the men it went for. Discovered check: the piece that stepped
+    aside takes something, with that move or later. Whatever else the line wins is not this idea. (The same
+    rule as the tactics pack's, tools/mine_pack.py.) A mate is its own proof.
+    """
+    if motif not in ("fork", "pin", "skewer", "discovered_attack", "discovered_check"):
+        return True
+    if not line or line[0] not in board.legal_moves:
+        return False
+    m1 = line[0]
+    solver = board.turn
+    piece_type = m1.promotion or board.piece_type_at(m1.from_square)
+    first_takes = board.is_capture(m1)
+    b = board.copy(stack=False)
+    b.push(m1)
+    here = m1.to_square
+    # takers: square of a piece -> the squares it has to capture on (None: anything it takes counts).
+    takers: dict[int, set[int] | None] = {}
+    anyone: set[int] = set()
+    if motif == "fork":
+        takers[here] = set(_fork_targets(b, here, piece_type, solver))
+    elif motif in ("pin", "skewer"):
+        found = _line_motif(b, here, piece_type, solver)
+        if found is None or found[0] != motif:
+            return False
+        _, front, behind = found
+        if motif == "pin":
+            anyone, takers[here] = {front}, {behind}
+        else:
+            takers[here] = {front, behind}
+    elif motif == "discovered_check":
+        if first_takes:
+            return True
+        takers[here] = None
+    else:
+        for slider, target in _discoveries(b, m1, solver):
+            takers.setdefault(slider, set()).add(target)
+        takers[here] = set(_fork_targets(b, here, piece_type, solver))
+    for mv in line[1:]:
+        if mv not in b.legal_moves:
+            return False
+        if b.turn != solver:
+            taken = chess.square(chess.square_file(mv.to_square), chess.square_rank(mv.from_square)) if b.is_en_passant(mv) else mv.to_square
+            if taken == here and motif in ("fork", "pin", "skewer"):
+                return False  # the piece is simply taken
+            takers.pop(taken, None)
+            for sqs in takers.values():
+                if sqs is not None:
+                    sqs.discard(mv.from_square)
+            anyone.discard(mv.from_square)
+        else:
+            if b.is_capture(mv):
+                if mv.to_square in anyone:
+                    return True
+                if mv.from_square in takers and (takers[mv.from_square] is None or mv.to_square in takers[mv.from_square]):
+                    return True
+            takers.pop(mv.from_square, None)  # it went somewhere else: whatever is won, it is not this idea
+        if not takers and not anyone:
+            return False
+        b.push(mv)
+    return False
 
 
 MOTIF_LABELS = {

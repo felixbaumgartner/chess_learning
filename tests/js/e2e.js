@@ -15,6 +15,8 @@ const server = http.createServer((req, res) => {
   fs.createReadStream(file).pipe(res);
 });
 const sq = x => (8 - +x[1]) * 8 + (x.charCodeAt(0) - 97);
+// The games this browser holds. Only call it once the app has opened its database.
+const storedGames = page => page.evaluate(() => new Promise(res => { const rq = indexedDB.open("chess-coach"); rq.onsuccess = () => { const db = rq.result, all = db.transaction("games").objectStore("games").getAll(); all.onsuccess = () => { db.close(); res(all.result); }; }; rq.onerror = () => res([]); }));
 
 (async () => {
   await new Promise(r => server.listen(0, "127.0.0.1", r));
@@ -133,6 +135,10 @@ const sq = x => (8 - +x[1]) * 8 + (x.charCodeAt(0) - 97);
   const card = await page.textContent("#view-games .panel .card");
   check(/blunder|mistake/i.test(card), "opens on the costliest error: " + card.slice(0, 90));
   await shot("app-review");
+  // A move that is no error: the engine's score in words a club player can read, and nothing after the mate.
+  await page.click("#view-games [data-go=start]"); await page.click("#view-games [data-go=next]");
+  const plain = await page.textContent("#view-games .panel .card");
+  check(/score after the move: [+-]\d+\.\d \(in pawns; plus means White is better\)\./.test(plain) && !/White's view|eval/i.test(plain), "an ordinary move shows the engine's score in plain words: " + plain.slice(0, 130));
 
   await page.click("#tab-progress");
   await page.waitForSelector("#view-progress .focus", { timeout: 5000 });
@@ -184,12 +190,17 @@ const sq = x => (8 - +x[1]) * 8 + (x.charCodeAt(0) - 97);
   await page.click("#view-trainer .chip[data-filter=all]");
   await page.evaluate(() => document.documentElement.removeAttribute("data-theme"));
 
-  // Spot-the-threat drill: play the opponent's threatening move.
-  await page.click("#view-trainer .chip[data-filter=threat]");
+  // Spot-the-threat drill: play the opponent's threatening move. The threats this player dealt with in the game are
+  // not among "Your mistakes": they have a card of their own on the Train tab.
+  check(await page.locator("#view-trainer .chip[data-filter=threat]").count() === 0, "a threat that was dealt with in the game is not filed under the player's mistakes");
+  await page.click("#run-back");
+  check(/\d+ positions?/.test(await text("#view-trainer .cards .card:has([data-run=threats])")), "the threats in the opponent's moves become a drill: " + (await text("#view-trainer .cards .card:has([data-run=threats])")).slice(0, 40));
+  await page.click("[data-run=threats]");
   await page.waitForSelector("#tboard", { timeout: 5000 });
   const prompt = await page.textContent("#view-trainer .panel .card");
   check(/What is the threat\?/.test(prompt), "threat drill is offered: " + prompt.slice(0, 110));
-  const stored = await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem("chess-coach-games-v1")))[0]);
+  const stored = (await storedGames(page))[0];
+  check(await page.evaluate(() => localStorage.getItem("chess-coach-games-v1")) === null, "games are kept in IndexedDB, not in localStorage");
   const th = stored.threats.find(t => prompt.includes("just played " + t.last_label + "."));
   check(!!th, "the drill matches a stored threat (" + stored.threats.length + " found in the game)");
   await page.click(`#tboard .sq[data-i="${sq(th.played_san ? th.accept[0].slice(2, 4) : "a1")}"]`); // a square that is not the opponent's piece: ignored
@@ -232,8 +243,10 @@ const sq = x => (8 - +x[1]) * 8 + (x.charCodeAt(0) - 97);
   await page.click("#p-hint");
   await page.waitForSelector("#pboard .sq.hint", { timeout: 20000 });
   check(true, "a hint marks the piece the engine would move");
-  await page.click("#p-resign");
+  await page.click("#p-hint"); await page.waitForTimeout(400);
+  await page.click("#p-resign"); await page.waitForTimeout(600); await page.click("#p-resign");
   check(/You stopped this game/.test(await text("#over-card")) && /stopped you 1 time/.test(await text("#over-card")), "the game summary counts the stops: " + (await text("#over-card")).slice(0, 120));
+  check(/Hints used: 1\./.test(await text("#over-card")), "asking twice about the same move is one hint: " + (await text("#over-card")).slice(0, 160));
   await page.click("#play-back");
 
   // Endgame gym: a basic mate against the engine's best defence.
@@ -243,7 +256,7 @@ const sq = x => (8 - +x[1]) * 8 + (x.charCodeAt(0) - 97);
   await yourMove();
   const kings = (await placement("#pboard")).replace(/[^KkR]/g, "").split("").sort().join("");
   check(kings === "KRRk" && /Checkmate the king/.test(await text("#view-play .panel .card")), "two-rook mate starts from a fresh position");
-  await page.click("#p-resign");
+  await page.click("#p-resign"); await page.waitForTimeout(600); await page.click("#p-resign");
   const gaveUp = await text("#over-card");
   check(/You stopped this game/.test(gaveUp) && !/XP/.test(gaveUp) && !/[1-3] of 3/.test(gaveUp), "giving up before a move earns nothing and does not count towards learning it: " + gaveUp.slice(0, 100));
   await page.click("#play-back");
@@ -259,10 +272,12 @@ const sq = x => (8 - +x[1]) * 8 + (x.charCodeAt(0) - 97);
   check((await page.textContent("#view-progress")).includes("By time control"), "progress splits by time control");
 
   // A game stored by an older version of the app is re-analysed on load.
-  await page.evaluate(() => { const k = "chess-coach-games-v1", g = JSON.parse(localStorage.getItem(k)); Object.values(g).forEach(x => { delete x.v; delete x.threats; x.coach_notes = "keep me"; }); localStorage.setItem(k, JSON.stringify(g)); });
+  await page.evaluate(() => new Promise(res => { const rq = indexedDB.open("chess-coach"); rq.onsuccess = () => { const db = rq.result, st = db.transaction("games", "readwrite").objectStore("games"), all = st.getAll(); all.onsuccess = () => { all.result.forEach(x => { delete x.v; delete x.threats; x.coach_notes = "keep me"; st.put(x); }); }; st.transaction.oncomplete = () => { db.close(); res(); }; }; }));
   await page.reload();
-  await page.waitForFunction(() => { const g = Object.values(JSON.parse(localStorage.getItem("chess-coach-games-v1")))[0]; return g.v >= 2 && Array.isArray(g.threats); }, null, { timeout: 120000 });
-  const up = await page.evaluate(() => { const g = Object.values(JSON.parse(localStorage.getItem("chess-coach-games-v1")))[0]; return { notes: g.coach_notes, hidden: document.querySelector("#work-banner").hidden }; });
+  let upg = null;
+  for (let k = 0; k < 240 && !(upg && upg.v >= 2 && Array.isArray(upg.threats)); k++) { await page.waitForTimeout(500); upg = (await storedGames(page))[0]; }
+  const up = { notes: upg.coach_notes, hidden: await page.evaluate(() => document.querySelector("#work-banner").hidden) };
+  check(upg.v >= 2 && Array.isArray(upg.threats), "a game stored by an older version is analysed again");
   check(up.notes === "keep me", "old game upgraded in place, coach notes kept");
   await page.waitForFunction(() => document.querySelector("#work-banner").hidden, null, { timeout: 10000 });
 
