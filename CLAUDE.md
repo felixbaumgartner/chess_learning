@@ -105,7 +105,8 @@ disk the engine cannot start.
   no claim about material ("which is the problem", "was stronger"). A fork, pin, skewer or discovery is named
   only when the printed moves cash it in (`motif_pays`, `motifPays`). The first capture is named while it is
   more than half of what the line loses, and a hung piece is told by the line where the line keeps less than
-  the exchange on its square.
+  the exchange on its square. A piece the engine's line only takes some moves later (`piece_left_to_take`,
+  `pieceLeftToTake`) is told with that line and its count, never as if it went at once.
 - `tests/fixtures/describe_cases.json` holds fixed engine answers and the one sentence both twins must make
   of them (an engine prints a different line from one run to the next, so wording is not tested on live
   lines); `tools/describe_fixture.py` records it again from the Python twin after a deliberate change.
@@ -131,7 +132,10 @@ disk the engine cannot start.
   move was last put in front of the player, so a round does not serve the same few moves day after day.
 - A "what can be taken?" board is only shown after the engine agrees with the count on the squares
   (`visionCaptures` asks, `visionHolds` reads the answer): every capture is searched and so is the best move
-  that takes nothing. Whatever it cannot tell is a no.
+  that takes nothing. Whatever it cannot tell is a no. A round has at most one board where nothing can be
+  taken, and the spare boards of the "hanging" task all have an answer.
+- A ticked tactics block remembers the theme that was done (`completeBlock` stores it in `blocks.pack`;
+  "mixed" for a mixed set), so the workout does not change its theme after the fact on another device.
 - In the endgames where the player has to hold a draw the engine does not play its first line (every move scores
   the same there, so it would shuffle or give its pawn away): `pressTries` and `pressMove` make it push the pawn
   with the king beside it and never leave anything to be taken, while still playing its best move as soon as it
@@ -151,8 +155,15 @@ disk the engine cannot start.
 - What a pack explanation says must be countable on the board: the printed line is played out move by move
   until the position is quiet (`play_out`), what is won is counted on exactly that line and said in pieces
   (`haul`, `in_words`), a fork, pin or skewer is only named when the line cashes it in (`motif_pays`), and
-  "back-rank mate" only for the textbook one. `tests/js/test_gym.js` counts every record again with its own
-  code and re-checks a sample against the engine: a miner change that breaks a claim fails there.
+  "back-rank mate" only for the textbook one. The capture that cashes a motif in has to win by itself: the
+  man taken is worth more than the piece taking it, or it is not taken back (a skewer that only trades rooks
+  is a combination). A line is not quiet while the piece that made the last capture is taken a few moves
+  later without having moved (`trapped`: the knight in the corner). Where the printed line ends with that
+  piece standing where taking it back would seem to undo the gain, the text adds why it fails ("Taking back
+  does not help: ... wins ... in all", `refuted_take`). Lookalikes are the same piece to the same square in a
+  position that differs on at most 12 squares (`idea`, `without_lookalikes`). `tests/test_mine_pack.py` holds
+  known answers for these rules; `tests/js/test_gym.js` counts every record again with its own code and
+  re-checks a sample against the engine: a miner change that breaks a claim fails there.
 - Pins and skewers are mined as two themes and trained as one set (`PACK_JOIN` in `gym.js`): self-play turns
   up too few of either for a set of its own (`MIN_THEME`).
 - The safety net must never give a wrong explanation: a stop is only shown after a second, deeper search agrees,
@@ -160,7 +171,10 @@ disk the engine cannot start.
   A stop does not wait for lost winning chances alone (`judge`): a move that plainly gives a piece away or
   walks into a short mate is stopped too (`gave`, `mated`), with the drop in the score that is asked for
   sliding with how lopsided the position already was; a sound move that leaves a piece where it can be taken
-  gets the deeper look anyway (`look`), and only that reading decides.
+  gets the deeper look anyway (`look`), and only that reading decides. What a move gives away is counted on
+  the engine's line after it; when the reply takes the piece that just moved or one left hanging, that
+  capture decides, and a long line that never calms down is read at its last closed count within eight
+  plies, not at its far end.
   The same goes for every drill: a move that differs from the stored answer is checked by the engine before it
   is called wrong, "could not check" is never shown as "wrong", and a strong move is described by what it does
   on the board (`strongFacts`: mate, the piece it takes, the motif), never by a guess at what it wins.
@@ -194,7 +208,15 @@ disk the engine cannot start.
   looked at. Settings are merged three ways (`Gym.mergeSettings`: the copy this tab started from, this tab,
   the stored copy). A coach review is never replaced by nothing, on either side. When neither the browser
   nor the account kept something, `#store-banner` says so on every tab, and a game the browser could not
-  keep is sent again until the account has it; "saved" is only said when it is true.
+  keep is sent again until the account has it; "saved" is only said when it is true. Settings, trainer
+  progress and workout state that neither side kept are retried every 15 seconds (`stateLoose`) and named in
+  the banner. A settings write that reaches the account after it was given up on (`tok.lost`) is set right
+  by sending the newer settings again. A game is only taken as deleted elsewhere when this browser holds it
+  (`heldIds`) and never sent it, and a deletion is forgotten only once both the account and this browser
+  have dropped the game.
+- On a phone the page scrolls just far enough to show what needs an answer (`headIntoView` when a run or a
+  game starts, `revealRange` for a verdict, a stop or the end of a game), never past the view's heading; the
+  board's size is bounded by the screen's height as well as its width.
 - Stored state is read defensively: `Core.usableGame`, `Gym.normalise` and `Gym.cleanSettings` keep what is
   readable. A game record that is cut off is analysed again from its PGN.
 - A PGN is read by `readGamesReport` (`read_games_report` in `chesscoach/pgnio.py`, same rules): variant

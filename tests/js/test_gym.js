@@ -456,7 +456,7 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
       words: (a, b) => (promoted || !a.length || tangled(a) || tangled(b) ? "material" : men(a) + (b.length ? " for " + men(b) : "")) };
   }
   // "…: 23...Rxd1+ 24. Kc2 Rxf3." -> ["Rxd1+", "Kc2", "Rxf3"]
-  const printedLine = text => text.replace(/ A back-rank mate\.$/, "").replace(/\.$/, "").split(": ").pop().split(/\s+/).map(t => t.replace(/^\d+\.(\.\.)?/, "")).filter(Boolean);
+  const printedLine = text => text.replace(/ A back-rank mate\.$/, "").replace(/ Taking back does not help: .*$/, "").replace(/\.$/, "").split(": ").pop().split(/\s+/).map(t => t.replace(/^\d+\.(\.\.)?/, "")).filter(Boolean);
   // The mate taught as "back rank": king on its own first rank, a rook or queen checking along it, its own men on every square in front of it.
   function backRank(ch) {
     const loser = ch.turn(), rows = ch.board(), r = loser === "w" ? 7 : 0, f = rows[r].findIndex(c => c && c.type === "k" && c.color === loser);
@@ -508,6 +508,21 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
         }
         assert(f.gain >= 2, r.id + ": the printed line ends only " + f.gain + " up: " + r.x);
         assert(r.x.includes(" wins " + f.words(f.took, f.lost)), r.id + ": the line wins " + f.words(f.took, f.lost) + ", the text says: " + r.x);
+        // A line that ends with the winning piece where it can be taken says why taking it fails, and that line
+        // is counted too: from the puzzle position, through the printed line and the recapture.
+        const back = / Taking back does not help: (.*) wins (.*) in all\.$/.exec(r.x);
+        const lastTo = (() => { const ch = Core._.board(p.fen); let mv = null; san.forEach(x => { mv = ch.move(x); }); return mv; })();
+        if (lastTo && lastTo.color === p.side && f.end.turn() !== p.side) {
+          // Only a recapture that takes back what the line claims: a pawn that took a queen has still won it.
+          const grab = f.end.moves({ verbose: true }).some(m => m.to === lastTo.to && m.captured && Core._.see(f.end, m) > 0 && f.gain - Core._.see(f.end, m) < 2);
+          assert(!grab || back, r.id + ": the printed line leaves its last piece to be taken, and the text does not say why that fails: " + r.x);
+        }
+        if (back) {
+          const more = back[1].split(/\s+/).map(t => t.replace(/^\d+\.(\.\.)?/, "")).filter(Boolean), g = follow(p.fen, san.concat(more), p.side);
+          assert(g, r.id + ": the line after taking back is not legal: " + r.x);
+          assert(g.gain >= f.gain, r.id + ": taking back loses less than the printed line: " + r.x);
+          assert.strictEqual(back[2], g.words(g.took, g.lost), r.id + ": what taking back loses in all");
+        }
       }
       for (const r of pack.safe) {
         const f = follow(r.pre, [r.mv].concat(r.re), Core._.turnOf(r.pre));

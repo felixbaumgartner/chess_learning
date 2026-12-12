@@ -82,15 +82,26 @@ const SETTINGS = { usernames: ["Tester"], start_rating: 1050, target_rating: 150
       // Paste a game and wait until its review is on screen.
       add: async pgn => { await h.paste(pgn); await page.waitForSelector("#rboard", { timeout: 300000 }); await page.waitForTimeout(600); },
       look: () => page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); }),
+      // Delete the game against `opp` from the Games tab.
+      del: async opp => {
+        await page.click("#tab-games"); await page.waitForTimeout(250);
+        if (await page.locator("#back").count()) { await page.click("#back"); await page.waitForTimeout(150); }
+        await page.locator("#view-games tr[data-g]", { hasText: opp }).locator("button").click();
+        await page.waitForSelector("#del-game"); await page.click("#del-game"); await page.click("#del-game"); await page.waitForTimeout(400);
+      },
+      goal: async () => { await page.click("#tab-add"); await page.waitForSelector("#set-target"); return page.inputValue("#set-target"); },
+      setGoal: async rating => { await page.click("#tab-add"); await page.waitForSelector("#set-target"); await page.fill("#set-target", String(rating)); await page.click("#set-save"); },
       close: () => (opts.ctx ? page.close() : ctx.close())
     };
     return h;
   }
   // A stand-in for the account's database, shared by every profile opened with its `before`.
-  //   onCall(op, path) may return "fail" (the request is refused) or "hang" (it never answers).
-  function account(onCall) {
-    const db = new Map(), state = { on: true };
-    const MOCK = () => {
+  //   onCall(op, path, data) may return "fail" (the request is refused), "hang" (it never answers) or { delay: ms } (it is
+  //   carried out and answered that much later; state.late counts those that have landed).
+  //   opts.sample: the page may also ask Claude for a coach review.
+  function account(onCall, opts) {
+    const db = new Map(), state = { on: true, late: 0 };
+    const MOCK = withSample => {
       const call = (op, p, d) => window.__dbcall(op, p, d === undefined ? null : JSON.stringify(d)).then(r => {
         if (r === "__FAIL__") throw new Error("the store is unavailable");
         if (r === "__HANG__") return new Promise(() => {});
@@ -98,16 +109,21 @@ const SETTINGS = { usernames: ["Tester"], start_rating: 1050, target_rating: 150
       });
       const snap = v => ({ exists: v != null, data: () => v });
       const store = { doc: p => ({ get: () => call("get", p).then(snap), set: d => call("set", p, d), "delete": () => call("del", p) }), collection: c => ({ limit: () => ({ get: () => call("list", c).then(xs => ({ docs: xs.map(snap) })) }) }) };
-      window.claude = { use: name => name === "db" ? Promise.resolve(store) : Promise.reject(new Error("no " + name)) };
+      const sample = (prompt, o) => { const text = "Coach review: watch your loose pieces."; if (o && o.onText) o.onText({ text: text }); return Promise.resolve({ text: text }); };
+      window.claude = { use: name => name === "db" ? Promise.resolve(store) : name === "sample" && withSample ? Promise.resolve(sample) : Promise.reject(new Error("no " + name)) };
     };
     const before = async ctx => {
-      await ctx.exposeBinding("__dbcall", (src, op, p, d) => {
-        const verdict = state.on && onCall ? onCall(op, p) : null;
+      await ctx.exposeBinding("__dbcall", async (src, op, p, d) => {
+        let verdict = state.on && onCall ? onCall(op, p, d) : null;
+        const late = !!verdict && typeof verdict === "object";
+        if (late) { await new Promise(r => setTimeout(r, verdict.delay)); verdict = null; }
         if (verdict === "fail") return "__FAIL__";
         if (verdict === "hang") return "__HANG__";
-        return op === "get" ? (db.has(p) ? db.get(p) : null) : op === "set" ? (db.set(p, d), null) : op === "del" ? (db.delete(p), null) : JSON.stringify([...db.keys()].filter(k => k.startsWith(p + "/")).map(k => JSON.parse(db.get(k))));
+        const out = op === "get" ? (db.has(p) ? db.get(p) : null) : op === "set" ? (db.set(p, d), null) : op === "del" ? (db.delete(p), null) : JSON.stringify([...db.keys()].filter(k => k.startsWith(p + "/")).map(k => JSON.parse(db.get(k))));
+        if (late) state.late++;
+        return out;
       });
-      await ctx.addInitScript(MOCK);
+      await ctx.addInitScript(MOCK, !!(opts && opts.sample));
     };
     const put = (p, v) => db.set(p, JSON.stringify(v));
     put("state/settings", SETTINGS);
@@ -642,6 +658,152 @@ const SETTINGS = { usernames: ["Tester"], start_rating: 1050, target_rating: 150
     await h.page.evaluate(({ key, old }) => { localStorage.setItem(key, JSON.stringify({ [old.id]: old })); }, { key: LS.games, old: Object.assign({}, A, { analysed_at: "2026-11-01T10:00:00.000Z", opponent_name: "StaleCopy" }) });
     await h.again();
     check((await h.listed()) === "OldRival", "an older copy of a game left in localStorage does not replace the newer one in IndexedDB");
+    await h.close();
+  }
+
+  // ---- this browser keeps nothing and the account stops taking writes: settings and progress are not called saved ----
+  {
+    const refuse = { on: false };
+    const acc = account((op, p) => refuse.on && op !== "list" ? "fail" : null);
+    const h = await open([], null, { before: async ctx => {
+      await acc.before(ctx);
+      await ctx.addInitScript(() => {
+        Object.defineProperty(window, "localStorage", { get() { throw new DOMException("The operation is insecure.", "SecurityError"); } });
+        Object.defineProperty(window, "indexedDB", { get() { throw new DOMException("The operation is insecure.", "SecurityError"); } });
+      });
+    } });
+    await h.ready(); await h.page.waitForTimeout(1500);
+    refuse.on = true;
+    await h.setGoal(1650);
+    check(await until(async () => /^Not saved yet/.test(await h.text("#set-note")), 5000), "with nothing kept in this browser, a goal the account refuses is said to be not saved yet (" + (await h.text("#set-note")).slice(0, 40) + ")");
+    await h.page.click("#tab-trainer"); await h.page.waitForSelector('[data-run="safe"]', { timeout: 30000 });
+    await h.page.click('[data-run="safe"]');
+    for (let i = 0; i < 2; i++) {
+      await h.page.waitForSelector("[data-safe]", { timeout: 8000 }); await h.page.click('[data-safe="safe"]'); await h.page.waitForTimeout(250);
+      if (await h.has("#next")) { await h.page.click("#next"); await h.page.waitForTimeout(200); }
+    }
+    const warned = await until(async () => (await h.page.locator("#store-banner").isVisible()) && /Not saved yet: your goal and settings and your training progress/.test(await h.text("#store-banner")), 10000);
+    check(warned, "the warning across the page names the settings and the training progress the account has not taken");
+    refuse.on = false;
+    check(await until(() => (acc.get("state/settings") || {}).target_rating === 1650 && !!acc.get("state/gym"), 40000), "the app keeps offering them, and the account takes the goal and the progress without the page being touched");
+    check(warned && await until(async () => !(await h.page.locator("#store-banner").isVisible())), "and the warning goes away");
+    await h.close();
+  }
+
+  // ---- a deletion another tab is waiting to pass on survives this tab being looked at, or saving the details ----
+  for (const how of ["looked at", "save"]) {
+    const off = { on: false };
+    // "looked at": the account takes everything but deletions. "save": it takes nothing at all.
+    const acc = account((op, p) => how === "save" ? (off.on ? "fail" : null) : op === "del" ? "fail" : null);
+    acc.put("games/" + A.id, A); acc.put("games/" + Bg.id, Bg);
+    const one = await open([A, Bg], { [LS.sync]: { sent: { [A.id]: 1, [Bg.id]: 1 }, gone: {}, cfg: false } }, { before: acc.before });
+    await one.ready(); await one.page.waitForTimeout(800);
+    const two = await open(null, null, { ctx: one.ctx });
+    await two.ready(); await two.page.waitForTimeout(800);
+    off.on = true;
+    await one.del("MidRival");
+    const pending = acc.games() === ID(0) + ", " + ID(2) && !!((await one.ls(LS.sync)).gone || {})[ID(2)];
+    if (how === "save") { await two.page.click("#tab-add"); await two.page.waitForSelector("#set-save"); await two.page.click("#set-save"); await two.page.waitForTimeout(600); }
+    else { await two.look(); await two.page.waitForTimeout(1500); }
+    check(pending && !!((await one.ls(LS.sync)).gone || {})[ID(2)], how === "save" ? "saving the details in a second tab keeps on record a deletion the account has not been told of" : "a second tab looked at again keeps on record a deletion the account has not been told of");
+    off.on = false; acc.state.on = false;
+    await two.close();
+    await one.again(); await one.page.waitForTimeout(800);
+    check((await one.listed()) === "OldRival" && await until(() => acc.games() === ID(0)), "at the next visit the game deleted in the first tab is not listed, and the account no longer holds it (" + how + ")");
+    await one.close();
+  }
+
+  // ---- a tab that opened while the account did not answer, after another tab deleted a game ----
+  {
+    const off = { on: false };
+    const acc = account(() => off.on ? "fail" : null);
+    acc.put("games/" + A.id, A); acc.put("games/" + Bg.id, Bg);
+    const one = await open([A, Bg], { [LS.sync]: { sent: { [A.id]: 1, [Bg.id]: 1 }, gone: {}, cfg: false } }, { before: acc.before });
+    await one.ready(); await one.page.waitForTimeout(800);
+    off.on = true;
+    const two = await open(null, null, { ctx: one.ctx });
+    await two.ready(); await two.page.waitForTimeout(800);
+    off.on = false;
+    await one.del("MidRival"); await one.page.waitForTimeout(800);
+    const deleted = acc.games() === ID(0);
+    await two.look(); await two.page.waitForTimeout(2500);
+    check(deleted && acc.games() === ID(0) && (await two.listed()) === "OldRival", "a tab that opened while the account did not answer drops a game another tab deleted, instead of uploading it again");
+    await two.close();
+    await one.again(); await one.page.waitForTimeout(800);
+    check((await one.listed()) === "OldRival" && acc.games() === ID(0), "and the game stays deleted at the next visit");
+    await one.close();
+  }
+
+  // ---- a game IndexedDB refused at first is kept in localStorage; its coach review then goes to IndexedDB ----
+  {
+    const acc = account(() => "fail", { sample: true });
+    const h = await open([], null, { before: async ctx => {
+      await acc.before(ctx);
+      await ctx.addInitScript(() => {
+        const real = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function () {
+          if (this.name === "games" && !localStorage.getItem("idb-failed-once")) { localStorage.setItem("idb-failed-once", "1"); throw new DOMException("The quota has been exceeded.", "QuotaExceededError"); }
+          return real.apply(this, arguments);
+        };
+      });
+    } });
+    await h.ready(); await h.page.waitForTimeout(500);
+    await h.add(SHORT(1, "NewRival"));
+    const fell = (await h.idb()).length === 0 && !!((await h.ls(LS.games)) || {})[ID(1)];
+    await h.page.click("#coach-go");
+    await h.page.waitForFunction(() => { const el = document.querySelector("#coach-text"); return el && !el.hidden && /watch your loose pieces/.test(el.textContent); }, null, { timeout: 20000 });
+    await h.page.waitForTimeout(600);
+    check(fell && /loose pieces/.test(((await h.idb())[0] || {}).coach_notes || "") && (await h.ls(LS.games)) == null, "a game first kept in the localStorage fallback leaves it once IndexedDB takes it with its coach review");
+    await h.again();
+    await h.page.click("#tab-games"); await h.page.waitForTimeout(250);
+    await h.page.locator("#view-games tr[data-g]").first().locator("button").click(); await h.page.waitForTimeout(500);
+    const shown = await h.page.evaluate(() => { const el = document.querySelector("#coach-text"); return el && !el.hidden ? el.textContent : ""; });
+    check(/watch your loose pieces/.test(shown) && /loose pieces/.test(((await h.idb())[0] || {}).coach_notes || ""), "and the coach review is still there at the next visit");
+    await h.close();
+  }
+
+  // ---- a settings write the account answers after the app gave up on it, landing over a newer one ----
+  {
+    let slow = 0;
+    const acc = account((op, p, d) => op === "set" && p === "state/settings" && d && JSON.parse(d).target_rating === 1600 && !slow++ ? { delay: 22000 } : null);
+    acc.put("games/" + A.id, A);
+    const h = await open([A], { [LS.sync]: { sent: { [A.id]: 1 }, gone: {}, cfg: false } }, { before: acc.before });
+    await h.ready(); await h.page.waitForTimeout(1500);
+    await h.setGoal(1600); await h.page.waitForTimeout(1000);
+    await h.setGoal(1700);
+    // The app gives up on the first write after 20 seconds and sends the second; then the first lands.
+    const landed = await until(() => acc.state.late >= 1, 40000);
+    check(landed && await until(() => (acc.get("state/settings") || {}).target_rating === 1700, 8000), "when a settings write the app gave up on lands over a newer goal, the newer goal is sent again within seconds");
+    await h.again();
+    check((await h.goal()) === "1700" && (acc.get("state/settings") || {}).target_rating === 1700, "and the next visit shows the newer goal");
+    await h.close();
+  }
+
+  // ---- a game deleted, and the page reloaded before this browser had finished deleting it ----
+  {
+    const acc = account(() => ({ delay: 400 }));
+    acc.put("games/" + A.id, A); acc.put("games/" + Bg.id, Bg);
+    const h = await open([A, Bg], { [LS.sync]: { sent: { [A.id]: 1, [Bg.id]: 1 }, gone: {}, cfg: false } }, { before: async ctx => {
+      await acc.before(ctx);
+      // While __holdDel is set, deleting a game from IndexedDB does not commit, as when the page goes away in the middle of it.
+      await ctx.addInitScript(() => {
+        const real = IDBObjectStore.prototype["delete"];
+        IDBObjectStore.prototype["delete"] = function () { if (window.__holdDel && this.name === "games") { this.transaction.abort(); return undefined; } return real.apply(this, arguments); };
+      });
+    } });
+    await h.ready(); await h.page.waitForTimeout(2500);
+    await h.page.click("#tab-games");
+    await h.page.locator("#view-games tr[data-g]", { hasText: "MidRival" }).locator("button").click();
+    await h.page.waitForSelector("#del-game");
+    await h.page.evaluate(() => { window.__holdDel = true; });
+    await h.page.click("#del-game"); await h.page.click("#del-game");
+    await h.page.reload();
+    await h.page.waitForFunction(() => document.querySelector("#view-today .workout") || document.querySelector("#view-games table"), null, { timeout: 60000 });
+    await h.page.waitForTimeout(2500);
+    check((await h.listed()) === "OldRival" && ids(await h.idb()) === ID(0), "a game deleted just before a reload, before this browser had finished deleting it, stays deleted here");
+    check(await until(() => acc.games() === ID(0)), "and in the account");
+    await h.again(); await h.page.waitForTimeout(1500);
+    check((await h.listed()) === "OldRival" && acc.games() === ID(0), "and at the visit after that");
     await h.close();
   }
 

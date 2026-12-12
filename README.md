@@ -157,9 +157,12 @@ The pack holds three kinds of record:
 What an explanation says can be counted on the board. The line it prints is played move by move, each one the
 engine's choice in the position it is played in, until the position is quiet. What is won is counted on exactly
 that line and said in pieces ("wins a rook for a bishop"). A move is called a fork, pin or skewer only when the
-line cashes it in that way, and a mate is called a back-rank mate only when it is the textbook one. Near
-duplicates from the same opening are left out. `tests/js/test_gym.js` checks all of this again for every
-record, without the miner's code.
+line cashes it in that way, with a capture that wins something by itself (a skewer that only trades rooks is a
+combination), and a mate is called a back-rank mate only when it is the textbook one. A piece that takes and is
+then trapped is followed until it is lost. When the line ends with the winning piece where it looks as if it can
+simply be taken back, the explanation adds the line that shows why that fails. Near duplicates (the same piece
+to the same square from the same opening) are left out. `tests/test_mine_pack.py` holds known answers for these
+rules, and `tests/js/test_gym.js` checks every record again without the miner's code.
 
 "Safe or blunder?" should not be answerable by a rule of thumb, so the choice of records works against three
 of them. Half the moves on each side are captures. Nearly every losing capture is a bigger piece taking a

@@ -201,7 +201,7 @@ def play_out(board: chess.Board, start: list[chess.Move], pov: chess.Color, min_
             return line, balance(b, pov) - base, True
         ev = lines(b, LINE_DEPTH, 1)
         nxt = ev[0]["pv"][0] if ev else None
-        if nxt is not None and len(line) >= min_plies and is_quiet(b, nxt):
+        if nxt is not None and len(line) >= min_plies and is_quiet(b, nxt) and not trapped(board, line, pov, ev[0]["pv"]):
             return line, balance(b, pov) - base, True
         if nxt is None or len(line) >= max_plies:
             break
@@ -209,6 +209,34 @@ def play_out(board: chess.Board, start: list[chess.Move], pov: chess.Color, min_
         line.append(nxt)
     pending = best_capture_see(b)
     return line, balance(b, pov) - base + (pending if b.turn == pov else -pending), False
+
+
+def trapped(board: chess.Board, line: list[chess.Move], pov: chess.Color, pv: list[chess.Move], within: int = 4) -> bool:
+    """Is the piece that made `pov`'s last capture on `line` (played from `board`) taken within `within`
+    plies of the engine's line `pv` from the end of it, without having moved? A knight that takes a rook
+    in the corner and cannot get out is lost two moves on, with nothing captured in between: the play has
+    not calmed down, whatever the next move is."""
+    b = board.copy(stack=False)
+    sq = None
+    for mv in line:
+        if b.turn == pov and b.is_capture(mv):
+            sq = mv.to_square
+        elif sq is not None and mv.from_square == sq:
+            sq = None  # it moved on (or, if the other side moved from there, it was taken)
+        elif sq is not None and mv.to_square == sq:
+            sq = None
+        b.push(mv)
+    if sq is None or b.color_at(sq) != pov:
+        return False
+    for mv in pv[:within]:
+        if mv not in b.legal_moves:
+            return False
+        if b.turn == pov and mv.from_square == sq:
+            return False  # it gets out
+        if b.turn != pov and mv.to_square == sq:
+            return True
+        b.push(mv)
+    return False
 
 
 def to_last_take(board: chess.Board, line: list[chess.Move], keep: int) -> list[chess.Move]:
@@ -221,6 +249,38 @@ def to_last_take(board: chess.Board, line: list[chess.Move], keep: int) -> list[
             last = i + 1
         b.push(mv)
     return line[:max(keep, last)]
+
+
+def refuted_take(board: chess.Board, line: list[chess.Move], pov: chess.Color, gain: int) -> tuple[str, str] | None | bool:
+    """The printed line can end with `pov`'s piece standing where the other side can take it back, and so
+    seem to give back what it claims, because the engine's reply was a quiet move: taking it loses more. Then the reader needs that too, or the line
+    reads as a piece left hanging. Returns (the line after taking it, what `pov` wins in all from
+    `board`), None when there is nothing to take, and False when taking it cannot be shown to fail
+    (no quiet end, or `pov` comes out with less than `gain`, what the printed line wins): such a
+    puzzle is left out."""
+    end = board.copy(stack=False)
+    for mv in line:
+        end.push(mv)
+    if end.turn == pov or end.is_game_over():
+        return None
+    last = line[-1]
+    # Only a recapture that, counted on the board, takes back what the line claims: a pawn that takes a queen
+    # and is taken back has still won a queen, and needs no word.
+    grabs = [m for m in end.legal_moves if m.to_square == last.to_square and see(end, m) > 0 and gain - see(end, m) < 2]
+    if not grabs:
+        return None
+    grab = max(grabs, key=lambda m: (see(end, m), VALUES[captured_piece_type(end, m)]))
+    more, _, quiet = play_out(end, [grab], pov, 1)
+    if not quiet:
+        return False
+    more = to_last_take(end, more, 1)
+    full = line + more
+    after = board.copy(stack=False)
+    for mv in full:
+        after.push(mv)
+    if balance(after, pov) - balance(board, pov) < max(2, gain):
+        return False
+    return variation_san(end, more, len(more)), in_words(*haul(board, full, pov)) or "material"
 
 
 def haul(board: chess.Board, line: list[chess.Move], pov: chess.Color) -> tuple[list[int], list[int], bool]:
@@ -288,7 +348,9 @@ def motif_pays(board: chess.Board, line: list[chess.Move], motif: str) -> bool:
     Fork: the forking piece is not simply taken, and it is the piece that then takes one of the men it
     attacked, on the square where that man stood. Skewer: the same piece takes the man in front or the
     one behind it. Pin: the pinned man is taken where it stands (by anything), or the pinning piece takes
-    the man behind it. Anything else the line wins is a combination, not this idea.
+    the man behind it. That capture has to win by itself: the man taken is worth more than the piece
+    taking it, or the line does not take back on that square. Anything else the line wins is a
+    combination, not this idea.
     """
     if len(line) < 3:
         return False
@@ -311,7 +373,8 @@ def motif_pays(board: chess.Board, line: list[chess.Move], motif: str) -> bool:
             anyone, mine = {front}, {behind}
         else:
             mine = {front, behind}
-    for mv in line[1:]:
+    rest = line[1:]
+    for i, mv in enumerate(rest):
         if mv not in b.legal_moves:
             return False
         if b.turn != solver:
@@ -321,7 +384,12 @@ def motif_pays(board: chess.Board, line: list[chess.Move], motif: str) -> bool:
             anyone.discard(mv.from_square)
         else:
             if b.is_capture(mv) and (mv.to_square in anyone or (mv.from_square == here and mv.to_square in mine)):
-                return True
+                # The cash-in has to win by itself: the man taken is worth more than the piece taking it, or
+                # it is not taken back. A rook that takes a defended rook and is taken back has only traded,
+                # and whatever the line wins then comes from something else.
+                gained = VALUES[captured_piece_type(b, mv)] > VALUES[b.piece_type_at(mv.from_square)]
+                retaken = i + 1 < len(rest) and rest[i + 1].to_square == mv.to_square
+                return gained or not retaken
             if mv.from_square == here:
                 return False  # it went somewhere else: whatever is won, it is not this idea
         b.push(mv)
@@ -454,6 +522,9 @@ def build_puzzle(pre: chess.Board, last: chess.Move, win_before: float | None, m
             return None
         line = to_last_take(board, line, len(sol))
         what = in_words(*haul(board, line, solver)) or "material"
+        refuted = refuted_take(board, line, solver, gain)
+        if refuted is False:
+            return None
 
     # Theme: what the first move is, on the board, and only when the line bears it out.
     motif = detect_motif(board, m1)
@@ -496,6 +567,8 @@ def build_puzzle(pre: chess.Board, last: chess.Move, win_before: float | None, m
         text = f"{label} is a discovered attack that wins {what}: {shown}."
     else:
         text = f"{label} wins {what} by force: {shown}."
+    if not mate and refuted:
+        text += f" Taking back does not help: {refuted[0]} wins {refuted[1]} in all."
     rec = {
         "pre": pre.fen(),
         "last": last.uci(),
@@ -800,10 +873,23 @@ def _squares(fen: str) -> str:
     return out
 
 
+def idea(fen: str, uci: str, first: str | None = None) -> str:
+    """What a move is, for telling lookalikes apart: the piece and the square it goes to ("R@a8", "q@g2"),
+    not the square it comes from, so the same mate with the rook starting elsewhere is the same idea.
+    `first` is a move played before it (a puzzle's `last`)."""
+    b = chess.Board(fen)
+    if first:
+        b.push(chess.Move.from_uci(first))
+    mv = chess.Move.from_uci(uci)
+    piece = b.piece_at(mv.from_square)
+    return (piece.symbol() if piece else "?") + "@" + chess.square_name(mv.to_square) + (chess.piece_symbol(mv.promotion) if mv.promotion else "")
+
+
 def without_lookalikes(records: list[dict], move_of, seen: dict[str, list[str]], within: int = 12) -> list[dict]:
     """The same trap from the same opening turns up in game after game with a pawn moved here or there.
-    One of each is enough: a record is left out when an earlier one has the same move in a position that
-    differs on at most `within` squares. `seen` carries the earlier ones across calls."""
+    One of each is enough: a record is left out when an earlier one has the same idea (`idea`: the same
+    piece to the same square) in a position that differs on at most `within` squares. `seen` carries
+    the earlier ones across calls."""
     out = []
     for r in records:
         sq, mv = _squares(r["pre"]), move_of(r)
@@ -862,7 +948,7 @@ def build_pack(found: dict, sound: dict, losing: dict, args) -> str:
     behind = lambda r: balance(chess.Board(r["pre"]), chess.Board(r["pre"]).turn) < 0  # noqa: E731
     with mp.Pool(args.workers, initializer=_final_init) as pool:
         seen: dict[str, list[str]] = {}
-        every = without_lookalikes(queue("p", found), lambda r: r["sol"][0], seen)
+        every = without_lookalikes(queue("p", found), lambda r: idea(r["pre"], r["sol"][0], r["last"]), seen)
         by_theme = confirm(pool, "p", {t: [p for p in every if p["t"] == t] for t in THEMES}, {t: args.per_theme for t in THEMES}, lambda r: r["t"])
 
         # Sound moves: captures and quiet moves. Two rules of thumb would answer the captures without a look
@@ -873,7 +959,7 @@ def build_pack(found: dict, sound: dict, losing: dict, args) -> str:
         # by the side that is behind are held to about a third on the sound side, and the losing captures
         # get the same share.
         seen = {}
-        safe_all = without_lookalikes(queue("s", sound), lambda r: r["mv"], seen)
+        safe_all = without_lookalikes(queue("s", sound), lambda r: idea(r["pre"], r["mv"]), seen)
         kinds: dict[str, list[dict]] = {k: [] for k in ("down", "down-back", "plain", "take-back", "quiet")}
         for r in safe_all:
             kinds[capture_kind(r)].append(r)
@@ -883,7 +969,7 @@ def build_pack(found: dict, sound: dict, losing: dict, args) -> str:
         safe.update(confirm(pool, "s", {k: kinds[k] for k in ("down-back", "plain", "take-back")}, {"down-back": n, "plain": 2 * n, "take-back": n // 2}, capture_kind))
 
         seen = {}
-        bad_all = without_lookalikes(queue("b", losing), lambda r: r["mv"], seen)
+        bad_all = without_lookalikes(queue("b", losing), lambda r: idea(r["pre"], r["mv"]), seen)
         groups = {"take-back": [r for r in bad_all if behind(r)], "capture": [r for r in bad_all if not behind(r)]}
         taken = [r for k in ("down", "down-back", "plain", "take-back") for r in safe[k]]
         back = round(args.bad * sum(1 for r in taken if r.get("_behind")) / len(taken)) if taken else args.bad // 4
