@@ -686,7 +686,7 @@ const openBlock = key => todayPlan().blocks.find(x => x.key === key && !x.done &
 function blockDone(b) {
   if (!b) return 0;
   const day = dayNow();
-  let xp = Gym.completeBlock(G, day, b.key, b.xp);
+  let xp = Gym.completeBlock(G, day, b.key, b.xp, b.key === "pack" ? b.theme || "mixed" : null);
   if (todayPlan().complete) xp += Gym.completeBlock(G, day, "all", 50);
   return xp;
 }
@@ -769,12 +769,14 @@ function vetVision(p) {
 }
 function primeVision(run) {
   const spare = run.spare = safely(() => Gym.visionSpares(Gym.visionPositions(X.games, PACK), run.queue, dayNow() + ":vision:" + G.runs), { hanging: [], loose: [] });
-  let chain = Promise.resolve();
+  let chain = Promise.resolve(), nones = 0;
   run.queue.filter(p => p.task === "hanging").forEach(p => {
     p.ready = chain = chain.then(async () => {
       for (let cand = p, k = 0; cand && k < 4 && R === run; k++, cand = spare.hanging.shift()) {
         const holds = await vetVision(cand);
-        if (holds) return cand;
+        // One board a run whose answer is "none": more, and pressing "There are none" every time would mostly be right.
+        if (holds && !cand.answer.length && nones >= 1) continue;
+        if (holds) { if (!cand.answer.length) nones++; return cand; }
         if (holds === null) return null;   // the engine could not be asked: no point in asking it about the spares
       }
       return null;

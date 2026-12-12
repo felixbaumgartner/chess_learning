@@ -123,6 +123,28 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
     assert(items.length >= 2 && items.every(x => x.kind === "vision" && x.prompt));
   });
 
+  await test("daily workout: a ticked tactics line keeps the theme that was done", async () => {
+    const G = Gym.newState(), themes = { hanging: 50, mate1: 40, fork: 30, pin: 30 }, day = "2026-12-09";
+    const ctx = fresh => ({ day, hasGames: true, due: 0, counts: {}, focus: ["allowed_tactic"], packThemes: themes, packLeft: fresh, packFresh: fresh, G, endgame: null });
+    const before = Gym.dailyPlan(ctx({ hanging: 20, mate1: 20, fork: 6, pin: 20 })).blocks.find(b => b.key === "pack");
+    assert.strictEqual(before.theme, "fork");
+    Gym.completeBlock(G, day, "pack", 40, before.theme);
+    // The run used up the new forks: today's choice would now be another theme. The ticked line still says forks.
+    const after = Gym.dailyPlan(ctx({ hanging: 20, mate1: 20, fork: 0, pin: 20 })).blocks.find(b => b.key === "pack");
+    assert(after.done && after.theme === "fork" && after.title === "Tactics: forks" && /errors that cost you most/.test(after.detail), JSON.stringify(after));
+    // A merge with another copy of the day keeps what was done.
+    const other = Gym.newState(); Gym.completeBlock(other, day, "deck", 30);
+    const m = Gym.merge(G, other, day), m2 = Gym.merge(other, G, day);
+    assert.strictEqual(m.days[day].blocks.pack, "fork"); assert.strictEqual(m2.days[day].blocks.pack, "fork"); assert.strictEqual(m.days[day].blocks.deck, 1);
+    // A mixed run stays a mixed run once done, and an older tick (1) is read as before.
+    const H = Gym.newState(); Gym.completeBlock(H, day, "pack", 40, "mixed");
+    const mx = Gym.dailyPlan({ ...ctx({ hanging: 20, mate1: 20, fork: 20, pin: 20 }), G: H }).blocks.find(b => b.key === "pack");
+    assert(mx.done && mx.title === "Tactics: mixed" && !mx.theme, JSON.stringify(mx));
+    const O = Gym.newState(); Gym.completeBlock(O, day, "pack", 40);
+    assert.strictEqual(O.days[day].blocks.pack, 1);
+    assert(Gym.dailyPlan({ ...ctx({ hanging: 20, mate1: 20, fork: 20, pin: 20 }), G: O }).blocks.find(b => b.key === "pack").done);
+  });
+
   await test("daily workout: stable for the day, follows the weaknesses", async () => {
     const G = Gym.newState(), themes = { hanging: 50, mate1: 40, fork: 30, pin: 5 };
     const base = { day: "2026-12-09", hasGames: true, due: 12, counts: { punish: 6, leaks: 0, convert: 1 }, focus: ["allowed_tactic"], packThemes: themes, G, endgame: Gym.nextEndgame(G) };
@@ -624,6 +646,38 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
     assert(!Gym.judge(b5, a5, "c1b1", "w", piece).look);
   });
 
+  await test("safety net: the reply that takes a piece decides, and the end of a long shallow line does not", () => {
+    // Readings of the browser's engine, stored from a review (levels 1 and 3). The reply takes the piece the move put
+    // where it is taken; the rest of the line picks up a pawn the best line picks up too, so its count is only -2.
+    const be3 = "r1b1q1k1/1p1n1p2/p1p2bp1/P2P3p/8/1N3P2/1PP3PP/R1B2B1K w - - 0 21";
+    let j = Gym.judge({ cp: -499, mate: null, pv: ["c1d2", "f6g7", "d5c6", "d7f8", "c6b7", "c8b7", "a1e1", "e8d8"] },
+      { cp: -743, mate: null, pv: ["e8e3", "g2g4", "h5h4", "g4g5", "f6g7", "d5c6", "d7e5", "c6b7", "c8b7", "f1g2", "e3g5"] }, "c1e3", "w", be3);
+    assert(j.stop && j.gave === 3, "21.Be3 Qxe3: " + JSON.stringify(j));
+    const bb6 = "5rk1/ppp1bp2/6p1/3r4/1n2p3/4B2N/PPP1QPPP/4KB1R w K - 2 16";
+    j = Gym.judge({ cp: 489, mate: null, pv: ["a2a3", "b4c6", "h3f4", "f8d8", "f4d5", "d8d5", "h2h4", "c6d4", "e3d4", "d5d4", "c2c3"] },
+      { cp: 280, mate: null, pv: ["a7b6", "a2a3", "b4c6", "h3f4", "d5a5", "c2c3", "g6g5", "f4h5", "f8d8", "e2c2", "c6e5", "f1e2", "e5d3", "e2d3", "e4d3", "c2b3"] }, "e3b6", "w", bb6);
+    assert(j.stop && j.gave === 3, "16.Bb6 axb6, winning: " + JSON.stringify(j));
+    const bc5 = "r1b5/1p1nbp1k/p1p3p1/P6p/5P2/1N2B3/1qP3PP/3R1B1K w - - 2 27";
+    j = Gym.judge({ cp: -504, mate: null, pv: ["f1d3", "d7f6", "d1e1", "b2a3", "e3c1", "a3d6", "c1d2", "c8e6", "e1e6", "d6e6"] },
+      { cp: -765, mate: null, pv: ["d7c5", "d1e1", "b2c2", "e1e7", "c2b3", "e7e8", "h7g7", "h2h3", "b3b4", "f4f5", "c8f5", "e8a8", "b4a5"] }, "e3c5", "w", bc5);
+    assert(j.stop && j.gave >= 3, "27.Bc5 Nxc5: " + JSON.stringify(j));
+    // The reply takes a bishop, and the line takes one straight back (23.Re1 Kxh6 ... fxe5): nothing was given.
+    j = Gym.judge({ cp: -434, mate: null, pv: ["h6d2", "e5d6", "a1d1", "b7b5", "d2c3", "e8e7", "d1e1", "e7d8", "e1d1"] },
+      { cp: -508, mate: null, pv: ["h7h6", "f3f4", "e8h8", "f4e5", "c6c5", "h1g1", "d7e5", "b3c5", "e5f3", "g2f3", "h8d4", "g1h1", "d4c5"] },
+      "a1e1", "w", "r1b1q3/1p1n1p1k/p1pP2pB/P3b2p/8/1N3P2/1PP3PP/R4B1K w - - 3 23");
+    assert(!j.stop && !j.gave, "23.Re1, the engine's own first choice: " + JSON.stringify(j));
+    // A bishop that sits on b1 for eight moves of a shallow line and is taken on the last of ten counted is not what
+    // 26...Bb1 gave away (the native engine at depth 22: the a3 pawn falls whatever Black plays, and nothing else).
+    j = Gym.judge({ cp: 544, mate: null, pv: ["a2d5", "c3a3", "e7c5", "h6h5", "c5a3", "h5d5", "c8b8", "d5d3", "a3b4", "b5b6"] },
+      { cp: 608, mate: null, pv: ["c3a3", "e7c5", "a3c3", "g3e3", "c3c5", "c8b8", "h6h3", "e3e8", "d2b1", "e8d8", "h3d3"] },
+      "a2b1", "b", "2k5/1p2bp1p/7R/1PP5/5P2/p1R1P1r1/b2N2P1/3K1B2 b - - 3 26");
+    assert(!j.stop && !j.gave, "26...Bb1: " + JSON.stringify(j));
+    // A short line that ends with a recapture still due keeps its count with that capture settled: no stop.
+    j = Gym.judge({ cp: 538, mate: null, pv: ["e8f8", "c1d3", "a6d3", "d2d3", "f8f2", "c3c4", "f2h2", "g1f1", "g5h3", "f1f7", "d7d6"] },
+      { cp: 607, mate: null, pv: ["d2e1", "e4f2", "e3e8", "a6c4", "e1f2"] }, "g5e4", "b", "4r3/p1pk4/bp6/3P2n1/6P1/2P1R3/P1PK1P1B/2N3R1 b - - 4 34");
+    assert(!j.stop && !j.gave, "34...Ne4+: " + JSON.stringify(j));
+  });
+
   await test("drills from a real game: punish, safe or blunder, leaks, convert, insights", async () => {
     const pgn = fs.readFileSync(path.join(__dirname, "../fixtures/lichess_blitz.pgn"), "utf8");
     const [pg] = Core.readGames(pgn);
@@ -845,6 +899,8 @@ const SOUND = { id: "sfT1", k: "s", pre: "r5k1/pp3ppp/8/4n3/8/6P1/PP3P1P/4R1K1 w
       "r1bq1rk1/pp3ppp/3p1b2/2pP3Q/3nN3/3B4/PPP2PPP/R1B2KR1 w - - 0 1", "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"];
     const items = Gym.visionItems(fens, 2, "s"), spare = Gym.visionSpares(fens, items, "s");
     assert(spare.hanging.length >= 1 && spare.hanging.every(x => x.task === "hanging") && spare.loose.every(x => x.task === "loose"));
+    // The engine turns down boards with something to take far more often than empty ones: spares all have something.
+    assert(spare.hanging.every(x => x.answer.length > 0), JSON.stringify(spare.hanging.map(x => x.answer)));
     const usedTwice = spare.hanging.concat(spare.loose).map(x => x.fen).filter((f, i, all) => all.indexOf(f) !== i || items.some(it => it.fen === f));
     assert.deepStrictEqual(usedTwice, []);
     // A pawn that promotes with check is one way to give check, whatever it becomes.

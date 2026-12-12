@@ -571,16 +571,19 @@
   }
 
   /* Boards held back for a run of board vision: "what can be taken?" boards to put in the place of one the
-   * engine turns down, and "nothing defends it" boards (they need no engine) for when it cannot be asked. */
+   * engine turns down, and "nothing defends it" boards (they need no engine) for when it cannot be asked. The
+   * engine turns down boards with something to take far more often than empty ones (about six in ten against one
+   * in ten), so the spares are all boards with something to take, and there are six of them. */
   function visionSpares(positions, items, seed) {
     var used = {};
     (items || []).forEach(function (it) { used[it.fen] = true; });
-    function some(task, n) {
-      var list = visionItems(positions.filter(function (f) { return !used[f]; }), n, seed + ":spare:" + task, [task]);
+    function some(task, n, full) {
+      var list = visionItems(positions.filter(function (f) { return !used[f]; }), full ? n * 3 : n, seed + ":spare:" + task, [task]);
+      if (full) list = list.filter(function (it) { return it.answer.length > 0; }).slice(0, n);
       list.forEach(function (it) { it.id = "s" + it.id; used[it.fen] = true; });
       return list;
     }
-    return { hanging: some("hanging", 4), loose: some("loose", 2) };
+    return { hanging: some("hanging", 6, true), loose: some("loose", 2) };
   }
 
   /* Opening positions the player keeps getting wrong (moves 2-12), costliest first. */
@@ -789,10 +792,12 @@
     if (!practice) { s.n++; if (ok) s.ok++; s.recent = (s.recent + (ok ? "1" : "0")).slice(-30); }
     return addXp(G, key, xp == null ? (ok ? 10 : 3) : xp, "a:" + skill, 1, ok ? 1 : 0);
   }
-  function completeBlock(G, key, block, xp) {
+  /* `note`: what the block was on (the tactics theme), so that the ticked line still says what was done after the
+   * day's choice has moved on. Otherwise the tick is 1. */
+  function completeBlock(G, key, block, xp, note) {
     var d = dayOf(G, key);
     if (d.blocks[block]) return 0;
-    d.blocks[block] = 1;
+    d.blocks[block] = typeof note === "string" && note ? note : 1;
     return addXp(G, key, xp, "b:" + block);
   }
   function skillAcc(G, skill) {
@@ -857,7 +862,8 @@
       both.forEach(function (x) {
         if (!x) return;
         ["xp", "n", "ok", "sec"].forEach(function (f) { d[f] = Math.max(d[f], +x[f] || 0); });
-        Object.keys(x.blocks || {}).forEach(function (bk) { d.blocks[bk] = 1; });
+        // A tick that says what the block was on is kept as it is.
+        Object.keys(x.blocks || {}).forEach(function (bk) { if (x.blocks[bk]) d.blocks[bk] = typeof x.blocks[bk] === "string" ? x.blocks[bk] : d.blocks[bk] || 1; });
       });
       // The parts: the larger of each. Added up they can only be points that were really earned, so the day's
       // total is at least that; and at least what either copy had, parts or not.
@@ -948,6 +954,12 @@
     var fromFocus = !!choice && choice.focus;
     // The theme moves on each day the tactics block is finished, so it never locks onto a weekday.
     var theme = want.length ? want[blockDays(G, "pack", ctx.day) % want.length] : null;
+    // Done today: the line says what was done, even where finishing it used up the theme and today's choice moved on.
+    if (done.pack === "mixed") theme = null;
+    else if (typeof done.pack === "string" && PACK_THEMES[done.pack]) {
+      theme = done.pack;
+      fromFocus = (ctx.focus || []).some(function (f) { return (FOCUS_PACK[f] || []).indexOf(theme) >= 0; });
+    }
 
     // A block that was finished today stays on the list, ticked, whatever has changed since: nothing left
     // to review, games added, the last won position won. A block with nothing to run is left out.
@@ -1081,11 +1093,25 @@
       if (m) { U.push(ch, m); hang = U.hangingPieces(ch, color); }
       var stood = Math.abs(U.cpFor(before, color)), need = stood <= 300 ? 150 : stood >= 450 ? 60 : 150 - (stood - 300) * 0.6;
       if (U.cpFor(before, color) - U.cpFor(after, color) >= need) {
-        var played = U.lineMaterial(fen, [uci].concat(after.pv || []), color), best = U.lineMaterial(fen, before.pv || [], color);
+        // The count on the line played. Where the line got to a quiet position it is the count there. A line cut off
+        // by its length is still moving at its end, where the shallow search looked least (a bishop that sits on b1
+        // for eight moves and is "taken" on the last one): there the count is taken at the last point where it can
+        // stop (closedCounts) at least two moves before the end. A short line that ends before it is quiet keeps the
+        // count with the capture still due settled on the board (settle), as before.
+        var line = [uci].concat(after.pv || []), sp = U.settle(fen, line, color), played = sp.mat, best = U.lineMaterial(fen, before.pv || [], color);
+        if (!sp.quiet && line.length > 10) {
+          var held = U.closedCounts(fen, line, color, 10).filter(function (c) { return c[0] <= 8; });
+          played = held.length ? held[held.length - 1][1] : 0;
+        }
         if (played <= -3 && played <= best - 3) gave = -played;
         // In a position that is losing anyway the best line sheds material too, and its count says little. A piece
         // moved to a square where it is simply taken needs no second line to be compared with.
         else if (played <= -3) hang.forEach(function (h) { if (h.square === m.to && h.wins >= 3) gave = h.wins; });
+        // The engine's reply itself takes a piece that stood to be won, a piece or more net of what the move took, and
+        // the line does not win it back: the board says what was given, even where the line picks up a pawn later
+        // that the best line picks up too.
+        var reply = after.pv && after.pv[0], took = m && m.captured ? U.VAL[m.captured] : 0;
+        if (!gave && reply && played <= -2) hang.forEach(function (h) { if (h.square === reply.slice(2, 4) && h.wins - took >= 3) gave = Math.max(gave, h.wins - took); });
       }
       // Walking into a short forced mate ends the game, however few winning chances there were left to lose.
       var ma = U.mateFor(after, color), mb = U.mateFor(before, color);
