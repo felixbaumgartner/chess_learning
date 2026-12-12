@@ -128,7 +128,7 @@ tr.click { cursor: pointer; } tr.click:hover td { background: var(--accent-soft)
 ul.plain { margin: 0; padding-left: 1.1rem; display: grid; gap: 6px; }
 
 /* board */
-.board { position: relative; display: grid; grid-template-columns: repeat(8, 1fr); aspect-ratio: 1; width: 100%; max-width: 480px; border-radius: 4px; overflow: hidden; user-select: none; touch-action: manipulation; }
+.board { position: relative; display: grid; grid-template-columns: repeat(8, 1fr); aspect-ratio: 1; width: 100%; max-width: min(480px, calc(100vh - 24px)); max-width: min(480px, calc(100dvh - 24px)); border-radius: 4px; overflow: hidden; user-select: none; touch-action: manipulation; }
 .sq { position: relative; aspect-ratio: 1; }
 .sq.l { background: var(--sq-light); } .sq.d { background: var(--sq-dark); }
 .sq.last::before, .sq.sel::before, .sq.hint::before { content: ""; position: absolute; inset: 0; background: var(--sq-mark); opacity: .55; }
@@ -151,7 +151,7 @@ ul.plain { margin: 0; padding-left: 1.1rem; display: grid; gap: 6px; }
 .panel { display: grid; gap: 14px; min-width: 0; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; display: grid; gap: 8px; min-width: 0; }
 .board-wrap { position: relative; }
-.promo-pick { position: absolute; z-index: 3; top: 0; left: 0; width: 100%; max-width: 480px; aspect-ratio: 1; display: flex; align-items: center; justify-content: center; background: rgba(16, 20, 27, .55); border-radius: 4px; }
+.promo-pick { position: absolute; z-index: 3; top: 0; left: 0; width: 100%; max-width: min(480px, calc(100vh - 24px)); max-width: min(480px, calc(100dvh - 24px)); aspect-ratio: 1; display: flex; align-items: center; justify-content: center; background: rgba(16, 20, 27, .55); border-radius: 4px; }
 .promo-pick > .card { margin: 0 12px; box-shadow: 0 8px 28px rgba(0, 0, 0, .35); }
 .promo-pick .btns { justify-content: center; }
 .card.bad { border-left: 4px solid var(--bad); } .card.warn { border-left: 4px solid var(--warn); } .card.mild { border-left: 4px solid var(--mild); } .card.good { border-left: 4px solid var(--good); }
@@ -160,7 +160,12 @@ ul.plain { margin: 0; padding-left: 1.1rem; display: grid; gap: 6px; }
 .btn:hover { border-color: var(--accent); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .btn.warn { border-color: var(--bad); color: var(--bad); }
-@media (pointer: coarse) { .btn { min-height: 44px; } }
+@media (pointer: coarse) {
+  .btn { min-height: 44px; }
+  .chip { min-height: 40px; padding-inline: 14px; }
+  .movelist button { min-height: 36px; }
+  #back, #run-back, #play-back { min-height: 40px; padding: 8px 10px 8px 0; }
+}
 .btn[disabled] { opacity: .45; cursor: default; }
 .nav { display: flex; gap: 6px; align-items: center; margin-top: 10px; max-width: 480px; }
 .nav .btn { flex: 1; padding: 7px 0; font-family: var(--font-mono); }
@@ -177,6 +182,7 @@ ul.plain { margin: 0; padding-left: 1.1rem; display: grid; gap: 6px; }
 .chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .line { font-family: var(--font-mono); font-size: .88rem; overflow-wrap: anywhere; }
 .feedback { font-weight: 600; min-height: 1.5em; }
+.panel > .feedback:first-child:empty { min-height: 0; margin: 0; }
 
 /* plan */
 .steps { margin: 0; padding: 0; list-style: none; counter-reset: s; display: grid; gap: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
@@ -241,6 +247,7 @@ label.check { display: flex; gap: 8px; align-items: center; font-size: .9rem; co
   th, td { padding: 8px 8px; }
   thead th { white-space: normal; }
 }
+@media (max-width: 380px) { .tabs button:not(.add-tab) { padding: 8px 4px; font-size: .86rem; } .tabs .count { margin-left: 1px; padding: 0 4px; } }
 @media (prefers-reduced-motion: no-preference) { .track .fill, .bar-row .bar i { transition: width .4s ease; } }
 </style>
 </head>
@@ -405,7 +412,8 @@ function delta(now, before, lowerIsBetter, unit) {
   return '<span class="d ' + (better ? "up" : "down") + '">' + (d > 0 ? "+" : "") + d.toFixed(1) + (unit || "") + " vs the 10 before</span>";
 }
 function trendSVG(values, o) {
-  const W = 520, H = 130, L = 28, R = 8, T = 8, B = 18, n = values.length;
+  // Drawn for the width it gets: scaled down from 520 to a phone's card, 10 px lettering came out at 6 px.
+  const narrow = window.innerWidth < 600, W = narrow ? 320 : 520, H = narrow ? 140 : 130, L = 28, R = 8, T = 8, B = 18, n = values.length;
   const max = o.max, min = o.min || 0, y = v => T + (H - T - B) * (1 - (v - min) / (max - min)), bw = (W - L - R) / Math.max(n, 6);
   let s = '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="' + esc(o.label) + '">';
   [min, (min + max) / 2, max].forEach(t => {
@@ -603,7 +611,9 @@ function renderReview() {
     '<p class="notice muted" id="coach-status">' + (Coach.sample ? "" : g.notes ? "" : "A written review needs Claude: open this page as a Claude artifact, or share the game with Claude in chat.") + "</p>" +
     '<div class="btns">' + (Coach.sample ? '<button class="btn primary" id="coach-go">' + (g.notes ? "Rewrite the coach review" : "Write my coach review") + "</button>" : "") +
     (g.source === "app" ? '<button class="btn" id="del-game">' + (review.confirmDelete ? "Really delete? Click again" : "Delete this game") + "</button>" : "") + "</div></div>";
-  const c = $("#movelist .cur"); if (c) c.scrollIntoView({ block: "nearest" });
+  // The current move is kept in sight inside the list's own box; the page itself does not move to the list.
+  const c = $("#movelist .cur"), box = $("#movelist");
+  if (c && box) { const cr = c.getBoundingClientRect(), br = box.getBoundingClientRect(); if (cr.top < br.top || cr.bottom > br.bottom) box.scrollTop += cr.top - br.top - box.clientHeight / 2; }
 }
 function reviewGo(to) {
   if (!review) return;
@@ -882,6 +892,9 @@ function renderTrainer() {
   el.innerHTML = '<div class="block"><div class="run-head"><button class="linkish" id="run-back">&larr; All drills</button><span class="muted">' + esc(R.title) + " · " + Math.min(R.steps, done + (c.solved ? 0 : 1)) + " of " + R.steps +
     '</span></div><div class="progress"><i style="width:' + Math.round(100 * done / R.steps) + '%"></i></div>' + (R.key === "deck" ? deckChips() : "") + "</div>" +
     (p.kind === "safe" ? safeHTML(c) : p.kind === "vision" ? visionHTML(c) : moveHTML(c));
+  // A new verdict is brought on screen, with Next when the position is done.
+  const fb = el.querySelector(".panel .feedback"), said = (c.solved ? "1" : "0") + c.msg;
+  if (fb && c.msg && c.said !== said && !el.hidden) { c.said = said; revealRange(fb, $("#next") || fb); }
 }
 function renderRunEnd(el) {
   if (!R.total) {
@@ -922,8 +935,10 @@ function moveHTML(c) {
   let h = '<div class="split"><div class="board-wrap"><div class="board' + (c.solved || c.busy ? "" : " play") + '" id="tboard">' + boardHTML(c.pos, { flip: flip, last: c.last, sel: c.sel, targets: targets, hint: c.hint }) + "</div>" +
     (c.promo && !c.solved ? promoPicker("data-tpromo", "t-promo-x") : "") +
     (c.solved && p.line_uci.length ? stepNav(c, p.line_uci.length) : "") + "</div>" +
-    '<div class="panel"><div class="card"><div class="label">' + esc(label) + "</div><h3>" + title + "</h3><p>" + esc(p.prompt) + '</p><p class="muted" style="font-size:.9rem">' + context + "</p></div>" +
-    '<p class="feedback c-' + c.tone + '" role="status">' + esc(c.msg) + "</p>";
+    '<div class="panel"><p class="feedback c-' + c.tone + '" role="status">' + esc(c.msg) + "</p>";
+  const ask = '<div class="card"><div class="label">' + esc(label) + "</div><h3>" + title + "</h3><p>" + esc(p.prompt) + '</p><p class="muted" style="font-size:.9rem">' + context + "</p></div>";
+  // Once the position is decided the answer and Next follow the verdict, and the question moves below them.
+  if (!c.solved) h += ask;
   if (c.solved && threat) {
     h += '<div class="card good"><p><strong>The threat:</strong> <span class="mono">' + esc(p.best_san) + "</span></p><p>" + esc(p.explanation) + "</p></div>" + nextBtn();
   } else if (c.solved) {
@@ -931,13 +946,16 @@ function moveHTML(c) {
   } else {
     h += '<div class="btns"><button class="btn" id="hint"' + (c.busy ? " disabled" : "") + '>Show which piece</button><button class="btn" id="giveup"' + (c.busy ? " disabled" : "") + ">Show the answer</button></div>";
   }
-  return h + "</div></div>";
+  return h + (c.solved ? ask : "") + "</div></div>";
 }
 function safeHTML(c) {
   const p = c.p, line = lineOf(p);
   let h = '<div class="split"><div><div class="board" id="tboard">' + boardHTML(c.pos, { flip: p.side === "b", last: c.solved ? c.last : uciSquares(p.mv), arrow: c.solved ? null : uciSquares(p.mv) }) + "</div>" + (c.solved && line.length > 1 ? stepNav(c, line.length) : "") + "</div>" +
-    '<div class="panel"><div class="card"><div class="label">Safe or blunder?</div><h3>' + sideName(p.side) + ' wants to play <span class="mono">' + esc(p.label) + "</span></h3><p>Picture the move on the board. Does the other side then have a check, a capture or a threat that wins something? Decide before you answer.</p></div>";
-  if (!c.solved) return h + '<div class="choice"><button class="btn" data-safe="safe">Safe</button><button class="btn" data-safe="blunder">Blunder</button></div></div></div>';
+    '<div class="panel"><div class="card"><div class="label">Safe or blunder?</div><h3>' + sideName(p.side) + ' wants to play <span class="mono">' + esc(p.label) + "</span></h3>";
+  // The two answers come straight after the question: on a short phone screen the advice under them may be below the edge.
+  if (!c.solved) return h + '</div><div class="choice"><button class="btn" data-safe="safe">Safe</button><button class="btn" data-safe="blunder">Blunder</button></div>' +
+    '<p class="muted" style="font-size:.9rem">Picture the move on the board. Does the other side then have a check, a capture or a threat that wins something? Decide before you answer.</p></div></div>';
+  h += "</div>";
   const src = p.src === "game" ? "From your game vs " + p.opponent + (p.date ? " on " + p.date : "") + ". " + (p.who === "you" ? "This was your move." : "This was your opponent's move.") : "From the built-in pack.";
   return h + '<p class="feedback c-' + c.tone + '" role="status">' + esc(c.msg) + '</p><div class="card ' + (p.answer === "blunder" ? "bad" : "good") + '"><p>' + esc(p.explanation) + "</p>" +
     (p.refutation.length ? '<p class="line muted">' + esc(U.sanList(p.fen, line, 8).join(" ")) + "</p>" : "") + '<p class="muted" style="font-size:.85rem">' + esc(src) + "</p></div>" + nextBtn() + "</div></div>";
@@ -1199,7 +1217,8 @@ function playStart(o) {
   const me = Play = Object.assign({ mode: "spar", color: "w" }, o, { lv: lv, ch: ch, start: ch.fen(), moves: [], sel: null, last: null, hint: null, status: "boot", msg: "", stop: null, promo: null, over: null,
     stops: 0, found: 0, kept: 0, hints: 0, gifts: 0, punished: 0, gift: false, mine: 0, beforeP: null, mat0: U.balance(ch, o.color || "w"), cp0: null, depth: lv.depth, xp: 0, bonus: 0,
     block: mode === "free" ? null : openBlock(mode) });
-  if (currentView() === "play") { renderPlay(); window.scrollTo(0, 0); } else go("play");
+  me.arrive = true;
+  go("play");
   liveEngine().then(eng => {
     if (Play !== me) return;
     // Endgames have few pieces: search them deep, the verdicts have to be right.
@@ -1554,6 +1573,8 @@ function renderPlay() {
   if (me.status !== "stop" && me.status !== "over") h += '<div class="card"><div class="label">' + esc(playTitle(me)) + "</div>" + playBrief(me) + "</div>";
   if (me.moves.length) h += '<p class="line muted" id="p-moves">' + esc(movesText(me)) + "</p>";
   el.innerHTML = h + "</div></div>";
+  const card = me.status === "stop" ? $("#stop-card") : me.status === "over" ? $("#over-card") : null, key = card ? me.status + ":" + me.moves.length + ":" + me.stops : null;
+  if (card && me.shown !== key && !el.hidden) { me.shown = key; revealRange($("#p-status") || card, card.querySelector(".btns") || card); }
 }
 function renderPlayHub(el) {
   if (!Setup.lv) Setup.lv = (G.spar[G.spar.length - 1] || {}).lv || 1;
@@ -1595,7 +1616,7 @@ function show(view) {
   if (view !== "add" && strip.scrollWidth > strip.clientWidth) { if (tb.left < box.left) strip.scrollLeft -= box.left - tb.left + 8; else if (tb.right > box.right) strip.scrollLeft += tb.right - box.right + 8; }
   if (view === "today") renderToday();
   if (view === "trainer") { renderTrainer(); if (R && R.arrive) { R.arrive = false; runIntoView(); } }
-  if (view === "play") renderPlay();
+  if (view === "play") { renderPlay(); if (Play && Play.arrive) { Play.arrive = false; headIntoView("#view-play"); } }
   if (view === "games") renderGames();
   if (view === "progress") renderProgress();
   if (view === "add") { renderAdd(); if (Add.removed) { Add.removed = ""; if (!Add.running) $("#work-banner").hidden = true; } }
@@ -1618,8 +1639,9 @@ $("#view-games").addEventListener("click", e => {
     return playStart({ mode: "free", fen: review.ply ? full.plies[review.ply - 1].fen : full.start_fen, color: full.player === "black" ? "b" : "w", lv: Setup.lv, label: "From your game vs " + full.opponent_name });
   }
   const go = t.closest("[data-go]"); if (go) return reviewGo(go.dataset.go);
-  const pb = t.closest("[data-ply]"); if (pb) return reviewGo(+pb.dataset.ply);
-  const ch = t.closest(".evalchart"); if (ch && review) { const r = ch.getBoundingClientRect(); return reviewGo(Math.round((e.clientX - r.left) / r.width * review.g.plies.length)); }
+  // On a phone the move list and the chart are far below the board: the board comes back into view with the move.
+  const pb = t.closest("[data-ply]"); if (pb) { reviewGo(+pb.dataset.ply); return boardIntoView("#rboard"); }
+  const ch = t.closest(".evalchart"); if (ch && review) { const r = ch.getBoundingClientRect(); reviewGo(Math.round((e.clientX - r.left) / r.width * review.g.plies.length)); return boardIntoView("#rboard"); }
 });
 document.addEventListener("keydown", e => {
   if (e.target.closest("input,textarea,select")) return;
@@ -1630,16 +1652,25 @@ document.addEventListener("keydown", e => {
 });
 /* On a phone the board sits above the answer: bring it back into view when the next position loads. */
 function boardIntoView(id) { const b = $(id); if (b && b.getBoundingClientRect().top < 0) window.scrollBy(0, b.getBoundingClientRect().top - 12); }
-/* A run starts at the top of the page. On a phone the first position's answer buttons are then below the screen (from the second
-   position on the player has scrolled). Scroll just far enough to show them, and never past the run's own heading. */
-function runIntoView() {
+/* On a wide screen the top bar stays in place and covers what scrolls under it. */
+const barCover = () => { const bar = $(".top"); return getComputedStyle(bar).position === "sticky" ? bar.getBoundingClientRect().height : 0; };
+/* A run or a game starts at the top of the page. On a phone what needs an answer is then below the screen (the header alone is
+   a third of a short one). Scroll just far enough to show it, and never past the view's own heading. */
+function headIntoView(view) {
   window.scrollTo(0, 0);
-  const el = $("#view-trainer"), head = el.querySelector(".run-head");
-  if (!R || !R.cur || !head || el.hidden) return;
-  // On a wide screen the top bar stays in place and covers what scrolls under it.
-  const bar = $(".top"), fixed = getComputedStyle(bar).position === "sticky" ? bar.getBoundingClientRect().height : 0;
-  const over = el.getBoundingClientRect().bottom + 12 - window.innerHeight, room = head.getBoundingClientRect().top - fixed - 8;
+  const el = $(view), head = el && el.querySelector(".run-head");
+  if (!head || el.hidden) return;
+  const over = el.getBoundingClientRect().bottom + 12 - window.innerHeight, room = head.getBoundingClientRect().top - barCover() - 8;
   if (over > 0 && room > 0) window.scrollTo(0, Math.min(room, over));
+}
+function runIntoView() { if (R && R.cur) headIntoView("#view-trainer"); else window.scrollTo(0, 0); }
+/* A verdict, a stop or the end of a game appears under the board, which on a short screen is below its edge: the player would see
+   their move and nothing else. Scroll just far enough to show the part from `top` down to `bottom`, and never past `top`. */
+function revealRange(top, bottom) {
+  if (!top) return;
+  const t = top.getBoundingClientRect(), b = (bottom || top).getBoundingClientRect();
+  const over = b.bottom + 12 - window.innerHeight, room = t.top - barCover() - 8;
+  if (over > 0 && room > 0) window.scrollBy(0, Math.min(over, room));
 }
 $("#view-trainer").addEventListener("click", e => {
   const t = e.target;

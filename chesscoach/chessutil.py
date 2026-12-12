@@ -107,6 +107,48 @@ def hanging_pieces(board: chess.Board, color: chess.Color) -> list[dict]:
     return sorted(out.values(), key=lambda d: (-d["wins"], d["square"]))
 
 
+def piece_left_to_take(after: chess.Board, line: list[chess.Move], loss: int) -> chess.Move | None:
+    """A piece that stood to be taken as soon as the move was played, where the engine's line plays something else first
+    (a pin, a check) and takes it later.
+
+    Returns the capture the side to move has in `after` that wins material on its square (`see` of 1 or more), whose
+    piece the printed `line` goes on to take where it stands (it neither moves nor is taken back before), and which is
+    more than half of the `loss` the line shows: the same test that keeps a first capture as the story. Of two, the one
+    that wins more is given, then the capture the line itself plays, then the one whose name sorts first. None where
+    there is no such capture."""
+    taker = after.turn
+    alive: set[int] = set()
+    cands: dict[int, list[tuple[int, chess.Move]]] = {}
+    for m in after.legal_moves:
+        if not after.is_capture(m) or after.is_en_passant(m):
+            continue
+        s = see(after, m)
+        if s < 1 or (loss >= s + 3 and loss >= 2 * s):
+            continue
+        cands.setdefault(m.to_square, []).append((s, m))
+        alive.add(m.to_square)
+    if not cands:
+        return None
+    taken: set[int] = set()
+    played: set[chess.Move] = set()
+    b = after.copy(stack=False)
+    for mv in line:
+        if not alive or mv not in b.legal_moves:
+            break
+        if b.turn == taker and b.is_capture(mv) and mv.to_square in alive:
+            taken.add(mv.to_square)
+            played.add(mv)
+            alive.discard(mv.to_square)
+        elif b.turn != taker and mv.from_square in alive:
+            alive.discard(mv.from_square)
+        b.push(mv)
+    pick = [(s, m) for sq in taken for s, m in cands[sq]]
+    if not pick:
+        return None
+    pick.sort(key=lambda t: (-t[0], t[1] not in played, t[1].uci()))
+    return pick[0][1]
+
+
 def is_quiet(board: chess.Board, next_move: chess.Move | None) -> bool:
     """Nothing forcing is going on: no check, no capture, promotion or check coming next in the line,
     no profitable capture on either side.

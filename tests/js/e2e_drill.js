@@ -249,6 +249,36 @@ const server = http.createServer((req, res) => {
       check(tbl.th[2] === "Result" && tbl.right <= tbl.wrap, "the Games table shows the result without scrolling (" + tbl.right + " of " + tbl.wrap + "): " + tbl.th.join(", "));
       await h.close();
     }
+    // ---- a short phone, and the same phone turned sideways ----
+    // From a review at 360x640: the verdict on a drill move and the safety net's stop landed below the screen (the player saw
+    // their move and nothing else), the board was taller than a phone held sideways, and a move tapped in a review's move list
+    // changed a board far above the screen.
+    {
+      const pgs = Core.readGames(fs.readFileSync(path.join(__dirname, "../../examples/sample_games.pgn"), "utf8")).slice(0, 2), games = [];
+      for (const pg of pgs) games.push(await Core.analyseGame(pg, "w", engine, { depth: 10, themes: S.themes }));
+      const W = 360, H = 640, h = await open(games, { viewport: { width: W, height: H } });
+      const box = sel => h.page.evaluate(s => { const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect(); return { t: r.top, b: r.bottom, h: r.height }; }, sel);
+      const shown = b => !!b && b.t >= 0 && b.b <= H;
+      await h.page.click("#tab-trainer"); await h.page.click('[data-run="deck"]'); await h.page.waitForSelector("#tboard"); await h.page.waitForTimeout(300);
+      await h.page.click("#giveup"); await h.page.waitForSelector("#next"); await h.page.waitForTimeout(200);
+      const fb = await box("#view-trainer .feedback"), nx = await box("#next");
+      check(shown(fb) && shown(nx), "360x640: once a drill position is decided its verdict and Next are on the screen (" + JSON.stringify([fb, nx].map(b => b && [Math.round(b.t), Math.round(b.b)])) + ")");
+      // A review: a move tapped in the list brings the board back.
+      await h.page.click("#tab-games"); await h.page.waitForSelector("tr.click"); await h.page.click("tr.click"); await h.page.waitForSelector("#rboard");
+      await h.page.locator("#movelist button").nth(9).scrollIntoViewIfNeeded(); await h.page.locator("#movelist button").nth(9).click(); await h.page.waitForTimeout(200);
+      const rb = await box("#rboard");
+      check(rb && rb.t >= 0 && rb.t < H / 2, "a move tapped in the move list brings the board into view (board top " + (rb && Math.round(rb.t)) + ")");
+      // Sideways: the whole board fits the height of the screen.
+      await h.page.setViewportSize({ width: H, height: W }); await h.page.waitForTimeout(300);
+      const side = await box("#rboard");
+      check(side && side.h <= W, "a phone turned sideways: the board fits the screen's height (" + (side && Math.round(side.h)) + " of " + W + ")");
+      // Sparring at 360x640: the game opens with the board and the status line on the screen.
+      await h.page.setViewportSize({ width: W, height: H }); await h.page.click("#tab-play"); await h.page.waitForSelector("#spar-go"); await h.page.click("#spar-go");
+      await h.page.waitForFunction(() => /Your move|thinking/.test((document.querySelector("#p-status") || {}).textContent || ""), null, { timeout: 60000 });
+      const pb = await box("#pboard"), ps = await box("#p-status");
+      check(shown(pb) && shown(ps), "a sparring game opens with its board and status line on the screen (" + JSON.stringify([pb, ps].map(b => b && [Math.round(b.t), Math.round(b.b)])) + ")");
+      await h.close();
+    }
   } catch (e) {
     failed++;
     console.log("FAIL the run stopped: " + (e.stack || e.message));

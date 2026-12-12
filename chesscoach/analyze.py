@@ -22,6 +22,7 @@ from .chessutil import (
     threat_text,
     settle,
     pass_turn,
+    piece_left_to_take,
     phase_of,
     san_list,
     see,
@@ -227,8 +228,20 @@ def _describe(
         more = loss >= reply_see + 3 and loss >= 2 * reply_see and not (takes_moved and before.is_capture(played))
         # Said without a claim about material, where the printed line cannot carry one.
         plain = f"{played_l} allows {reply_l}, which is the problem: {refutation}."
-        if after.is_capture(reply) and reply_see >= 1 and not more:
-            victim_type = captured_piece_type(after, reply)
+        # The piece the line wins may have stood to be taken as soon as the move was played, while the engine plays
+        # something else first (a pin, a check) and takes it later. Then the piece left to be taken is the story, told
+        # with the capture that was there, not a tactic that wins nothing the capture did not.
+        cap = reply if after.is_capture(reply) and reply_see >= 1 and not more else None
+        later = False
+        if cap is None and ref_n:
+            cap = piece_left_to_take(after, pv_after[:ref_n], loss)
+            if cap is not None:
+                later = True
+                reply_see, ep, taken_on = see(after, cap), False, cap.to_square
+                takes_moved = taken_on == played.to_square
+                reply_l = move_label(after, cap)
+        if cap is not None:
+            victim_type = captured_piece_type(after, cap)
             victim = NAMES[victim_type]
             victim_sq = chess.square_name(taken_on)
             # The exchange on one square cannot see a recapture somewhere else (the queen is taken, and a
@@ -236,6 +249,15 @@ def _describe(
             # the line is what is told.
             by_line = quiet_played and loss < min(reply_see, VALUES[victim_type])
             outcome = f"after {ref_shown} you come out {lost_pts} worse off"
+
+            # How it is lost. Where the engine takes the piece later in its line, the capture is not claimed to work
+            # at once: the printed line is what is told, with its count where it has one.
+            def lost_how(colon):
+                if by_line or (later and lost_pts != "material"):
+                    return f": {outcome}."
+                if later:
+                    return f", and the engine's line takes it: {ref_shown}."
+                return f"{colon}{reply_l} {won(reply_see, victim_type, victim_sq)}."
             if takes_moved:
                 if before.is_capture(played):
                     theme = "bad_capture"
@@ -249,35 +271,34 @@ def _describe(
                 else:
                     theme = "hung_piece_moved"
                     how = " en passant" if ep else ""
-                    text = f"{played_l} puts your {victim} on {victim_sq}, where it can be taken{how}: " + (
-                        f"{outcome}." if by_line else f"{reply_l} {won(reply_see, victim_type, victim_sq)}."
-                    )
+                    text = f"{played_l} puts your {victim} on {victim_sq}, where it can be taken{how}" + lost_how(": ")
             else:
-                existed = threat_ignored
+                # "Already under attack" only where taking it already won material before the move: a piece that was
+                # attacked but defended, and lost because the move took its defender away, was left without protection.
                 nb = pass_turn(before)
-                if not existed and nb is not None:
-                    existed = reply in nb.legal_moves and nb.is_capture(reply) and see(nb, reply) >= 1
-                elif not existed:
+                if nb is not None:
+                    existed = cap in nb.legal_moves and nb.is_capture(cap) and see(nb, cap) >= 1
+                elif threat_ignored:
+                    existed = True
+                else:
                     # We were in check, so "passing" is not legal: fall back to a static look.
-                    attacker = before.piece_at(reply.from_square)
+                    attacker = before.piece_at(cap.from_square)
                     existed = (
                         attacker is not None
                         and attacker.color != me
-                        and reply.to_square in before.attacks(reply.from_square)
-                        and before.piece_at(reply.to_square) is not None
-                        and before.piece_at(reply.to_square).color == me
+                        and cap.to_square in before.attacks(cap.from_square)
+                        and before.piece_at(cap.to_square) is not None
+                        and before.piece_at(cap.to_square).color == me
                     )
                 if existed:
                     theme = "hung_piece_ignored"
                     threat_ignored = True
-                    text = f"Your {victim} on {victim_sq} was already under attack. {played_l} does not deal with it" + (
-                        f": {outcome}." if by_line else f", and {reply_l} {won(reply_see, victim_type, victim_sq)}."
+                    text = f"Your {victim} on {victim_sq} was already under attack. {played_l} does not deal with it" + lost_how(
+                        ", and "
                     )
                 else:
                     theme = "hung_piece_unguarded"
-                    text = f"{played_l} leaves your {victim} on {victim_sq} without enough protection: " + (
-                        f"{outcome}." if by_line else f"{reply_l} {won(reply_see, victim_type, victim_sq)}."
-                    )
+                    text = f"{played_l} leaves your {victim} on {victim_sq} without enough protection" + lost_how(": ")
         else:
             theme = "allowed_tactic"
             if ref_n:

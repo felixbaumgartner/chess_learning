@@ -525,8 +525,17 @@ def test_one_explanation_for_one_engine_answer_in_both_twins():
         assert got == c["expect"], c["name"]
         told[c["name"]] = got
     # The ones a review of the app found, by hand.
-    e = told["the check is not a skewer: the queen is taken by a pawn"]
-    assert e["motif"] is None and e["explanation"] == "18.Qf5 allows 18...Rd1+, which wins 9 points of material: 18...Rd1+ 19. Ke2 gxf5."
+    e = told["the queen stood to be taken: the check that comes first is not a skewer"]
+    assert e["motif"] is None and e["theme"] == "hung_piece_moved"
+    assert e["explanation"] == "18.Qf5 puts your queen on f5, where it can be taken: after 18...Rd1+ 19. Ke2 gxf5 you come out 9 points of material worse off."
+    # The knight could be taken by a pawn at once: the pin the engine plays first wins nothing the capture did not.
+    e = told["a knight put where a pawn takes it is the story, not the pin the engine plays first"]
+    assert e["theme"] == "hung_piece_moved" and e["motif"] is None and "pin" not in e["explanation"], e
+    # The engine takes it only after its pin: the capture is not claimed to work at once, the line is told.
+    assert e["explanation"] == "10...Nc6 puts your knight on c6, where it can be taken: after 11. Bb5 Bd7 12. dxc6 bxc6 13. Bd3 you come out 2 points of material worse off."
+    # The rook was attacked but defended; the move took its defender away. Taking it before won nothing.
+    e = told["a defended rook whose defender walks away was left without protection, not already under attack"]
+    assert e["theme"] == "hung_piece_unguarded" and "already under attack" not in e["explanation"], e
     e = told["the rook that pins is taken at once: a tactic, not a pin"]
     assert e["motif"] is None and e["explanation"] == "17...Rxe1 was a tactic winning a pawn: 17...Rxe1 18. Qxe1 cxd5."
     e = told["the queen is taken and a queen is taken back: told by the line"]

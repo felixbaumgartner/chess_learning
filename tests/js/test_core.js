@@ -111,8 +111,16 @@ const first = a => { assert(a.errors.length, "expected an error to be flagged");
       told[c.name] = got;
     }
     // The ones a review of the app found, by hand.
-    let e = told["the check is not a skewer: the queen is taken by a pawn"];
-    assert(e.motif === null && e.explanation === "18.Qf5 allows 18...Rd1+, which wins 9 points of material: 18...Rd1+ 19. Ke2 gxf5.");
+    let e = told["the queen stood to be taken: the check that comes first is not a skewer"];
+    assert(e.motif === null && e.theme === "hung_piece_moved" && e.explanation === "18.Qf5 puts your queen on f5, where it can be taken: after 18...Rd1+ 19. Ke2 gxf5 you come out 9 points of material worse off.", e.explanation);
+    // The knight could be taken by a pawn at once: the pin the engine plays first wins nothing the capture did not.
+    e = told["a knight put where a pawn takes it is the story, not the pin the engine plays first"];
+    assert(e.theme === "hung_piece_moved" && e.motif === null && !/pin/.test(e.explanation), e.explanation);
+    // The engine takes it only after its pin: the capture is not claimed to work at once, the line is told.
+    assert.strictEqual(e.explanation, "10...Nc6 puts your knight on c6, where it can be taken: after 11. Bb5 Bd7 12. dxc6 bxc6 13. Bd3 you come out 2 points of material worse off.");
+    // The rook was attacked but defended; the move took its defender away. Taking it before won nothing.
+    e = told["a defended rook whose defender walks away was left without protection, not already under attack"];
+    assert(e.theme === "hung_piece_unguarded" && !/already under attack/.test(e.explanation), e.explanation);
     e = told["the rook that pins is taken at once: a tactic, not a pin"];
     assert(e.motif === null && e.explanation === "17...Rxe1 was a tactic winning a pawn: 17...Rxe1 18. Qxe1 cxd5.");
     e = told["the queen is taken and a queen is taken back: told by the line"];
@@ -468,6 +476,15 @@ const first = a => { assert(a.errors.length, "expected an error to be flagged");
     });
   });
 
+  await test("PGN reader: a long run of spaces does not stop the page", async () => {
+    // From a review: the trim was a regular expression that tried again from every place in a run, so 200,000 pasted spaces
+    // froze the Add game page for more than 20 seconds.
+    const H = '[Event "t"]\n[White "W1"]\n[Black "B1"]\n[Result "1-0"]\n\n';
+    for (const text of [H + "1. e4" + " ".repeat(200000) + "e5 2. Nf3 Nc6 1-0\n", H + "1. e4 e5 1-0" + "\t".repeat(100000) + "\n", "\n".repeat(200000) + H + "1. e4 e5 1-0"]) {
+      const t0 = Date.now(), r = Core.readGamesReport(text), ms = Date.now() - t0;
+      assert(r.games.length === 1 && ms < 1500, ms + " ms, " + r.games.length + " games");
+    }
+  });
   await test("PGN reader: what is kept of a game, and why one is left out", async () => {
     const head = '[Event "t"]\n[White "A"]\n[Black "B"]\n';
     // The text of the game is kept as it was given, and a whole number of seconds is a whole number.

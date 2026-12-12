@@ -101,7 +101,7 @@
   }
  },
  {
-  "name": "the check is not a skewer: the queen is taken by a pawn",
+  "name": "the queen stood to be taken: the check that comes first is not a skewer",
   "fen": "3r2k1/ppp1bp2/2n3p1/3r4/4p1Q1/P3B2N/1PP2PPP/4KB1R w K - 3 18",
   "played": "g4f5",
   "best": {
@@ -145,13 +145,13 @@
   "opp_erred": false,
   "held": false,
   "expect": {
-   "theme": "allowed_tactic",
+   "theme": "hung_piece_moved",
    "motif": null,
    "flags": [],
-   "explanation": "18.Qf5 allows 18...Rd1+, which wins 9 points of material: 18...Rd1+ 19. Ke2 gxf5.",
+   "explanation": "18.Qf5 puts your queen on f5, where it can be taken: after 18...Rd1+ 19. Ke2 gxf5 you come out 9 points of material worse off.",
    "material_played": -9,
    "material_best": 0,
-   "victim_square": null,
+   "victim_square": "f5",
    "best_line": "18. Be2 Bc5 19. Ng5 Bxe3 20. fxe3 Ne5 21. Qh4",
    "refutation": "18...Rd1+ 19. Ke2 gxf5 20. g4 fxg4 21. Rg1 Ne5 22. Bf4"
   }
@@ -476,7 +476,7 @@
   }
  },
  {
-  "name": "a pawn taken with check before the queen: the line is the story, not the pawn",
+  "name": "a pawn taken with check before the queen: the queen left to be taken is the story",
   "fen": "2b1r1k1/2pn1p1p/2pp1q2/p7/4P1PQ/P1N5/1PP1BP2/2KR3R b - - 0 17",
   "played": "f6d4",
   "best": {
@@ -501,13 +501,13 @@
   "opp_erred": false,
   "held": false,
   "expect": {
-   "theme": "allowed_tactic",
+   "theme": "hung_piece_moved",
    "motif": null,
    "flags": [],
-   "explanation": "17...Qd4 allows 18.Qxh7+, which wins 10 points of material: 18. Qxh7+ Kf8 19. Rxd4.",
+   "explanation": "17...Qd4 puts your queen on d4, where it can be taken: after 18. Qxh7+ Kf8 19. Rxd4 you come out 10 points of material worse off.",
    "material_played": -10,
    "material_best": 0,
-   "victim_square": null,
+   "victim_square": "d4",
    "best_line": "17...Qxh4 18. Rxh4",
    "refutation": "18. Qxh7+ Kf8 19. Rxd4"
   }
@@ -1120,6 +1120,101 @@
    "victim_square": "c2",
    "best_line": "11. Qd3 c5 12. dxc6 bxc6 13. Nc3 Ne7 14. h5 Rb8",
    "refutation": "11...Nxc2+ 12. Kd1 Nxa1 13. Bg5 f6 14. exf6 Bxf6 15. Nc3"
+  }
+ },
+ {
+  "name": "a knight put where a pawn takes it is the story, not the pin the engine plays first",
+  "fen": "rnbqkb1r/1pp2ppp/3p1n2/p2P4/3PP3/1P5P/P4PP1/R1BQKB1R b KQkq - 0 10",
+  "played": "b8c6",
+  "best": {
+   "cp": -640,
+   "mate": null,
+   "pv": [
+    "f6e4",
+    "f1d3",
+    "e4f6",
+    "c1g5",
+    "f8e7"
+   ]
+  },
+  "after": {
+   "cp": -391,
+   "mate": null,
+   "pv": [
+    "f1b5",
+    "c8d7",
+    "d5c6",
+    "b7c6",
+    "b5d3",
+    "f8e7",
+    "e1g1",
+    "e8g8"
+   ]
+  },
+  "threat": null,
+  "threat_real": false,
+  "opp_erred": false,
+  "held": false,
+  "expect": {
+   "theme": "hung_piece_moved",
+   "motif": null,
+   "flags": [],
+   "explanation": "10...Nc6 puts your knight on c6, where it can be taken: after 11. Bb5 Bd7 12. dxc6 bxc6 13. Bd3 you come out 2 points of material worse off.",
+   "material_played": -2,
+   "material_best": 1,
+   "victim_square": "c6",
+   "best_line": "10...Nxe4 11. Bd3 Nf6 12. Bg5 Be7",
+   "refutation": "11. Bb5 Bd7 12. dxc6 bxc6 13. Bd3 Be7 14. O-O O-O"
+  }
+ },
+ {
+  "name": "a defended rook whose defender walks away was left without protection, not already under attack",
+  "fen": "1k5r/pp1bb1p1/4r1p1/7p/2Pp4/PP3N1P/1B3PP1/R2KR3 b - - 5 26",
+  "played": "d7e8",
+  "best": {
+   "cp": 0,
+   "mate": null,
+   "pv": [
+    "e7f6",
+    "d1d2",
+    "h8d8",
+    "b2d4",
+    "e6d6",
+    "d2c3",
+    "d6d4",
+    "f3d4"
+   ]
+  },
+  "after": {
+   "cp": 586,
+   "mate": null,
+   "pv": [
+    "e1e6",
+    "e7f6",
+    "a1c1",
+    "g6g5",
+    "f3d4",
+    "g5g4",
+    "e6f6",
+    "g7f6"
+   ]
+  },
+  "threat": "e1e6",
+  "threat_real": true,
+  "opp_erred": false,
+  "held": false,
+  "expect": {
+   "theme": "hung_piece_unguarded",
+   "motif": null,
+   "flags": [
+    "missed_threat"
+   ],
+   "explanation": "26...Be8 leaves your rook on e6 without enough protection: 27.Rxe6 wins the rook.",
+   "material_played": -6,
+   "material_best": -1,
+   "victim_square": "e6",
+   "best_line": "26...Bf6 27. Kd2 Rd8 28. Bxd4 Rd6 29. Kc3 Rxd4 30. Nxd4",
+   "refutation": "27. Rxe6 Bf6 28. Rc1 g5 29. Nxd4 g4 30. Rxf6 gxf6"
   }
  }
 ]

@@ -235,6 +235,36 @@
     closedCounts(fen, ucis, pov, maxPlies).forEach(function (c) { if (c[1] * sign > 0) best = c[0]; });
     return best;
   }
+  /* A piece that stood to be taken as soon as the move was played, where the engine's line plays something else first (a pin,
+   * a check) and takes it later (piece_left_to_take in chessutil.py, same rules): the capture the side to move has in `fen`
+   * that wins material on its square (see of 1 or more), whose piece the printed line goes on to take where it stands, and
+   * which is more than half of the `loss` the line shows. Of two, the one that wins more, then the capture the line itself
+   * plays, then the one whose name sorts first. null where there is no such capture. */
+  function pieceLeftToTake(fen, ucis, loss) {
+    var ch = board(fen), taker = ch.turn(), alive = {}, cands = {}, any = false;
+    legal(ch).forEach(function (m) {
+      if (!isCapture(m) || m.flags.indexOf("e") >= 0) return;
+      var s = see(ch, m);
+      if (s < 1 || (loss >= s + 3 && loss >= 2 * s)) return;
+      (cands[m.to] = cands[m.to] || []).push({ s: s, m: m, u: uciOf(m) });
+      alive[m.to] = true; any = true;
+    });
+    if (!any) return null;
+    var taken = {}, played = {}, b = board(fen);
+    for (var i = 0; i < ucis.length; i++) {
+      if (!Object.keys(alive).length) break;
+      var mv = findMove(b, ucis[i]);
+      if (!mv) break;
+      if (b.turn() === taker && isCapture(mv) && alive[mv.to]) { taken[mv.to] = true; played[uciOf(mv)] = true; delete alive[mv.to]; }
+      else if (b.turn() !== taker && alive[mv.from]) delete alive[mv.from];
+      push(b, mv);
+    }
+    var pick = [];
+    Object.keys(taken).forEach(function (sq) { pick = pick.concat(cands[sq]); });
+    if (!pick.length) return null;
+    pick.sort(function (a, c) { return c.s - a.s || (played[a.u] ? 0 : 1) - (played[c.u] ? 0 : 1) || (a.u < c.u ? -1 : a.u > c.u ? 1 : 0); });
+    return pick[0].m;
+  }
   function sanList(fen, ucis, maxPlies) {
     var ch = board(fen), out = [];
     for (var i = 0; i < Math.min(ucis.length, maxPlies || 8); i++) {
@@ -420,7 +450,15 @@
   function cleanText(text) {
     return String(text == null ? "" : text).replace(/\r\n?/g, "\n").replace(/[\u200b-\u200d\u2060]/g, "").replace(/[\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]/g, " ");
   }
-  function trimWs(s) { return s.replace(/^[ \t\n\r\f\v]+|[ \t\n\r\f\v]+$/g, ""); }
+  /* The same characters Python's str.strip() takes for ASCII text. Two scans, not a regular expression: "[ws]+$" is tried again
+   from every place inside a run of spaces, which made a pasted run of 200,000 spaces freeze the page. */
+  var TRIM = { " ": 1, "\t": 1, "\n": 1, "\r": 1, "\f": 1, "\v": 1 };
+  function trimWs(s) {
+    var a = 0, b = s.length;
+    while (a < b && TRIM[s.charAt(a)]) a++;
+    while (b > a && TRIM[s.charAt(b - 1)]) b--;
+    return a === 0 && b === s.length ? s : s.slice(a, b);
+  }
   /* Variants are other games with other rules: reviewing one by the rules of chess would teach the wrong thing. */
   function standardVariant(v) { v = trimWs(String(v == null ? "" : v)).toLowerCase(); return !v || v === "standard" || v === "from position" || v === "chess"; }
   /* A start position whose castling rights only make sense in Chess960 (king off the e-file, or a rook off its corner). */
@@ -765,14 +803,29 @@
       var more = loss >= replySee + 3 && loss >= 2 * replySee && !(takesMoved && isCapture(played));
       // Said without a claim about material, where the printed line cannot carry one.
       var plain = playedL + " allows " + replyL + ", which is the problem: " + refutation + ".";
-      if (isCapture(reply) && replySee >= 1 && !more) {
-        var victimType = reply.captured, victim = NAME[victimType];
+      // The piece the line wins may have stood to be taken as soon as the move was played, while the engine plays something
+      // else first (a pin, a check) and takes it later. Then the piece left to be taken is the story, told with the capture
+      // that was there, not a tactic that wins nothing the capture did not.
+      var cap = isCapture(reply) && replySee >= 1 && !more ? reply : null, later = false;
+      if (!cap && refN) {
+        cap = pieceLeftToTake(fenAfter, pvAfter.slice(0, refN), loss);
+        if (cap) { later = true; replySee = see(after, cap); ep = false; takenOn = cap.to; takesMoved = takenOn === played.to; replyL = moveLabel(fenAfter, cap.san); }
+      }
+      if (cap) {
+        var victimType = cap.captured, victim = NAME[victimType];
         victimSq = takenOn;
         // The exchange on one square cannot see a recapture somewhere else (the queen is taken, and a queen is
         // taken back). Where the engine's line has settled on less than that exchange promises, the line is
         // what is told.
         var byLine = sp.quiet && loss < Math.min(replySee, VAL[victimType]);
         var outcome = "after " + refShown + " you come out " + lostPts + " worse off";
+        // How it is lost. Where the engine takes the piece later in its line, the capture is not claimed to work at
+        // once: the printed line is what is told, with its count where it has one.
+        var lostHow = function (colon) {
+          if (byLine || (later && lostPts !== "material")) return ": " + outcome + ".";
+          if (later) return ", and the engine's line takes it: " + refShown + ".";
+          return colon + replyL + " " + won(replySee, victimType, victimSq) + ".";
+        };
         if (takesMoved) {
           if (isCapture(played)) {
             theme = "bad_capture";
@@ -781,21 +834,24 @@
             else { saidLess = true; text = plain; }
           } else {
             theme = "hung_piece_moved";
-            text = playedL + " puts your " + victim + " on " + victimSq + ", where it can be taken" + (ep ? " en passant" : "") + ": " + (byLine ? outcome + "." : replyL + " " + won(replySee, victimType, victimSq) + ".");
+            text = playedL + " puts your " + victim + " on " + victimSq + ", where it can be taken" + (ep ? " en passant" : "") + lostHow(": ");
           }
         } else {
-          var existed = threatIgnored, nb = passTurn(before);
-          if (!existed && nb) { var rm = findMove(nb, uciOf(reply)); existed = !!(rm && isCapture(rm) && see(nb, rm) >= 1); }
-          else if (!existed) {
-            var g = grid(before), fromI = sqIdx(reply.from), toI = sqIdx(reply.to);
+          // "Already under attack" only where taking it already won material before the move: a piece that was attacked but
+          // defended, and lost because the move took its defender away, was left without protection.
+          var existed = false, nb = passTurn(before);
+          if (nb) { var rm = findMove(nb, uciOf(cap)); existed = !!(rm && isCapture(rm) && see(nb, rm) >= 1); }
+          else if (threatIgnored) existed = true;
+          else {
+            var g = grid(before), fromI = sqIdx(cap.from), toI = sqIdx(cap.to);
             existed = !!(g[fromI] && g[fromI].color !== me && attacksFrom(g, fromI).indexOf(toI) >= 0 && g[toI] && g[toI].color === me);
           }
           if (existed) {
             theme = "hung_piece_ignored"; threatIgnored = true;
-            text = "Your " + victim + " on " + victimSq + " was already under attack. " + playedL + " does not deal with it" + (byLine ? ": " + outcome + "." : ", and " + replyL + " " + won(replySee, victimType, victimSq) + ".");
+            text = "Your " + victim + " on " + victimSq + " was already under attack. " + playedL + " does not deal with it" + lostHow(", and ");
           } else {
             theme = "hung_piece_unguarded";
-            text = playedL + " leaves your " + victim + " on " + victimSq + " without enough protection: " + (byLine ? outcome + "." : replyL + " " + won(replySee, victimType, victimSq) + ".");
+            text = playedL + " leaves your " + victim + " on " + victimSq + " without enough protection" + lostHow(": ");
           }
         }
       } else {
@@ -1384,7 +1440,7 @@
     init: init, ANALYSIS_VERSION: ANALYSIS_VERSION, readGames: readGames, readGamesReport: readGamesReport, brokenReason: brokenReason, usableGame: usableGame, puzzlesOf: puzzlesOf, primePuzzles: primePuzzles, looksLikeFen: looksLikeFen, resolveSide: resolveSide, gameId: gameId, analyseGame: analyseGame,
     buildView: buildView, buildProfile: buildProfile, buildPuzzles: buildPuzzles, slimGame: slimGame, gameLessons: gameLessons, headline: headline, coachBrief: coachBrief,
     // exposed for tests
-    _: { findThreats: findThreats, olderThreat: olderThreat, ratingPoints: ratingPoints, catOf: catOf, webLink: webLink, sortGames: sortGames, playedAt: playedAt, see: see, lineMaterial: lineMaterial, settle: settle, closedCounts: closedCounts, countablePrefix: countablePrefix, detectMotif: detectMotif, motifPays: motifPays, threatText: threatText, evalText: evalText, round1: round1, hangingPieces: hangingPieces, board: board, findMove: findMove, variationSan: variationSan, winPct: winPct, parseTimeControl: parseTimeControl, termination: termination, openingName: openingName, openingFamily: openingFamily, passTurn: passTurn, GENERIC_NAMES: GENERIC_NAMES,
+    _: { findThreats: findThreats, olderThreat: olderThreat, ratingPoints: ratingPoints, catOf: catOf, webLink: webLink, sortGames: sortGames, playedAt: playedAt, see: see, lineMaterial: lineMaterial, settle: settle, closedCounts: closedCounts, countablePrefix: countablePrefix, pieceLeftToTake: pieceLeftToTake, detectMotif: detectMotif, motifPays: motifPays, threatText: threatText, evalText: evalText, round1: round1, hangingPieces: hangingPieces, board: board, findMove: findMove, variationSan: variationSan, winPct: winPct, parseTimeControl: parseTimeControl, termination: termination, openingName: openingName, openingFamily: openingFamily, passTurn: passTurn, GENERIC_NAMES: GENERIC_NAMES,
       // used by gym.js (drills, sparring): board facts only, no change to the analysis itself
       describe: describe, attackers: attackers, grid: grid, legal: legal, uciOf: uciOf, isCapture: isCapture, push: push, moveLabel: moveLabel, sanList: sanList, winFor: winFor, mateFor: mateFor, cpFor: cpFor, sqIdx: sqIdx, sqName: sqName, turnOf: turnOf, balance: balance, sortGames: sortGames, NAME: NAME, VAL: VAL, MOTIF_LABELS: MOTIF_LABELS, points: points }
   };
