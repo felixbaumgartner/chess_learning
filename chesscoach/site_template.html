@@ -322,9 +322,14 @@ function storeBanner() {
   if (Store.db) {
     // The account keeps what the browser does not, but only once it has answered: a game it has not taken yet
     // lives in this tab alone.
-    const n = Object.keys(Store.loose).filter(id => App.games[id] && Store.pending[id]).length;
-    if (n) b.textContent = (n === 1 ? "One game is" : n + " games are") + " not saved yet: this browser keeps nothing for this page, and your Claude account has not taken " + (n === 1 ? "it" : "them") + " so far. Keep this tab open: the app keeps trying.";
-    b.hidden = !n;
+    const n = Object.keys(Store.loose).filter(id => App.games[id] && Store.pending[id]).length, st = Store.stateLoose;
+    const what = [];
+    if (n) what.push(n === 1 ? "one game" : n + " games");
+    if (st.cfg) what.push("your goal and settings");
+    if (st.gym || st.srs) what.push("your training progress");
+    if (n && what.length === 1) b.textContent = (n === 1 ? "One game is" : n + " games are") + " not saved yet: this browser keeps nothing for this page, and your Claude account has not taken " + (n === 1 ? "it" : "them") + " so far. Keep this tab open: the app keeps trying.";
+    else if (what.length) b.textContent = "Not saved yet: " + what.slice(0, -1).join(", ") + (what.length > 1 ? " and " : "") + what[what.length - 1] + ". This browser keeps nothing for this page, and your Claude account has not taken them so far. Keep this tab open: the app keeps trying.";
+    b.hidden = !what.length;
     return;
   }
   if (Store.local !== false) { b.hidden = true; return; }
@@ -635,8 +640,9 @@ function mergeSrs(items) {
 function saveSrs() {
   // Another tab of this browser may have answered positions since this one read the store: its work is kept.
   mergeSrs(lsGet(SRS_KEY, null));
-  if (!lsSet(SRS_KEY, srs)) saveFailed(); else saveWorked();
-  Store.saveSrs();
+  const kept = lsSet(SRS_KEY, srs);
+  if (!kept) saveFailed(); else saveWorked();
+  Store.saveSrs(kept);
 }
 let G = Gym.normalise(lsGet(LS.gym, null)), PACK = Gym.splitPack([]);
 /* The stored training state as this tab last read or wrote it. Anything else in storage means another tab has saved since. */
@@ -658,9 +664,10 @@ function saveGym() {
   const raw = lsRaw(LS.gym);
   if (raw && raw !== gymSeen) adoptGym(safely(() => JSON.parse(raw), null));
   Gym.prune(G, dayNow());
-  if (!lsSet(LS.gym, G)) saveFailed(); else saveWorked();
+  const kept = lsSet(LS.gym, G);
+  if (!kept) saveFailed(); else saveWorked();
   gymSeen = lsRaw(LS.gym);
-  Store.saveGym(); renderBadge();
+  Store.saveGym(kept); renderBadge();
 }
 function refreshGym() {
   const games = D.sample ? [] : Object.keys(App.games).map(id => App.games[id]);
@@ -1775,6 +1782,7 @@ const Idb = {
     });
   },
   all(store) { return Idb.run(store || "games", "readonly", st => st.getAll()); },
+  keys(store) { return Idb.run(store || "games", "readonly", st => st.getAllKeys()); },
   put(g, store) { return Idb.run(store || "games", "readwrite", st => { st.put(plain(g)); }).then(r => r === true); },
   del(id, store) { return Idb.run(store || "games", "readwrite", st => { st["delete"](id); }).then(r => r === true); }
 };
@@ -1815,6 +1823,9 @@ const Sync = {
 const Store = {
   db: null, chain: Promise.resolve(), srsTimer: null, gymTimer: null, rev: {}, flight: {}, drills: {}, drillTimer: null,
   local: true, loose: {}, retryTimer: null,
+  // Settings ("cfg") and training state ("gym", "srs") as for games: what this browser did not keep (localMiss)
+  // and the account has not taken yet (stateLoose).
+  localMiss: {}, stateLoose: {}, stateTimer: null, cfgPush: null, notHeld: {},
   // Games this tab has handed to the account and not had confirmed. Only these are sent again: a game that merely
   // has no "sent" mark may be one another tab deleted while this tab was open, and must not go back up.
   pending: {},
@@ -1827,10 +1838,54 @@ const Store = {
   },
   /* This browser's copy of a game: IndexedDB, else localStorage. Resolves false when neither took it. */
   async keep(g) {
-    if (await Idb.put(g)) return true;
+    if (await Idb.put(g)) {
+      // A fallback copy left from a write IndexedDB once refused is older than this one: it must not come back at the next visit.
+      const all = lsGet(LS.games, null);
+      if (isObj(all) && all[g.id]) { delete all[g.id]; if (Object.keys(all).length) lsSet(LS.games, all); else { try { localStorage.removeItem(LS.games); } catch (e) { /* it stays */ } } }
+      delete this.notHeld[g.id];
+      return true;
+    }
     const all = lsGet(LS.games, null), box = isObj(all) ? all : {};
     box[g.id] = g;
-    return lsSet(LS.games, box);
+    const ok = lsSet(LS.games, box);
+    if (ok) delete this.notHeld[g.id]; else this.notHeld[g.id] = 1;
+    return ok;
+  },
+  /* The ids of the games this browser holds, or null where it cannot say. */
+  async heldIds() {
+    if (!Idb.db) return null;
+    const keys = await Idb.keys();
+    if (!Array.isArray(keys)) return null;
+    const out = new Set(keys), box = lsGet(LS.games, null);
+    if (isObj(box)) Object.keys(box).forEach(k => out.add(k));
+    return out;
+  },
+  /* Settings or training state this browser did not keep, with the account connected: like a game, it is offered to
+   * the account again every quarter of a minute until taken, and the banner says so meanwhile. */
+  localKept(k, ok) {
+    this.localMiss[k] = !ok;
+    if (ok && this.stateLoose[k]) { delete this.stateLoose[k]; storeBanner(); }
+  },
+  stateSent(k, ok) {
+    if (ok) { if (this.stateLoose[k]) { delete this.stateLoose[k]; storeBanner(); } return; }
+    if (!this.localMiss[k]) return;
+    this.stateLoose[k] = 1; storeBanner();
+    if (this.stateTimer) return;
+    this.stateTimer = setInterval(() => {
+      if (!Object.keys(this.stateLoose).length || !this.db) { clearInterval(this.stateTimer); this.stateTimer = null; return storeBanner(); }
+      if (this.stateLoose.cfg) this.pushCfg()["catch"](() => {});
+      if (this.stateLoose.gym) this.saveGym();
+      if (this.stateLoose.srs) this.saveSrs();
+    }, 15000);
+  },
+  /* This tab's settings to the account. `tok.lost` marks a write given up on (pushSettings deals with it landing late). */
+  pushCfg() {
+    const tok = {};
+    return this.write(() => this.pushSettings(null, tok)).then(ch => { this.stateSent("cfg", true); if (ch) App.rebuild(); return ch; }, e => {
+      tok.lost = true;
+      this.stateSent("cfg", false);
+      throw e;
+    });
   },
   /* A game this browser did not keep, with the account connected: the account's answer is all there is, so it is
    * asked again every quarter of a minute until it has taken the game, and the banner says so meanwhile. */
@@ -1844,11 +1899,14 @@ const Store = {
       this.resend();
     }, 15000);
   },
+  /* Resolves true when this browser no longer holds the game. */
   async drop(id) {
     delete this.drills[id]; Idb.del(id, "drills");
-    await Idb.del(id);
+    const ok = !Idb.db || await Idb.del(id);
     const all = lsGet(LS.games, null);
-    if (isObj(all) && all[id]) { delete all[id]; lsSet(LS.games, all); }
+    let lsOk = true;
+    if (isObj(all) && all[id]) { delete all[id]; lsOk = lsSet(LS.games, all); }
+    return ok && lsOk;
   },
   /* Every game this browser holds. What an earlier version of the app left in localStorage is moved to IndexedDB. */
   async load() {
@@ -1859,8 +1917,14 @@ const Store = {
       const ids = Object.keys(old).filter(id => isObj(old[id]) && old[id].id === id);
       // The copy in localStorage is the fallback of a write IndexedDB once refused. A newer analysis that has
       // reached IndexedDB since is not replaced by it.
-      const newer = (a, b) => !b || !Core.usableGame(b) || (Core.usableGame(a) && String(a.analysed_at || "") >= String(b.analysed_at || ""));
-      ids.forEach(id => { if (newer(old[id], out[id])) out[id] = old[id]; else if (old[id].coach_notes && !out[id].coach_notes) out[id].coach_notes = old[id].coach_notes; });
+      // The same analysis in both: IndexedDB's record stays, it was written later (a coach review, say).
+      const newer = (a, b) => !b || !Core.usableGame(b) || (Core.usableGame(a) && String(a.analysed_at || "") > String(b.analysed_at || ""));
+      ids.forEach(id => {
+        const a = old[id], b = out[id], win = newer(a, b) ? a : b, lose = win === a ? b : a;
+        // A review is never replaced by nothing, whichever copy has it.
+        if (isObj(lose) && lose.coach_notes && !win.coach_notes) win.coach_notes = lose.coach_notes;
+        out[id] = win;
+      });
       if (Idb.db && (await Promise.all(ids.map(id => Idb.put(out[id])))).every(Boolean)) { try { localStorage.removeItem(LS.games); } catch (e) { /* it stays where it is */ } }
     }
     ((await Idb.all("drills")) || []).forEach(r => { if (isObj(r) && typeof r.id === "string") this.drills[r.id] = r; });
@@ -1914,6 +1978,7 @@ const Store = {
     if (this.db) this.sendGame(g);
     return this.keep(g).then(ok => {
       if (ok) saveWorked(); else if (this.db) this.unkept(g.id); else saveFailed();
+      if (!ok) this.notHeld[g.id] = 1;
       return ok || !!this.db;
     });
   },
@@ -1921,14 +1986,15 @@ const Store = {
     if (inClaude()) Sync.gone(id);
     delete this.pending[id]; delete this.loose[id];
     this.rev[id] = (this.rev[id] || 0) + 1;
-    this.drop(id);
-    if (this.db) this.write(() => this.db.doc("games/" + id)["delete"]()).then(() => Sync.forget(id), () => {});
+    const here = this.drop(id);
+    // The record of the deletion goes only once the account and this browser both no longer hold the game.
+    if (this.db) this.write(() => this.db.doc("games/" + id)["delete"]()).then(() => here).then(ok => { if (ok) Sync.forget(id); }, () => {});
   },
   /* Games and deletions the account has not confirmed (a request failed or never answered) go out again. */
   resend() {
     if (!this.db) return;
     Object.keys(this.pending).forEach(id => { const g = App.games[id]; if (g && g.source === "app" && !this.flight[id]) this.sendGame(g); });
-    Object.keys(Sync.state.gone).forEach(id => { this.write(() => this.db.doc("games/" + id)["delete"]()).then(() => Sync.forget(id), () => {}); });
+    Object.keys(Sync.state.gone).forEach(id => { this.write(() => this.db.doc("games/" + id)["delete"]()).then(() => this.drop(id)).then(ok => { if (ok) Sync.forget(id); }, () => {}); });
   },
   /* Settings live in three places: this tab, this browser's storage and the account. App.cfgBase is the copy
    * they last agreed on, so a save carries over only what was changed here and leaves a newer value from
@@ -1938,23 +2004,37 @@ const Store = {
     if (isObj(stored)) adoptSettings(Gym.cleanSettings(Gym.mergeSettings(App.cfgBase, App.cfg, stored), B.cfg));
     const ok = lsSet(LS.settings, App.cfg);
     if (!ok) saveFailed(); else saveWorked();
+    this.localKept("cfg", ok);
     if (inClaude()) {
+      // Another tab may have noted something in the record since this one read it: that is kept.
+      Sync.fresh();
       // The first change the account has not heard of: what the two agreed on until now is written down, so that
       // after a reload only this change counts as made here, not every field this device happens to hold.
       if (!Sync.state.cfg && !isObj(Sync.state.base)) Sync.state.base = plain(App.cfgBase);
       Sync.state.cfg = true; Sync.save();
     }
     // What the account held may differ from what this tab showed (another device changed it): show the outcome.
-    if (this.db) this.write(() => this.pushSettings()).then(ch => { if (ch) App.rebuild(); }, () => {});
+    this.cfgPush = null;
+    if (this.db) { this.cfgPush = this.pushCfg(); this.cfgPush["catch"](() => {}); }
     else App.cfgBase = plain(App.cfg);
-    return ok || !!this.db;
+    // Whether this browser kept them; where it did not, cfgPush says whether the account did.
+    return ok;
   },
   /* The account's settings and this tab's, brought to the same state. Resolves true when this tab's copy changed. */
-  async pushSettings(snap) {
+  async pushSettings(snap, tok) {
     const cur = snap || await this.db.doc("state/settings").get(), theirs = cur.exists ? cur.data() : null, before = JSON.stringify(App.cfg);
     const merged = Gym.cleanSettings(Gym.mergeSettings(App.cfgBase, App.cfg, theirs), B.cfg);
     if (!isObj(theirs) || stable(plain(merged)) !== stable(theirs)) await this.db.doc("state/settings").set(plain(merged));
+    Sync.fresh();
     App.cfgBase = plain(merged); Sync.state.base = plain(merged);
+    if (tok && tok.lost) {
+      // This write was given up on and has landed after all, perhaps over a newer one: the account holds `merged` now.
+      // Measured against that, what this tab holds counts as changed here, and is sent again (also after a reload).
+      const again = stable(merged) !== stable(App.cfg);
+      Sync.state.cfg = Sync.state.cfg || again; Sync.save();
+      if (again) this.pushCfg()["catch"](() => {});
+      return false;
+    }
     // Changed here while the account was answering: the save that change queued carries it over.
     if (JSON.stringify(App.cfg) !== before) { Sync.save(); return false; }
     const changed = stable(merged) !== stable(App.cfg);
@@ -1964,7 +2044,8 @@ const Store = {
   },
   // Both training documents are shared by every device on the account, and a tab can stay open for days:
   // each write first folds in what the account holds now, so a stale tab cannot wipe newer progress.
-  saveSrs() {
+  saveSrs(kept) {
+    if (kept !== undefined) this.localKept("srs", kept);
     if (!this.db) return;
     clearTimeout(this.srsTimer);
     this.srsTimer = setTimeout(() => this.write(async () => {
@@ -1973,15 +2054,16 @@ const Store = {
         if (cur.exists && mergeSrs((cur.data() || {}).items)) { lsSet(SRS_KEY, srs); updateDueCount(); }
       } catch (e) { /* unreachable just now: write what this tab has */ }
       return this.db.doc("state/srs").set({ items: plain(srs) });
-    })["catch"](() => {}), 1500);
+    }).then(() => this.stateSent("srs", true), () => this.stateSent("srs", false)), 1500);
   },
-  saveGym() {
+  saveGym(kept) {
+    if (kept !== undefined) this.localKept("gym", kept);
     if (!this.db) return;
     clearTimeout(this.gymTimer);
     this.gymTimer = setTimeout(() => this.write(async () => {
       await this.pullGym();
       return this.db.doc("state/gym").set(plain(G));
-    })["catch"](() => {}), 2000);
+    }).then(() => this.stateSent("gym", true), () => this.stateSent("gym", false)), 2000);
   },
   /* The account's copy of the training state, folded into this tab's. */
   async pullGym() {
@@ -2099,17 +2181,24 @@ const App = {
     const remote = {}, broken = {}, sent = Sync.state.sent, complete = gs.docs.length < 1000, keep = [], drop = [];
     // A document that is there but cannot be read as a game is not a deleted game: this device's copy of it stands.
     gs.docs.forEach(d => { const g = d.data(); if (Core.usableGame(g)) remote[g.id] = g; else { const id = isObj(g) && typeof g.id === "string" ? g.id : d.id; if (id) broken[id] = g; } });
-    // Deleted here while the account could not be told: tell it now, and do not take the game back.
+    // Deleted here while the account could not be told: tell it now, and do not take the game back. The deletion is
+    // finished in this browser first (the page may have closed before it was), and forgotten only once both are done.
     Object.keys(Sync.state.gone).forEach(id => {
-      if (!remote[id]) return Sync.forget(id);
+      delete this.games[id];
+      const here = Store.drop(id);
+      if (!remote[id]) return here.then(ok => { if (ok) Sync.forget(id); });
       delete remote[id];
-      Store.write(() => db.doc("games/" + id)["delete"]()).then(() => Sync.forget(id), () => {});
+      Store.write(() => db.doc("games/" + id)["delete"]()).then(() => here).then(ok => { if (ok) Sync.forget(id); }, () => {});
     });
+    // The games this browser holds now: one this tab still shows but no longer finds there, and never saw reach the
+    // account, was deleted in another tab, unless this tab is still trying to save it.
+    const held = await Store.heldIds();
     Object.keys(this.games).forEach(id => {
       const g = this.games[id], r = remote[id];
       if (g.source !== "app") return;
       if (r && (sent[id] || Sync.first)) return;                                           // the account's copy is the current one: it may carry a newer coach review
       if (!r && sent[id] && complete && !broken[id]) { delete this.games[id]; drop.push(id); return; }    // the account held it and no longer does: deleted on another device
+      if (!sent[id] && held && !held.has(id) && !Store.pending[id] && !Store.loose[id] && !Store.notHeld[id]) { delete this.games[id]; return; }
       // Never confirmed by the account, or changed here since it was: this device's copy stands and goes up.
       if (r && r.coach_notes && !g.coach_notes) g.coach_notes = r.coach_notes;
       delete remote[id];
@@ -2137,7 +2226,7 @@ const App = {
     keep.forEach(g => { Store.keep(g); });
     // Settings: what was changed here and never reached the account still counts as changed.
     if (Sync.state.cfg) this.cfgBase = Sync.agreed();
-    if (st.exists || lsRaw(LS.settings)) { try { await withTimeout(Store.pushSettings(st), 20000); } catch (e) { /* the next save or look at this tab tries again */ } }
+    if (st.exists || lsRaw(LS.settings)) { const tok = {}; try { await withTimeout(Store.pushSettings(st, tok), 20000); } catch (e) { tok.lost = true; /* the next save or look at this tab tries again */ } }
     if (sr.exists && mergeSrs((sr.data() || {}).items)) lsSet(SRS_KEY, srs);
     // What was reviewed on this device while the account could not be reached goes up now, not at the next drill.
     if (Object.keys(srs).some(k => !(sr.exists && isObj((sr.data() || {}).items) && JSON.stringify(sr.data().items[k]) === JSON.stringify(srs[k])))) Store.saveSrs();
@@ -2459,7 +2548,13 @@ addView.addEventListener("click", e => {
     c.goal_category = $("#set-cat").value;
     const now = parseInt($("#set-now").value, 10), day = new Date().toISOString().slice(0, 10);
     if (!isNaN(now) && now > 0) c.ratings = (c.ratings || []).filter(r => !(r.date === day && r.category === c.goal_category)).concat([{ date: day, category: c.goal_category, rating: now }]);
-    Add.saved = Store.saveSettings() ? "Saved." : "Could not be saved: this browser's storage is full or switched off for this page.";
+    if (Store.saveSettings()) Add.saved = "Saved.";
+    else if (Store.cfgPush) {
+      // This browser did not keep them: they are saved once the account has taken them.
+      const push = Store.cfgPush, note = t => { if (Store.cfgPush === push) { Add.saved = t; const el = $("#set-note"); if (el) el.textContent = t; } };
+      Add.saved = "Saving to your Claude account.";
+      push.then(() => note("Saved."), () => note("Not saved yet: this browser keeps nothing for this page and your Claude account has not taken them. Keep this tab open: the app keeps trying."));
+    } else Add.saved = "Could not be saved: this browser's storage is full or switched off for this page.";
     App.rebuild();
   }
 });

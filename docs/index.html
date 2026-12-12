@@ -293,11 +293,11 @@ label.check { display: flex; gap: 8px; align-items: center; font-size: .9rem; co
     <section class="view" id="view-add" hidden></section>
   </main>
 </div>
-<script id="data" type="application/json">{"sample":false,"build":"96044600d484","static":{"themes":{"hung_piece_moved":{"label":"Moved a piece onto an attacked square","short":"Moved into capture","group":"safety","habit":"Before you let go of a piece, look at the square it lands on: count attackers and defenders of that square.","drill":"Blunder-check drill: before every move in your next 5 games, say (in your head) what your opponent captures next.","puzzles":["https://lichess.org/training/hangingPiece","https://lichess.org/training/defensiveMove"]},"hung_piece_ignored":{"label":"Left an attacked piece hanging","short":"Ignored a threat","group":"safety","habit":"After every opponent move ask: what does that move attack now? Check every piece of yours it touches.","drill":"For each opponent move, name its threat before you look at your own ideas.","puzzles":["https://lichess.org/training/hangingPiece","https://lichess.org/training/defensiveMove"]},"hung_piece_unguarded":{"label":"Moved a defender away / unguarded a piece","short":"Removed a defender","group":"safety","habit":"Before moving a piece ask: what was this piece doing? If it was guarding something, that thing needs a new guard first.","drill":"Loose-pieces scan: each move, count your undefended pieces. Two or more is a warning.","puzzles":["https://lichess.org/training/hangingPiece","https://lichess.org/training/capturingDefender"]},"bad_capture":{"label":"Miscounted an exchange","short":"Bad capture","group":"calculation","habit":"Before a capture, count: attackers vs defenders on that square, and trade the cheapest piece first.","drill":"Exchange counting: 10 puzzles a day where you only write down who wins the capture sequence before moving.","puzzles":["https://lichess.org/training/advantage","https://lichess.org/training/short"]},"allowed_tactic":{"label":"Walked into a tactic","short":"Allowed a tactic","group":"safety","habit":"Blunder check: after choosing a move, look for the opponent's checks, captures and threats in the new position before you play it.","drill":"Solve puzzles from the losing side's view: after each solution, say what the previous move should have been.","puzzles":["https://lichess.org/training/fork","https://lichess.org/training/pin","https://lichess.org/training/discoveredAttack"]},"allowed_mate":{"label":"Allowed a forced checkmate","short":"Allowed mate","group":"safety","habit":"Every move, check your king: which enemy pieces point at it, and does it have an escape square (luft)?","drill":"Mate patterns: back-rank, smothered, queen+bishop battery on h7/h2, ladder mate.","puzzles":["https://lichess.org/training/mateIn1","https://lichess.org/training/mateIn2","https://lichess.org/training/backRankMate"]},"missed_mate":{"label":"Missed a forced checkmate","short":"Missed mate","group":"vision","habit":"When your pieces are near the enemy king, look at every check first, even the ones that look silly.","drill":"20 mate-in-1 and mate-in-2 puzzles daily until they feel automatic.","puzzles":["https://lichess.org/training/mateIn1","https://lichess.org/training/mateIn2","https://lichess.org/training/mateIn3"]},"missed_free_piece":{"label":"Did not take free material","short":"Missed free material","group":"vision","habit":"After every opponent move ask: did that move leave something undefended? Scan all captures, every move.","drill":"Hanging-piece puzzles at speed; aim for 90%+ accuracy.","puzzles":["https://lichess.org/training/hangingPiece"]},"missed_tactic":{"label":"Missed a winning tactic","short":"Missed tactic","group":"vision","habit":"Checks, captures, threats: list the forcing moves before considering quiet ones.","drill":"30 minutes of themed tactics a day (forks, pins, skewers, discovered attacks).","puzzles":["https://lichess.org/training/fork","https://lichess.org/training/pin","https://lichess.org/training/skewer","https://lichess.org/training/discoveredAttack"]},"missed_opportunity":{"label":"Did not punish an opponent error","short":"Missed chance","group":"vision","habit":"When the opponent plays something odd, pause: odd moves are often mistakes.","drill":"Review opponent blunders in your own games and find the punishment.","puzzles":["https://lichess.org/training/advantage"]},"positional":{"label":"Positional or strategic slip","short":"Positional slip","group":"strategy","habit":"With no tactic available: improve your worst-placed piece, or contest an open file.","drill":"Low priority below 1500. Fix the tactical themes first.","puzzles":[]}},"flags":{"missed_threat":"the threat was already on the board before your move","too_fast":"played almost instantly","time_trouble":"played in time trouble","long_think":"played after a long think","while_winning":"you were clearly winning","while_losing":"you were already clearly worse","opp_just_blundered":"the opponent had just made a mistake","missed_mate":"a forced mate was available","missed_win":"a winning move was available instead"},"groups":{"safety":"Safety (giving material or mate away)","vision":"Vision (missing what was there to win)","calculation":"Calculation (miscounting a sequence)","strategy":"Strategy (no immediate tactic)"},"opening_issues":{"never_castled":"Your king never castled.","late_castling":"You castled late (after move 12).","early_queen":"Your queen came out in the first 5 moves.","moved_piece_twice":"You moved the same piece more than once before finishing development.","slow_development":"Only two or fewer minor pieces were developed by move 10.","too_many_pawn_moves":"Six or more of your first 10 moves were pawn moves."}},"plan":{"checklist":[{"step":"Their move","text":"What did the opponent's last move change? What does it attack, and what did it stop defending?"},{"step":"Forcing moves","text":"Look at every check, capture and threat you have, even the ones that look bad."},{"step":"Pick a candidate","text":"Choose the move you want. If nothing is forcing, improve your worst piece."},{"step":"Blunder check","text":"Picture the board after your move. What are their checks, captures and threats now? Only then move."}],"week":[{"what":"Daily workout","how_much":"15 to 20 min","how":"The Today tab in the app: a one-minute board-vision warm-up, your own mistakes, safe-or-blunder, a tactics set on your focus theme, then the day's extra. Accuracy over speed: aim for 85%+, no guessing."},{"what":"Rapid games","how_much":"3-5 per week","how":"15|10 or 10-minute games. No bullet. Stop for the day after two losses in a row."},{"what":"Review every game","how_much":"15 min each","how":"First find your three worst moves on your own. Then add the game in the app (or share the PGN) for the engine review and compare."},{"what":"Sparring with the safety net","how_much":"2-3 games per week","how":"A full game against the engine in the Play tab. It stops you when you blunder: work out why before you take the move back."},{"what":"Endgames","how_much":"twice a week, in the workout","how":"One ending from the endgame gym in the Play tab. Play it out against the engine until you win it three times in a row without a stop or a hint."},{"what":"Openings","how_much":"20 min, once a week","how":"Only fix what your reviews showed: the Opening leaks drill has the positions, up to move 12. No memorising beyond that."},{"what":"Weekly check-in","how_much":"10 min, Sunday","how":"Read the Progress tab (or PROGRESS.md). If the top error type changed, change what you drill."}],"phases":[{"key":"safety","title":"Stop giving pieces away","weeks":[1,6],"rating":[1050,1150],"why":"Below 1200 most games are decided by a piece left hanging or a one-move threat that went unnoticed. Fixing this alone is worth 100+ points.","work":["Use the four-step checklist on every move until it is automatic.","Puzzles: hanging pieces, mate in 1, mate in 2. Slow and accurate.","Opening principles only: centre pawn, knights and bishops out, castle by move 10, do not move a piece twice.","Endgames: checkmate with king and queen, and with king and rook, without thinking."],"targets":{"blunders_per_game":2.5,"note":"Hung-piece errors (the three 'safety' types) cut in half."},"from":"2026-12-02","to":"2027-01-12"},{"key":"tactics","title":"See the standard tactics","weeks":[7,12],"rating":[1150,1250],"why":"Once you stop giving material away, games are won by spotting the opponent's loose pieces first.","work":["Themed puzzles: forks, pins, skewers, discovered attacks, removing the defender, back-rank mates.","Before each move, count the opponent's undefended pieces. Two or more usually means a tactic exists.","Pick one simple repertoire and stay with it: one first move as White, one reply to 1.e4, one reply to 1.d4.","Endgames: king and pawn versus king (opposition, the square of the pawn)."],"targets":{"blunders_per_game":2.0,"note":"'Missed free material' and 'missed tactic' errors trending down."},"from":"2027-01-13","to":"2027-02-23"},{"key":"calculation","title":"Calculate and convert","weeks":[13,18],"rating":[1250,1375],"why":"At 1300 opponents stop collapsing on their own. You need to calculate two or three moves reliably and win the won games.","work":["Calculation puzzles: write down the full line before touching a piece. Check all of it.","When ahead: trade pieces, not pawns; shut down counterplay before attacking; keep the blunder check going.","Time: use most of your clock. Slow down whenever there is contact between the armies.","Endgames: basic rook endings (cut the king off, rook behind the passed pawn, the Lucena and Philidor ideas)."],"targets":{"blunders_per_game":1.5,"note":"Win at least 80% of the games where you reach a clearly winning position."},"from":"2027-02-24","to":"2027-04-06"},{"key":"planning","title":"Play with a plan","weeks":[19,26],"rating":[1375,1500],"why":"With tactics under control, the remaining points come from better piece placement and from knowing your openings' typical middlegames.","work":["Quiet positions: improve the worst piece, put rooks on open files, create and attack a weakness.","Study the pawn structures your own openings lead to, using your own games as the examples.","Deepen the repertoire only where your results by opening are poor.","Keep the daily tactics. They are never finished."],"targets":{"blunders_per_game":1.2,"note":"Accuracy steady across all three phases of the game."},"from":"2027-04-07","to":"2027-06-01"}],"current":0},"cfg":{"usernames":[],"start_rating":1050,"target_rating":1500,"start_date":"2026-12-02","target_date":"2027-06-02","goal_category":"rapid","ratings":[{"date":"2026-12-09","category":"rapid","rating":1100}]},"games_full":[]}</script>
-<script src="app/chess.js?v=96044600d484"></script>
-<script src="app/core.js?v=96044600d484"></script>
-<script src="app/gym.js?v=96044600d484"></script>
-<script src="app/engine.js?v=96044600d484"></script>
+<script id="data" type="application/json">{"sample":false,"build":"e0491035b924","static":{"themes":{"hung_piece_moved":{"label":"Moved a piece onto an attacked square","short":"Moved into capture","group":"safety","habit":"Before you let go of a piece, look at the square it lands on: count attackers and defenders of that square.","drill":"Blunder-check drill: before every move in your next 5 games, say (in your head) what your opponent captures next.","puzzles":["https://lichess.org/training/hangingPiece","https://lichess.org/training/defensiveMove"]},"hung_piece_ignored":{"label":"Left an attacked piece hanging","short":"Ignored a threat","group":"safety","habit":"After every opponent move ask: what does that move attack now? Check every piece of yours it touches.","drill":"For each opponent move, name its threat before you look at your own ideas.","puzzles":["https://lichess.org/training/hangingPiece","https://lichess.org/training/defensiveMove"]},"hung_piece_unguarded":{"label":"Moved a defender away / unguarded a piece","short":"Removed a defender","group":"safety","habit":"Before moving a piece ask: what was this piece doing? If it was guarding something, that thing needs a new guard first.","drill":"Loose-pieces scan: each move, count your undefended pieces. Two or more is a warning.","puzzles":["https://lichess.org/training/hangingPiece","https://lichess.org/training/capturingDefender"]},"bad_capture":{"label":"Miscounted an exchange","short":"Bad capture","group":"calculation","habit":"Before a capture, count: attackers vs defenders on that square, and trade the cheapest piece first.","drill":"Exchange counting: 10 puzzles a day where you only write down who wins the capture sequence before moving.","puzzles":["https://lichess.org/training/advantage","https://lichess.org/training/short"]},"allowed_tactic":{"label":"Walked into a tactic","short":"Allowed a tactic","group":"safety","habit":"Blunder check: after choosing a move, look for the opponent's checks, captures and threats in the new position before you play it.","drill":"Solve puzzles from the losing side's view: after each solution, say what the previous move should have been.","puzzles":["https://lichess.org/training/fork","https://lichess.org/training/pin","https://lichess.org/training/discoveredAttack"]},"allowed_mate":{"label":"Allowed a forced checkmate","short":"Allowed mate","group":"safety","habit":"Every move, check your king: which enemy pieces point at it, and does it have an escape square (luft)?","drill":"Mate patterns: back-rank, smothered, queen+bishop battery on h7/h2, ladder mate.","puzzles":["https://lichess.org/training/mateIn1","https://lichess.org/training/mateIn2","https://lichess.org/training/backRankMate"]},"missed_mate":{"label":"Missed a forced checkmate","short":"Missed mate","group":"vision","habit":"When your pieces are near the enemy king, look at every check first, even the ones that look silly.","drill":"20 mate-in-1 and mate-in-2 puzzles daily until they feel automatic.","puzzles":["https://lichess.org/training/mateIn1","https://lichess.org/training/mateIn2","https://lichess.org/training/mateIn3"]},"missed_free_piece":{"label":"Did not take free material","short":"Missed free material","group":"vision","habit":"After every opponent move ask: did that move leave something undefended? Scan all captures, every move.","drill":"Hanging-piece puzzles at speed; aim for 90%+ accuracy.","puzzles":["https://lichess.org/training/hangingPiece"]},"missed_tactic":{"label":"Missed a winning tactic","short":"Missed tactic","group":"vision","habit":"Checks, captures, threats: list the forcing moves before considering quiet ones.","drill":"30 minutes of themed tactics a day (forks, pins, skewers, discovered attacks).","puzzles":["https://lichess.org/training/fork","https://lichess.org/training/pin","https://lichess.org/training/skewer","https://lichess.org/training/discoveredAttack"]},"missed_opportunity":{"label":"Did not punish an opponent error","short":"Missed chance","group":"vision","habit":"When the opponent plays something odd, pause: odd moves are often mistakes.","drill":"Review opponent blunders in your own games and find the punishment.","puzzles":["https://lichess.org/training/advantage"]},"positional":{"label":"Positional or strategic slip","short":"Positional slip","group":"strategy","habit":"With no tactic available: improve your worst-placed piece, or contest an open file.","drill":"Low priority below 1500. Fix the tactical themes first.","puzzles":[]}},"flags":{"missed_threat":"the threat was already on the board before your move","too_fast":"played almost instantly","time_trouble":"played in time trouble","long_think":"played after a long think","while_winning":"you were clearly winning","while_losing":"you were already clearly worse","opp_just_blundered":"the opponent had just made a mistake","missed_mate":"a forced mate was available","missed_win":"a winning move was available instead"},"groups":{"safety":"Safety (giving material or mate away)","vision":"Vision (missing what was there to win)","calculation":"Calculation (miscounting a sequence)","strategy":"Strategy (no immediate tactic)"},"opening_issues":{"never_castled":"Your king never castled.","late_castling":"You castled late (after move 12).","early_queen":"Your queen came out in the first 5 moves.","moved_piece_twice":"You moved the same piece more than once before finishing development.","slow_development":"Only two or fewer minor pieces were developed by move 10.","too_many_pawn_moves":"Six or more of your first 10 moves were pawn moves."}},"plan":{"checklist":[{"step":"Their move","text":"What did the opponent's last move change? What does it attack, and what did it stop defending?"},{"step":"Forcing moves","text":"Look at every check, capture and threat you have, even the ones that look bad."},{"step":"Pick a candidate","text":"Choose the move you want. If nothing is forcing, improve your worst piece."},{"step":"Blunder check","text":"Picture the board after your move. What are their checks, captures and threats now? Only then move."}],"week":[{"what":"Daily workout","how_much":"15 to 20 min","how":"The Today tab in the app: a one-minute board-vision warm-up, your own mistakes, safe-or-blunder, a tactics set on your focus theme, then the day's extra. Accuracy over speed: aim for 85%+, no guessing."},{"what":"Rapid games","how_much":"3-5 per week","how":"15|10 or 10-minute games. No bullet. Stop for the day after two losses in a row."},{"what":"Review every game","how_much":"15 min each","how":"First find your three worst moves on your own. Then add the game in the app (or share the PGN) for the engine review and compare."},{"what":"Sparring with the safety net","how_much":"2-3 games per week","how":"A full game against the engine in the Play tab. It stops you when you blunder: work out why before you take the move back."},{"what":"Endgames","how_much":"twice a week, in the workout","how":"One ending from the endgame gym in the Play tab. Play it out against the engine until you win it three times in a row without a stop or a hint."},{"what":"Openings","how_much":"20 min, once a week","how":"Only fix what your reviews showed: the Opening leaks drill has the positions, up to move 12. No memorising beyond that."},{"what":"Weekly check-in","how_much":"10 min, Sunday","how":"Read the Progress tab (or PROGRESS.md). If the top error type changed, change what you drill."}],"phases":[{"key":"safety","title":"Stop giving pieces away","weeks":[1,6],"rating":[1050,1150],"why":"Below 1200 most games are decided by a piece left hanging or a one-move threat that went unnoticed. Fixing this alone is worth 100+ points.","work":["Use the four-step checklist on every move until it is automatic.","Puzzles: hanging pieces, mate in 1, mate in 2. Slow and accurate.","Opening principles only: centre pawn, knights and bishops out, castle by move 10, do not move a piece twice.","Endgames: checkmate with king and queen, and with king and rook, without thinking."],"targets":{"blunders_per_game":2.5,"note":"Hung-piece errors (the three 'safety' types) cut in half."},"from":"2026-12-02","to":"2027-01-12"},{"key":"tactics","title":"See the standard tactics","weeks":[7,12],"rating":[1150,1250],"why":"Once you stop giving material away, games are won by spotting the opponent's loose pieces first.","work":["Themed puzzles: forks, pins, skewers, discovered attacks, removing the defender, back-rank mates.","Before each move, count the opponent's undefended pieces. Two or more usually means a tactic exists.","Pick one simple repertoire and stay with it: one first move as White, one reply to 1.e4, one reply to 1.d4.","Endgames: king and pawn versus king (opposition, the square of the pawn)."],"targets":{"blunders_per_game":2.0,"note":"'Missed free material' and 'missed tactic' errors trending down."},"from":"2027-01-13","to":"2027-02-23"},{"key":"calculation","title":"Calculate and convert","weeks":[13,18],"rating":[1250,1375],"why":"At 1300 opponents stop collapsing on their own. You need to calculate two or three moves reliably and win the won games.","work":["Calculation puzzles: write down the full line before touching a piece. Check all of it.","When ahead: trade pieces, not pawns; shut down counterplay before attacking; keep the blunder check going.","Time: use most of your clock. Slow down whenever there is contact between the armies.","Endgames: basic rook endings (cut the king off, rook behind the passed pawn, the Lucena and Philidor ideas)."],"targets":{"blunders_per_game":1.5,"note":"Win at least 80% of the games where you reach a clearly winning position."},"from":"2027-02-24","to":"2027-04-06"},{"key":"planning","title":"Play with a plan","weeks":[19,26],"rating":[1375,1500],"why":"With tactics under control, the remaining points come from better piece placement and from knowing your openings' typical middlegames.","work":["Quiet positions: improve the worst piece, put rooks on open files, create and attack a weakness.","Study the pawn structures your own openings lead to, using your own games as the examples.","Deepen the repertoire only where your results by opening are poor.","Keep the daily tactics. They are never finished."],"targets":{"blunders_per_game":1.2,"note":"Accuracy steady across all three phases of the game."},"from":"2027-04-07","to":"2027-06-01"}],"current":0},"cfg":{"usernames":[],"start_rating":1050,"target_rating":1500,"start_date":"2026-12-02","target_date":"2027-06-02","goal_category":"rapid","ratings":[{"date":"2026-12-09","category":"rapid","rating":1100}]},"games_full":[]}</script>
+<script src="app/chess.js?v=e0491035b924"></script>
+<script src="app/core.js?v=e0491035b924"></script>
+<script src="app/gym.js?v=e0491035b924"></script>
+<script src="app/engine.js?v=e0491035b924"></script>
 <script>
 (function () {
 "use strict";
@@ -329,9 +329,14 @@ function storeBanner() {
   if (Store.db) {
     // The account keeps what the browser does not, but only once it has answered: a game it has not taken yet
     // lives in this tab alone.
-    const n = Object.keys(Store.loose).filter(id => App.games[id] && Store.pending[id]).length;
-    if (n) b.textContent = (n === 1 ? "One game is" : n + " games are") + " not saved yet: this browser keeps nothing for this page, and your Claude account has not taken " + (n === 1 ? "it" : "them") + " so far. Keep this tab open: the app keeps trying.";
-    b.hidden = !n;
+    const n = Object.keys(Store.loose).filter(id => App.games[id] && Store.pending[id]).length, st = Store.stateLoose;
+    const what = [];
+    if (n) what.push(n === 1 ? "one game" : n + " games");
+    if (st.cfg) what.push("your goal and settings");
+    if (st.gym || st.srs) what.push("your training progress");
+    if (n && what.length === 1) b.textContent = (n === 1 ? "One game is" : n + " games are") + " not saved yet: this browser keeps nothing for this page, and your Claude account has not taken " + (n === 1 ? "it" : "them") + " so far. Keep this tab open: the app keeps trying.";
+    else if (what.length) b.textContent = "Not saved yet: " + what.slice(0, -1).join(", ") + (what.length > 1 ? " and " : "") + what[what.length - 1] + ". This browser keeps nothing for this page, and your Claude account has not taken them so far. Keep this tab open: the app keeps trying.";
+    b.hidden = !what.length;
     return;
   }
   if (Store.local !== false) { b.hidden = true; return; }
@@ -642,8 +647,9 @@ function mergeSrs(items) {
 function saveSrs() {
   // Another tab of this browser may have answered positions since this one read the store: its work is kept.
   mergeSrs(lsGet(SRS_KEY, null));
-  if (!lsSet(SRS_KEY, srs)) saveFailed(); else saveWorked();
-  Store.saveSrs();
+  const kept = lsSet(SRS_KEY, srs);
+  if (!kept) saveFailed(); else saveWorked();
+  Store.saveSrs(kept);
 }
 let G = Gym.normalise(lsGet(LS.gym, null)), PACK = Gym.splitPack([]);
 /* The stored training state as this tab last read or wrote it. Anything else in storage means another tab has saved since. */
@@ -665,9 +671,10 @@ function saveGym() {
   const raw = lsRaw(LS.gym);
   if (raw && raw !== gymSeen) adoptGym(safely(() => JSON.parse(raw), null));
   Gym.prune(G, dayNow());
-  if (!lsSet(LS.gym, G)) saveFailed(); else saveWorked();
+  const kept = lsSet(LS.gym, G);
+  if (!kept) saveFailed(); else saveWorked();
   gymSeen = lsRaw(LS.gym);
-  Store.saveGym(); renderBadge();
+  Store.saveGym(kept); renderBadge();
 }
 function refreshGym() {
   const games = D.sample ? [] : Object.keys(App.games).map(id => App.games[id]);
@@ -693,7 +700,7 @@ const openBlock = key => todayPlan().blocks.find(x => x.key === key && !x.done &
 function blockDone(b) {
   if (!b) return 0;
   const day = dayNow();
-  let xp = Gym.completeBlock(G, day, b.key, b.xp);
+  let xp = Gym.completeBlock(G, day, b.key, b.xp, b.key === "pack" ? b.theme || "mixed" : null);
   if (todayPlan().complete) xp += Gym.completeBlock(G, day, "all", 50);
   return xp;
 }
@@ -776,12 +783,14 @@ function vetVision(p) {
 }
 function primeVision(run) {
   const spare = run.spare = safely(() => Gym.visionSpares(Gym.visionPositions(X.games, PACK), run.queue, dayNow() + ":vision:" + G.runs), { hanging: [], loose: [] });
-  let chain = Promise.resolve();
+  let chain = Promise.resolve(), nones = 0;
   run.queue.filter(p => p.task === "hanging").forEach(p => {
     p.ready = chain = chain.then(async () => {
       for (let cand = p, k = 0; cand && k < 4 && R === run; k++, cand = spare.hanging.shift()) {
         const holds = await vetVision(cand);
-        if (holds) return cand;
+        // One board a run whose answer is "none": more, and pressing "There are none" every time would mostly be right.
+        if (holds && !cand.answer.length && nones >= 1) continue;
+        if (holds) { if (!cand.answer.length) nones++; return cand; }
         if (holds === null) return null;   // the engine could not be asked: no point in asking it about the spares
       }
       return null;
@@ -1780,6 +1789,7 @@ const Idb = {
     });
   },
   all(store) { return Idb.run(store || "games", "readonly", st => st.getAll()); },
+  keys(store) { return Idb.run(store || "games", "readonly", st => st.getAllKeys()); },
   put(g, store) { return Idb.run(store || "games", "readwrite", st => { st.put(plain(g)); }).then(r => r === true); },
   del(id, store) { return Idb.run(store || "games", "readwrite", st => { st["delete"](id); }).then(r => r === true); }
 };
@@ -1820,6 +1830,9 @@ const Sync = {
 const Store = {
   db: null, chain: Promise.resolve(), srsTimer: null, gymTimer: null, rev: {}, flight: {}, drills: {}, drillTimer: null,
   local: true, loose: {}, retryTimer: null,
+  // Settings ("cfg") and training state ("gym", "srs") as for games: what this browser did not keep (localMiss)
+  // and the account has not taken yet (stateLoose).
+  localMiss: {}, stateLoose: {}, stateTimer: null, cfgPush: null, notHeld: {},
   // Games this tab has handed to the account and not had confirmed. Only these are sent again: a game that merely
   // has no "sent" mark may be one another tab deleted while this tab was open, and must not go back up.
   pending: {},
@@ -1832,10 +1845,54 @@ const Store = {
   },
   /* This browser's copy of a game: IndexedDB, else localStorage. Resolves false when neither took it. */
   async keep(g) {
-    if (await Idb.put(g)) return true;
+    if (await Idb.put(g)) {
+      // A fallback copy left from a write IndexedDB once refused is older than this one: it must not come back at the next visit.
+      const all = lsGet(LS.games, null);
+      if (isObj(all) && all[g.id]) { delete all[g.id]; if (Object.keys(all).length) lsSet(LS.games, all); else { try { localStorage.removeItem(LS.games); } catch (e) { /* it stays */ } } }
+      delete this.notHeld[g.id];
+      return true;
+    }
     const all = lsGet(LS.games, null), box = isObj(all) ? all : {};
     box[g.id] = g;
-    return lsSet(LS.games, box);
+    const ok = lsSet(LS.games, box);
+    if (ok) delete this.notHeld[g.id]; else this.notHeld[g.id] = 1;
+    return ok;
+  },
+  /* The ids of the games this browser holds, or null where it cannot say. */
+  async heldIds() {
+    if (!Idb.db) return null;
+    const keys = await Idb.keys();
+    if (!Array.isArray(keys)) return null;
+    const out = new Set(keys), box = lsGet(LS.games, null);
+    if (isObj(box)) Object.keys(box).forEach(k => out.add(k));
+    return out;
+  },
+  /* Settings or training state this browser did not keep, with the account connected: like a game, it is offered to
+   * the account again every quarter of a minute until taken, and the banner says so meanwhile. */
+  localKept(k, ok) {
+    this.localMiss[k] = !ok;
+    if (ok && this.stateLoose[k]) { delete this.stateLoose[k]; storeBanner(); }
+  },
+  stateSent(k, ok) {
+    if (ok) { if (this.stateLoose[k]) { delete this.stateLoose[k]; storeBanner(); } return; }
+    if (!this.localMiss[k]) return;
+    this.stateLoose[k] = 1; storeBanner();
+    if (this.stateTimer) return;
+    this.stateTimer = setInterval(() => {
+      if (!Object.keys(this.stateLoose).length || !this.db) { clearInterval(this.stateTimer); this.stateTimer = null; return storeBanner(); }
+      if (this.stateLoose.cfg) this.pushCfg()["catch"](() => {});
+      if (this.stateLoose.gym) this.saveGym();
+      if (this.stateLoose.srs) this.saveSrs();
+    }, 15000);
+  },
+  /* This tab's settings to the account. `tok.lost` marks a write given up on (pushSettings deals with it landing late). */
+  pushCfg() {
+    const tok = {};
+    return this.write(() => this.pushSettings(null, tok)).then(ch => { this.stateSent("cfg", true); if (ch) App.rebuild(); return ch; }, e => {
+      tok.lost = true;
+      this.stateSent("cfg", false);
+      throw e;
+    });
   },
   /* A game this browser did not keep, with the account connected: the account's answer is all there is, so it is
    * asked again every quarter of a minute until it has taken the game, and the banner says so meanwhile. */
@@ -1849,11 +1906,14 @@ const Store = {
       this.resend();
     }, 15000);
   },
+  /* Resolves true when this browser no longer holds the game. */
   async drop(id) {
     delete this.drills[id]; Idb.del(id, "drills");
-    await Idb.del(id);
+    const ok = !Idb.db || await Idb.del(id);
     const all = lsGet(LS.games, null);
-    if (isObj(all) && all[id]) { delete all[id]; lsSet(LS.games, all); }
+    let lsOk = true;
+    if (isObj(all) && all[id]) { delete all[id]; lsOk = lsSet(LS.games, all); }
+    return ok && lsOk;
   },
   /* Every game this browser holds. What an earlier version of the app left in localStorage is moved to IndexedDB. */
   async load() {
@@ -1864,8 +1924,14 @@ const Store = {
       const ids = Object.keys(old).filter(id => isObj(old[id]) && old[id].id === id);
       // The copy in localStorage is the fallback of a write IndexedDB once refused. A newer analysis that has
       // reached IndexedDB since is not replaced by it.
-      const newer = (a, b) => !b || !Core.usableGame(b) || (Core.usableGame(a) && String(a.analysed_at || "") >= String(b.analysed_at || ""));
-      ids.forEach(id => { if (newer(old[id], out[id])) out[id] = old[id]; else if (old[id].coach_notes && !out[id].coach_notes) out[id].coach_notes = old[id].coach_notes; });
+      // The same analysis in both: IndexedDB's record stays, it was written later (a coach review, say).
+      const newer = (a, b) => !b || !Core.usableGame(b) || (Core.usableGame(a) && String(a.analysed_at || "") > String(b.analysed_at || ""));
+      ids.forEach(id => {
+        const a = old[id], b = out[id], win = newer(a, b) ? a : b, lose = win === a ? b : a;
+        // A review is never replaced by nothing, whichever copy has it.
+        if (isObj(lose) && lose.coach_notes && !win.coach_notes) win.coach_notes = lose.coach_notes;
+        out[id] = win;
+      });
       if (Idb.db && (await Promise.all(ids.map(id => Idb.put(out[id])))).every(Boolean)) { try { localStorage.removeItem(LS.games); } catch (e) { /* it stays where it is */ } }
     }
     ((await Idb.all("drills")) || []).forEach(r => { if (isObj(r) && typeof r.id === "string") this.drills[r.id] = r; });
@@ -1919,6 +1985,7 @@ const Store = {
     if (this.db) this.sendGame(g);
     return this.keep(g).then(ok => {
       if (ok) saveWorked(); else if (this.db) this.unkept(g.id); else saveFailed();
+      if (!ok) this.notHeld[g.id] = 1;
       return ok || !!this.db;
     });
   },
@@ -1926,14 +1993,15 @@ const Store = {
     if (inClaude()) Sync.gone(id);
     delete this.pending[id]; delete this.loose[id];
     this.rev[id] = (this.rev[id] || 0) + 1;
-    this.drop(id);
-    if (this.db) this.write(() => this.db.doc("games/" + id)["delete"]()).then(() => Sync.forget(id), () => {});
+    const here = this.drop(id);
+    // The record of the deletion goes only once the account and this browser both no longer hold the game.
+    if (this.db) this.write(() => this.db.doc("games/" + id)["delete"]()).then(() => here).then(ok => { if (ok) Sync.forget(id); }, () => {});
   },
   /* Games and deletions the account has not confirmed (a request failed or never answered) go out again. */
   resend() {
     if (!this.db) return;
     Object.keys(this.pending).forEach(id => { const g = App.games[id]; if (g && g.source === "app" && !this.flight[id]) this.sendGame(g); });
-    Object.keys(Sync.state.gone).forEach(id => { this.write(() => this.db.doc("games/" + id)["delete"]()).then(() => Sync.forget(id), () => {}); });
+    Object.keys(Sync.state.gone).forEach(id => { this.write(() => this.db.doc("games/" + id)["delete"]()).then(() => this.drop(id)).then(ok => { if (ok) Sync.forget(id); }, () => {}); });
   },
   /* Settings live in three places: this tab, this browser's storage and the account. App.cfgBase is the copy
    * they last agreed on, so a save carries over only what was changed here and leaves a newer value from
@@ -1943,23 +2011,37 @@ const Store = {
     if (isObj(stored)) adoptSettings(Gym.cleanSettings(Gym.mergeSettings(App.cfgBase, App.cfg, stored), B.cfg));
     const ok = lsSet(LS.settings, App.cfg);
     if (!ok) saveFailed(); else saveWorked();
+    this.localKept("cfg", ok);
     if (inClaude()) {
+      // Another tab may have noted something in the record since this one read it: that is kept.
+      Sync.fresh();
       // The first change the account has not heard of: what the two agreed on until now is written down, so that
       // after a reload only this change counts as made here, not every field this device happens to hold.
       if (!Sync.state.cfg && !isObj(Sync.state.base)) Sync.state.base = plain(App.cfgBase);
       Sync.state.cfg = true; Sync.save();
     }
     // What the account held may differ from what this tab showed (another device changed it): show the outcome.
-    if (this.db) this.write(() => this.pushSettings()).then(ch => { if (ch) App.rebuild(); }, () => {});
+    this.cfgPush = null;
+    if (this.db) { this.cfgPush = this.pushCfg(); this.cfgPush["catch"](() => {}); }
     else App.cfgBase = plain(App.cfg);
-    return ok || !!this.db;
+    // Whether this browser kept them; where it did not, cfgPush says whether the account did.
+    return ok;
   },
   /* The account's settings and this tab's, brought to the same state. Resolves true when this tab's copy changed. */
-  async pushSettings(snap) {
+  async pushSettings(snap, tok) {
     const cur = snap || await this.db.doc("state/settings").get(), theirs = cur.exists ? cur.data() : null, before = JSON.stringify(App.cfg);
     const merged = Gym.cleanSettings(Gym.mergeSettings(App.cfgBase, App.cfg, theirs), B.cfg);
     if (!isObj(theirs) || stable(plain(merged)) !== stable(theirs)) await this.db.doc("state/settings").set(plain(merged));
+    Sync.fresh();
     App.cfgBase = plain(merged); Sync.state.base = plain(merged);
+    if (tok && tok.lost) {
+      // This write was given up on and has landed after all, perhaps over a newer one: the account holds `merged` now.
+      // Measured against that, what this tab holds counts as changed here, and is sent again (also after a reload).
+      const again = stable(merged) !== stable(App.cfg);
+      Sync.state.cfg = Sync.state.cfg || again; Sync.save();
+      if (again) this.pushCfg()["catch"](() => {});
+      return false;
+    }
     // Changed here while the account was answering: the save that change queued carries it over.
     if (JSON.stringify(App.cfg) !== before) { Sync.save(); return false; }
     const changed = stable(merged) !== stable(App.cfg);
@@ -1969,7 +2051,8 @@ const Store = {
   },
   // Both training documents are shared by every device on the account, and a tab can stay open for days:
   // each write first folds in what the account holds now, so a stale tab cannot wipe newer progress.
-  saveSrs() {
+  saveSrs(kept) {
+    if (kept !== undefined) this.localKept("srs", kept);
     if (!this.db) return;
     clearTimeout(this.srsTimer);
     this.srsTimer = setTimeout(() => this.write(async () => {
@@ -1978,15 +2061,16 @@ const Store = {
         if (cur.exists && mergeSrs((cur.data() || {}).items)) { lsSet(SRS_KEY, srs); updateDueCount(); }
       } catch (e) { /* unreachable just now: write what this tab has */ }
       return this.db.doc("state/srs").set({ items: plain(srs) });
-    })["catch"](() => {}), 1500);
+    }).then(() => this.stateSent("srs", true), () => this.stateSent("srs", false)), 1500);
   },
-  saveGym() {
+  saveGym(kept) {
+    if (kept !== undefined) this.localKept("gym", kept);
     if (!this.db) return;
     clearTimeout(this.gymTimer);
     this.gymTimer = setTimeout(() => this.write(async () => {
       await this.pullGym();
       return this.db.doc("state/gym").set(plain(G));
-    })["catch"](() => {}), 2000);
+    }).then(() => this.stateSent("gym", true), () => this.stateSent("gym", false)), 2000);
   },
   /* The account's copy of the training state, folded into this tab's. */
   async pullGym() {
@@ -2104,17 +2188,24 @@ const App = {
     const remote = {}, broken = {}, sent = Sync.state.sent, complete = gs.docs.length < 1000, keep = [], drop = [];
     // A document that is there but cannot be read as a game is not a deleted game: this device's copy of it stands.
     gs.docs.forEach(d => { const g = d.data(); if (Core.usableGame(g)) remote[g.id] = g; else { const id = isObj(g) && typeof g.id === "string" ? g.id : d.id; if (id) broken[id] = g; } });
-    // Deleted here while the account could not be told: tell it now, and do not take the game back.
+    // Deleted here while the account could not be told: tell it now, and do not take the game back. The deletion is
+    // finished in this browser first (the page may have closed before it was), and forgotten only once both are done.
     Object.keys(Sync.state.gone).forEach(id => {
-      if (!remote[id]) return Sync.forget(id);
+      delete this.games[id];
+      const here = Store.drop(id);
+      if (!remote[id]) return here.then(ok => { if (ok) Sync.forget(id); });
       delete remote[id];
-      Store.write(() => db.doc("games/" + id)["delete"]()).then(() => Sync.forget(id), () => {});
+      Store.write(() => db.doc("games/" + id)["delete"]()).then(() => here).then(ok => { if (ok) Sync.forget(id); }, () => {});
     });
+    // The games this browser holds now: one this tab still shows but no longer finds there, and never saw reach the
+    // account, was deleted in another tab, unless this tab is still trying to save it.
+    const held = await Store.heldIds();
     Object.keys(this.games).forEach(id => {
       const g = this.games[id], r = remote[id];
       if (g.source !== "app") return;
       if (r && (sent[id] || Sync.first)) return;                                           // the account's copy is the current one: it may carry a newer coach review
       if (!r && sent[id] && complete && !broken[id]) { delete this.games[id]; drop.push(id); return; }    // the account held it and no longer does: deleted on another device
+      if (!sent[id] && held && !held.has(id) && !Store.pending[id] && !Store.loose[id] && !Store.notHeld[id]) { delete this.games[id]; return; }
       // Never confirmed by the account, or changed here since it was: this device's copy stands and goes up.
       if (r && r.coach_notes && !g.coach_notes) g.coach_notes = r.coach_notes;
       delete remote[id];
@@ -2142,7 +2233,7 @@ const App = {
     keep.forEach(g => { Store.keep(g); });
     // Settings: what was changed here and never reached the account still counts as changed.
     if (Sync.state.cfg) this.cfgBase = Sync.agreed();
-    if (st.exists || lsRaw(LS.settings)) { try { await withTimeout(Store.pushSettings(st), 20000); } catch (e) { /* the next save or look at this tab tries again */ } }
+    if (st.exists || lsRaw(LS.settings)) { const tok = {}; try { await withTimeout(Store.pushSettings(st, tok), 20000); } catch (e) { tok.lost = true; /* the next save or look at this tab tries again */ } }
     if (sr.exists && mergeSrs((sr.data() || {}).items)) lsSet(SRS_KEY, srs);
     // What was reviewed on this device while the account could not be reached goes up now, not at the next drill.
     if (Object.keys(srs).some(k => !(sr.exists && isObj((sr.data() || {}).items) && JSON.stringify(sr.data().items[k]) === JSON.stringify(srs[k])))) Store.saveSrs();
@@ -2464,7 +2555,13 @@ addView.addEventListener("click", e => {
     c.goal_category = $("#set-cat").value;
     const now = parseInt($("#set-now").value, 10), day = new Date().toISOString().slice(0, 10);
     if (!isNaN(now) && now > 0) c.ratings = (c.ratings || []).filter(r => !(r.date === day && r.category === c.goal_category)).concat([{ date: day, category: c.goal_category, rating: now }]);
-    Add.saved = Store.saveSettings() ? "Saved." : "Could not be saved: this browser's storage is full or switched off for this page.";
+    if (Store.saveSettings()) Add.saved = "Saved.";
+    else if (Store.cfgPush) {
+      // This browser did not keep them: they are saved once the account has taken them.
+      const push = Store.cfgPush, note = t => { if (Store.cfgPush === push) { Add.saved = t; const el = $("#set-note"); if (el) el.textContent = t; } };
+      Add.saved = "Saving to your Claude account.";
+      push.then(() => note("Saved."), () => note("Not saved yet: this browser keeps nothing for this page and your Claude account has not taken them. Keep this tab open: the app keeps trying."));
+    } else Add.saved = "Could not be saved: this browser's storage is full or switched off for this page.";
     App.rebuild();
   }
 });
