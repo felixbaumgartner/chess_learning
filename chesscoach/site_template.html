@@ -164,7 +164,7 @@ ul.plain, ol.plain { margin: 0; padding-left: 1.2rem; display: grid; gap: 8px; }
 .board.play .sq { cursor: pointer; }
 
 .split { display: grid; grid-template-columns: minmax(0, 480px) minmax(0, 1fr); gap: 28px; align-items: start; }
-@media (max-width: 800px) { .split { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 800px) { .split { grid-template-columns: minmax(0, 1fr); gap: 16px; } }
 .panel { display: grid; gap: 14px; min-width: 0; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; display: grid; gap: 8px; min-width: 0; box-shadow: var(--shadow); }
 .board-wrap { position: relative; }
@@ -282,6 +282,7 @@ label.check { display: flex; gap: 8px; align-items: center; font-size: .9rem; co
   th, td { padding: 9px 9px; }
   thead th { white-space: normal; }
   .stats { gap: 10px; } .stat { padding: 14px; } .stat .v { font-size: 1.7rem; }
+  .card { padding: 13px 14px; } .panel { gap: 12px; }
 }
 @media (max-width: 380px) { .tabs button:not(.add-tab) { padding: 7px 5px; font-size: .84rem; } .tabs .count { margin-left: 1px; padding: 0 4px; } }
 @media (prefers-reduced-motion: no-preference) { .track .fill, .bar-row .bar i { transition: width .4s ease; } }
